@@ -1,0 +1,111 @@
+# 会话（session）+ CSRF
+
+> 状态：已确认｜日期：2026-12-16
+> 关联代码：`session/`、`csrf/`
+> 契约：[framework-overview.md](framework-overview.md) §6
+> 取代：无｜被取代：无
+
+## 1. 会话（session）
+
+自研轻量**服务端** session——cookie 只放不透明 ID（`crypt.Random` 生成，见 [crypt.md](crypt.md)），数据存 gocache。评估过 `gin-contrib/sessions`：其 cookie store 把数据序列化进 cookie（4KB 上限、需额外加密），redis store 又耦合 go-redis；自研能与验证码/缓存同栈（gocache 后端在 memory/redis/ristretto 间切换）。
+
+```go
+// session/session.go
+type Session struct {
+    store  cache.CacheInterface
+    id     string
+    values map[string]any
+    dirty  bool
+}
+func (s *Session) ID() string
+func (s *Session) Get(key string) (any, bool)
+func (s *Session) Set(key string, v any)
+func (s *Session) Delete(key string)
+func (s *Session) Save() error    // dirty 时序列化写回 store，并刷新 TTL
+func (s *Session) Destroy() error // 删 store + 清 cookie
+func (s *Session) Regenerate() error // 换新 ID（保留数据），登录/提权后调用防固定攻击
+
+// session/manager.go（叶子包：import gin，不 import router）
+type Manager struct {
+    store cache.CacheInterface
+    opts  config.SessionConfig
+}
+func New(cache cache.CacheInterface, cfg config.SessionConfig) *Manager
+func (m *Manager) From(gc *gin.Context) *Session        // 读 cookie → store → Session
+func (m *Manager) Save(gc *gin.Context, s *Session) error
+```
+
+- **Context 接入**：`c.Session() *Session` 是 `router/context_session.go`（T25）方法，读 KV 的 `session.Manager` 再 `From(c.Context)`；会话中间件 `middleware.Session(mgr)`（在 middleware 包）负责「无 cookie 则建新会话 → 请求结束 Save」。
+- **后端跟随 gocache**：`[cache] driver=redis` 则 session 存 redis（多实例共享），`memory` 则单机，无独立驱动配置。
+- **防固定攻击**：登录/提权成功后调用 `Session.Regenerate()` 换新 ID（数据保留）；`SameSite=None` 必须配 `Secure=true`（启动期校验）。
+- **安全**：`HttpOnly` 默认开、`SameSite=lax`、生产 `Secure=true`（HTTPS）；ID 用 `crypto/rand`，序列化用框架 JSON 编码。
+- **TTL 滑动续期**：`Save` 刷新过期时间。
+- **并发保存语义**：单请求内多次 `Set` 合并后一次 `Save`；同一 session 的并发写用 per-session 锁串行化，后写合并（非整体覆盖），避免字段丢失。
+
+## 2. CSRF
+
+同步令牌（synchronizer token）模式，token 存 session，恒定时间比较：
+
+```go
+// csrf/csrf.go（叶子包，纯 token 生成/校验）
+type CSRF struct{}
+func (c *CSRF) Token() string                          // crypt.Random(32) 十六进制
+func (c *CSRF) Verify(stored, provided string) bool    // subtle.ConstantTimeCompare
+```
+
+- **作用域与 JWT API 豁免**：CSRF 依赖浏览器自动携带 cookie；Bearer JWT 在 `Authorization` 头、浏览器不自动带，故**无状态 JWT API 天然免疫 CSRF**。中间件按「请求带 `Authorization` 头（Bearer）→ 跳过」判定（早于鉴权即可判断，无需等鉴权结果）；`Route.NoCSRF=true` 显式豁免（服务端回调等，见 [core-architecture.md](core-architecture.md) §4.3）。默认对「有 session 的写请求」全局校验。
+- **流程**：GET 时 `Token()` 用 `crypt.Random(32)` 生成并存入 session；`POST/PUT/PATCH/DELETE` 从 `X-CSRF-Token` 头或 `_csrf` 表单字段取回，与 session 值 `subtle.ConstantTimeCompare` 比对，不符返回 403。
+- **Token 生命周期**：`Token()` 首次访问生成并写入 session；登录/提权后随 `Session.Regenerate()` 一并轮换。
+- **加固（可选）**：`Origin`/`Referer` 校验为第二道防线；`SameSite=lax` 已阻断大多数跨站，`SameSite=None` 必须 `Secure=true`。
+- **安全方法豁免**：`safe_methods`（GET/HEAD/OPTIONS/TRACE）跳过校验。
+- **双通道**：SPA 走 header，服务端渲染表单走隐藏字段，同一套中间件。
+
+## 3. 配置
+
+```go
+type SessionConfig struct {
+    CookieName string `mapstructure:"cookie_name"` // axon_session
+    TTL        int    `mapstructure:"ttl"`         // 秒
+    HttpOnly   bool   `mapstructure:"http_only"`
+    Secure     bool   `mapstructure:"secure"`   // 生产 HTTPS 设 true
+    SameSite   string `mapstructure:"same_site"` // lax|strict|none
+    Domain     string `mapstructure:"domain"`
+    Path       string `mapstructure:"path"` // /
+}
+
+type CsrfConfig struct {
+    Enabled     bool     `mapstructure:"enabled"`
+    HeaderName  string   `mapstructure:"header_name"`  // X-CSRF-Token
+    FieldName   string   `mapstructure:"field_name"`   // _csrf
+    SafeMethods []string `mapstructure:"safe_methods"` // GET/HEAD/OPTIONS/TRACE
+}
+```
+
+```toml
+[session]
+cookie_name = "axon_session"
+ttl = 7200
+http_only = true
+secure = false        # 生产 HTTPS 设 true
+same_site = "lax"
+domain = ""
+path = "/"
+
+[csrf]
+enabled = true
+header_name = "X-CSRF-Token"
+field_name = "_csrf"
+safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
+```
+
+## 4. 决策
+
+| 编号 | 问题 | 结论 |
+|---|---|---|
+| Q-19 | 会话 | 自研服务端 Session（cookie 只放不透明 ID，数据存 gocache，后端跟随 `[cache]`） |
+| Q-20 | CSRF | 自研同步令牌中间件，token 存 session，恒定时间比较，支持 header/表单字段 |
+
+## 5. 任务
+
+- T25 会话：Session + Manager + 中间件 + gocache 后端，验收 `go test ./session -run 'TestSetGet|TestDestroy|TestTTL'`
+- T26 CSRF：中间件 + Token + 恒定时间比较，验收 `go test ./csrf -run 'TestPass|TestReject|TestSafeMethods'`

@@ -1,0 +1,90 @@
+# 全局中间件（middleware）
+
+> 状态：已确认｜日期：2026-12-16
+> 关联代码：`middleware/{cors.go,ratelimit.go,recovery.go,accesslog.go}`
+> 契约：[framework-overview.md](framework-overview.md) §6（`CorsConfig`/`RateLimitConfig`）
+> 取代：无｜被取代：无
+
+## 1. 固定装配顺序
+
+框架中间件由 **bootstrap（组合根）** 按固定顺序 `r.Use(...)` 装配（`Router` 只提供 `Use/Group`，不 import middleware；见 [core-architecture.md](core-architecture.md) §0/§4.3）。顺序如下，业务中间件插在「用户全局」之后：
+
+1. `Recovery`（最外层，捕获一切 panic）
+2. `request-id`（注入 context，供日志关联）
+3. `AccessLog`（访问日志，带 request-id）
+4. `CORS`
+5. `body_limit`（`server.max_body_bytes` 413，请求体解析前）
+6. `i18n` 语言解析（`?lang=` → `Accept-Language` → 默认；用户偏好由业务在鉴权后 `c.SetLang()` 覆盖）
+7. `Session`（早于 CSRF）
+8. `CSRF`（依赖 Session）
+9. `MethodOverride`（`_method` 表单方法伪装，CSRF 之后、路由匹配之前）
+10. 用户全局中间件（`Router.Use`）
+11. 组中间件（`Group`）
+12. 路由级中间件（`Route.Middleware`）
+13. 鉴权 + 权限（Router 按 `Route.Auth/Permissions` 自动插入）
+14. 处理器
+
+```go
+func (r *Router) Use(mws ...MiddlewareFunc)                       // 全局
+func (r *Router) Group(path string, mws ...MiddlewareFunc) *Group // 分组
+```
+
+## 2. CORS
+
+```go
+type CorsConfig struct {
+    AllowedOrigins   []string `mapstructure:"allowed_origins"`   // 白名单；"*" 与 AllowCredentials 互斥
+    AllowedMethods   []string `mapstructure:"allowed_methods"`
+    AllowedHeaders   []string `mapstructure:"allowed_headers"`
+    ExposedHeaders   []string `mapstructure:"exposed_headers"`
+    AllowCredentials bool     `mapstructure:"allow_credentials"`
+    MaxAge           int      `mapstructure:"max_age"`           // 预检缓存（秒）
+}
+```
+
+- 预检 `OPTIONS` 直接 204 返回并带 `Access-Control-*` 头；非白名单 origin 不返回 CORS 头。
+- `*` 与 `AllowCredentials=true` 不能同用（浏览器限制，启动期校验）。
+
+## 3. 限流
+
+```go
+type RateLimitConfig struct {
+    Enabled    bool   `mapstructure:"enabled"`
+    Driver     string `mapstructure:"driver"`      // memory|redis
+    Requests   int    `mapstructure:"requests"`    // 窗口内请求数
+    Window     string `mapstructure:"window"`      // 如 "1m"
+    KeyBy      string `mapstructure:"key_by"`      // ip|user|ip+user
+    TrustProxy bool   `mapstructure:"trust_proxy"` // 信任 X-Forwarded-For
+}
+```
+
+- 算法：首版固定窗口（`INCR`+`EXPIRE`，redis 用 Lua 保证原子）；key 维度 ip（默认）/user/ip+user。
+- 超限返回 `ErrRateLimit`（429）+ `Retry-After`；`TrustProxy` 决定是否用 `X-Forwarded-For`（反代后需开，否则限的是代理 IP）。
+- 与 [captcha.md](captcha.md)「防刷」联用：验证码路由单独配更严窗口。
+
+## 4. 表单方法伪装（MethodOverride）
+
+HTML 表单原生只支持 GET/POST，SSR 表单要用 PUT/PATCH/DELETE 时，用隐藏字段 `_method` 指定真实方法（借鉴 Laravel）：
+
+```go
+// middleware/method_override.go
+func MethodOverride() router.HandlerFunc  // POST 时读 _method（body/query）覆盖为 PUT/PATCH/DELETE
+```
+
+- 只对 `POST` 生效，`_method` 取值白名单 `PUT/PATCH/DELETE`（其它忽略）。
+- 视图模板函数 `method_field`（[view.md](view.md)）生成 `<input type="hidden" name="_method" value="PUT">`。
+- 纳入固定装配顺序（CSRF 之后、路由匹配之前）。
+
+## 5. 健康检查
+
+内置匿名健康检查路由（不鉴权）：
+
+- `GET /healthz`（liveness）：进程存活即 200；
+- `GET /readyz`（readiness）：探测依赖（DB ping、Redis ping、queue 连接），全就绪 200，否则 503 + 明细。
+
+`serve` 启动后由编排/负载均衡探活；探针经 `bootstrap.RegisterProbe(name, fn)` 注册——DB/Redis 探针由 T8 内建，queue/cron 探针由 T13/T18 各自注册（见 core §3）。
+
+## 6. 任务
+
+- T27 CORS + 限流 + body_limit：`CorsConfig` 白名单/预检/`Access-Control-*` 头；`RateLimitConfig` 固定窗口（memory/redis，Lua 原子）+ `ErrRateLimit`(429) + `Retry-After`；`middleware/body_limit.go`（413）；纳入固定装配顺序。
+- T34 路由增强：`Router.Resource`（7 CRUD）+ `Router.Fallback` + `middleware.MethodOverride`。

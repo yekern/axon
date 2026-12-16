@@ -1,0 +1,53 @@
+# 文档索引
+
+> 本仓为 Axon 框架库（module `github.com/yekern/axon`）。
+
+## 入口
+
+- [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
+- [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 容器 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T39 依赖顺序与状态）
+
+## 能力设计（architecture/）
+
+| 能力 | 文档 |
+|---|---|
+| 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](architecture/scaffold.md) |
+| 鉴权与权限（JWT/RBAC） | [auth.md](architecture/auth.md) |
+| 全局中间件（CORS/限流/健康检查/装配顺序） | [middleware.md](architecture/middleware.md) |
+| 数据访问（gorm 二次封装/redis/迁移） | [database.md](architecture/database.md) |
+| 工厂与数据填充（factory/faker/seeder） | [factory.md](architecture/factory.md) |
+| 缓存（gocache 封装） | [cache.md](architecture/cache.md) |
+| HTTP 客户端（resty 封装） | [httpclient.md](architecture/httpclient.md) |
+| 测试（testutil） | [testing.md](architecture/testing.md) |
+| 视图渲染（html/template） | [view.md](architecture/view.md) |
+| Vite 资产管线（可选） | [vite.md](architecture/vite.md) |
+| 分布式锁 | [lock.md](architecture/lock.md) |
+| 通知（多通道） | [notification.md](architecture/notification.md) |
+| 追踪（OTel） | [tracing.md](architecture/tracing.md) |
+| 日志（gorm/gin 适配 + 轮转） | [logger.md](architecture/logger.md) |
+| 文件存储（6 驱动） | [storage.md](architecture/storage.md) |
+| 消息队列（4 驱动） | [queue.md](architecture/queue.md) |
+| 事件系统 | [event.md](architecture/event.md) |
+| 加解密（应用密钥） | [crypt.md](architecture/crypt.md) |
+| 本地化 | [i18n.md](architecture/i18n.md) |
+| 表单验证 | [validate.md](architecture/validate.md) |
+| 验证码（image + behavior） | [captcha.md](architecture/captcha.md) |
+| 短信 | [sms.md](architecture/sms.md) |
+| 邮件 | [mail.md](architecture/mail.md) |
+| 会话 + CSRF | [session.md](architecture/session.md) |
+| 定时任务 | [cron.md](architecture/cron.md) |
+| WebSocket | [websocket.md](architecture/websocket.md) |
+
+## 我要写 X 放哪
+
+| 内容 | 位置 |
+|---|---|
+| 框架/能力设计 | `docs/architecture/`（一个能力一份文档，含需求+设计+验收） |
+| 贯穿性架构（组合根/容器/路由） | `docs/architecture/core-architecture.md` |
+| 开发计划/任务账本 | `docs/project/tasks.md` |
+| 决策记录 | 随能力文档的「决策」节；贯穿性决策见 overview |
+| 强制规范 | `docs/specs/` |
+| 教程/使用手册 | `docs/manual/` |
+| 验收/评审快照 | `docs/reviews/` |
+| 被取代/归档 | `docs/archive/` |

@@ -1,0 +1,373 @@
+# 开发计划
+
+> 状态：已确认｜日期：2026-12-16
+> 关联代码：各能力设计文档（[架构索引](../README.md)）
+> 取代：无｜被取代：无
+
+> 纪律：一片一次提交；每片只跑自己包的测试，收尾统一跑全量 `go build ./... && go vet ./... && go test ./...`。验收线是开工前就写得出的可执行命令，跑绿了才算完成。
+
+> 关键约定（对应 [core-architecture.md](../architecture/core-architecture.md) §0 包分层）：
+> - `Context` 便捷方法落在 `router/context_*.go`，由各能力任务**增量添加**，任务「文件」清单必须列出对应文件。
+> - 中间件全部在 `middleware` 包、构造函数注入依赖；`bootstrap` 装配固定顺序。
+> - 内置 Provider 在 `bootstrap/builtins.go` 注册，各能力任务追加自己一行。
+> - 命令唯一归属：serve/migrate/routes:list/key:generate → T8；new → T9；make → T9b；seed → T28。
+
+## 依赖顺序
+
+> 以各任务卡的「依赖」字段为准，此处只列阶段概览。
+
+- **阶段 0 地基**：T1（组合根+容器+访问器）、T2（配置）、T12（日志）——无跨阶段依赖。
+- **阶段 1 数据**：T3（gorm/redis/gocache Provider）← T1/T2/T12；T29（gorm 二次封装 Model+Repository）← T3；T30（多数据源 Manager）← T3。
+- **阶段 2 HTTP**：T4（Context 核心+Router）← T1/T2；T6（响应，含 router/context_response.go）← T4/T12；T5（鉴权）← T4/T6/T3；T7（WS）← T4/T5/T3；T27（CORS+限流+body_limit）← T4/T6/T3。
+- **阶段 3 串联**：T8（bootstrap+bootins.go+优雅关闭+启动校验+健康检查+serve/migrate/routes:list/key:generate）← T1–T7；T9（脚手架 new）← T8；T9b（make 生成）← T9。
+- **阶段 4 能力**（各自 Provider 追加 builtins.go，需 T8 机制存在；能力逻辑依赖 T3 起）：T10→T11（存储）；T13→T14（队列）；T15←T13（事件）；T16←T3（加解密）；T17←T4（i18n，含 router/context_i18n.go）；T24←T17/T4/T6（验证，含 router/context_validate.go）；T18←T3/T12（定时）；T19→T19b（验证码）；T20→T21（短信）；T22→T23（邮件）；T25←T3/T16（会话，含 router/context_session.go）；T26←T25（CSRF）；T28←T3/T8/T9b（工厂/填充）；T31←T12（HTTP 客户端）；T32←T4/T6/T3（testutil）；T33←T17/T4/T26（视图）；T34←T4/T3（路由增强）；T35←T33（vite）。
+
+---
+
+## 阶段 0 · 地基
+
+### T1 组合根 + 容器 + Provider
+
+- **行为**：`NewApplication(name, version)` 建立组合根；`Application` 公共访问器（`Router/Container/Config/Logger/DB/Cache/Redis/JWT/Resolve[T]`，字段不导出）；`Container` 支持 `Singleton/Transient/Instance/Alias` 与泛型 `Resolve[T]` + 循环依赖检测；`Provider` 接口 `Register/Boot` 两段式。
+- **文件**：`app.go`、`container/container.go`、`container/provider.go`、`support/{identity.go,keys.go}`
+- **依赖**：—
+- **验收线**：`go test ./container -run 'TestSingleton|TestTransient|TestInstance|TestAlias|TestResolve|TestCircular|TestProvider'` 全绿，且 `go build ./...` 通过
+- **状态**：未开始
+
+### T2 配置加载
+
+- **行为**：viper 加载「代码默认值 → `config.toml` → `AXON_` 环境变量覆盖」→ 反序列化 `config.Config`；格式固定 TOML；`--config` 指向其它路径；默认值逐叶子键 `SetDefault`。
+- **文件**：`config/config.go`（`Config` 及全部子结构 + `defaults()`）
+- **依赖**：—
+- **验收线**：`go test ./config -run 'TestLoadTOML|TestEnvOverride|TestDefaults|TestRejectOtherFormat|TestConfigPath'` 全绿
+- **状态**：未开始
+
+### T12 统一日志
+
+- **行为**：`logger.Init` 构建全局 zap（`Debug/Info/Warn/Error/With/WithContext/Named/Sync`）；`RotateWriter` 按日 + 按大小分割（`compress`）；gorm 适配器（超 `slow_sql` 记 Warn，SQL 参数脱敏默认开）；gin 适配器（访问日志 + `gin.DefaultWriter` 重定向）；`request-id` 注入/提取；AccessLog 不记 Authorization/Cookie。
+- **文件**：`logger/{logger.go,rotate.go,gorm.go,gin.go,context.go,config.go}`、`middleware/{accesslog.go,request_id.go}`
+- **依赖**：T2
+- **验收线**：`go test ./logger -run 'TestInit|TestRotate|TestGormAdapter|TestGinAdapter|TestMask|TestRequestID'` 全绿；手工触发一次慢 SQL + 一次请求，日志文件按 `max_size`/`daily` 正确分割、SQL 参数已脱敏
+- **状态**：未开始
+
+## 阶段 1 · 数据接入
+
+### T3 gorm / redis / gocache Provider
+
+- **行为**：`database` Provider 按 driver 拼 DSN 建 gorm 单例（连接池、zap 桥、迁移骨架）；`redis` Provider 建 go-redis 单例；`cache` Provider 建 gocache 单例（memory/redis/ristretto）；三个 Provider 暴露 `Provider()`，`Boot` 预热关键单例；连不上在 `Boot` 返回错误（不半启动）。
+- **文件**：`database/{gorm.go,migrate.go}`、`cache/cache.go`、`redis/redis.go`
+- **依赖**：T1、T2、T12
+- **验收线**：`go test ./database -run 'TestNewGorm|TestMigrate|TestDSNBuild'` 与 `go test ./cache -run 'TestMemory|TestRedis'` 全绿；`database.NewGorm` 传错 DSN 立即返回错误（连接池报错不 panic）
+- **状态**：未开始
+
+### T30 多数据源 Manager
+
+- **行为**：`database.Manager`（`default` + `connections.*`，懒实例化、`Boot` 校验全部连接并预热默认、`DB(name ...string)/Default/Names/Close`）；`Application.DB(name ...string)/Database()` 访问器。
+- **文件**：`database/manager.go`
+- **依赖**：T3
+- **验收线**：`go test ./database -run 'TestManager|TestMultiConn'` 全绿；两个命名连接各自建连、`DB("reporting")` 命中对应库、`Names()` 返回全部连接名
+- **状态**：未开始
+
+### T29 gorm 二次封装（Model + Repository）
+
+- **行为**：`database.Model` 基类（雪花 ID 生成 + `CreatedAt/UpdatedAt/DeletedAt` 软删）；`id_strategy` 可配（snowflake/auto，uuid 用独立 UUIDModel）；泛型 `Repository[T]`（Create/First/FirstByID/Find/Count/Update/Delete/Restore/ForceDelete/List/Tx/DB 逃逸）；`Query/ListResult`；命名策略单数表名。
+- **文件**：`database/{model.go,repository.go}`
+- **依赖**：T3
+- **验收线**：`go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTx|TestSnowflake|TestAuto|TestUUIDModel'` 全绿；软删后 `Find` 查不到、`Unscoped` 查得到、`Restore` 恢复
+- **状态**：未开始
+
+## 阶段 2 · HTTP 骨架
+
+### T4 Context 核心 + Router 封装
+
+- **行为**：`Context` 嵌入 `*gin.Context`（KV `Set/Get/MustGet` 随嵌入提升）+ 核心方法（`RequestID/Identity/HasScope/AddScope/QueryInt/QueryInt64/ParamInt64/QueryBool/Input/URL/RedirectToRoute`）；`Route` 元数据（`Auth/Permissions/Name/NoCSRF`）；链式 `r.GET(...).Auth().Perm(...)`；`buildChain`（mountContext → global → groups → route → auth/perm 工厂 → handler）；`sync.Pool` 复用 Context；`Router.Use/Group`；鉴权钩子 `SetAuthFactories`；`Routes()` 内省；`URLGenerator.To/ToAbsolute`（`Signed/Validate` 延后 T16）。
+- **文件**：`router/{router.go,route.go,context.go,group.go,url.go}`
+- **依赖**：T1、T2
+- **验收线**：`go test ./router -run 'TestBuildChain|TestContextShare|TestRoutes|TestFluentAPI|TestURL|TestQueryInt|TestInput|TestScope'` 全绿
+- **状态**：未开始
+
+### T6 统一响应 + 错误 + Recovery
+
+- **行为**：`http.Error`/`Response`/`Pagination`；错误码段位（`1xxxx` 框架/`2xxxx` 业务）+ HTTP 映射；`Context.Success/Fail/FailWithData/Paginate`（`router/context_response.go`）；`Recovery` 中间件捕获 panic → zap 记栈 → `ErrInternal` 信封（不泄漏堆栈）。
+- **文件**：`http/{response.go,errors.go}`、`router/context_response.go`、`middleware/recovery.go`
+- **依赖**：T4、T12
+- **验收线**：`go test ./http -run 'TestResponse|TestErrorCode'` 与 `go test ./router -run 'TestContextResponse|TestPaginate'` 全绿；手工构造 panic 路由，响应 500 信封、日志含堆栈、响应体无堆栈
+- **状态**：未开始
+
+### T5 鉴权（JWT）+ 权限中间件
+
+- **行为**：`JWTManager` 签发/解析/校验（算法白名单 HS、issuer/audience）；refresh 签发/刷新/撤销/登出/`RevokeAll`/滑动续期（存 gocache）；`Authorizer.Check(id *support.Identity, required []string)`（all-of + 单码 `|` any-of + 超管短路 + 租户限定 + 版本化缓存失效）；`middleware.AuthRequired/Require`（构造函数注入，经 `SetAuthFactories` 接入）；`support.Identity` + KV 注入。
+- **文件**：`auth/{jwt.go,authorizer.go}`、`support/identity.go`、`middleware/auth.go`
+- **依赖**：T4、T6、T3（refresh/权限查缓存）
+- **验收线**：`go test ./auth -run 'TestJWT|TestRefresh|TestRevoke|TestRevokeAll|TestRBAC|TestAnyOf|TestSuperAdmin|TestTenant'` 与 `go test ./middleware -run 'TestAuth|TestRequire'` 全绿；无 token 访问 `.Auth()` 返回 401、权限不足 403、refresh 拿新 access、Revoke 后 refresh 失效
+- **状态**：未开始
+
+### T7 WebSocket
+
+- **行为**：`Manager` hub（注册/广播/房间 `SendToRoom`）；双 goroutine 读写泵 + 心跳；Redis pub/sub 跨实例广播适配器（`WSConfig` 增加总线开关，单实例可关）；`Router.Upgrade` 纳入路由内省，升级前走 `Auth`（JWT 走 header/子协议，不放 query）。
+- **文件**：`websocket/{manager.go,connection.go}`、`router/router.go`（Upgrade 扩展）
+- **依赖**：T4、T5、T3（Redis pub/sub）
+- **验收线**：`go test ./websocket -run 'TestHub|TestRoom|TestAuthUpgrade|TestPubSub|TestRoutes'` 全绿；用 `httptest` 起测试 server 验 `/ws`：无 token 被拒、带 token 广播收发正常；`Routes()` 能看到 WS 路由
+- **状态**：未开始
+
+### T27 CORS + 限流 + body 上限
+
+- **行为**：`CorsConfig` 白名单/预检/`Access-Control-*` 头（`*`+AllowCredentials 启动期拒绝）；`RateLimitConfig` 固定窗口（memory/redis，Lua 原子）+ `ErrRateLimit`(429) + `Retry-After`（key 维度 ip/user/ip+user）；`middleware/body_limit.go` 实现 `server.max_body_bytes`（413）；纳入固定装配顺序。
+- **文件**：`middleware/{cors.go,ratelimit.go,body_limit.go}`
+- **依赖**：T4、T6、T3（redis 后端）
+- **验收线**：`go test ./middleware -run 'TestCORS|TestRateLimit|TestTrustProxy|TestKeyBy|TestBodyLimit'` 全绿；跨域预检 204 + 正确 CORS 头；限流超限 429 + `Retry-After`；超 `max_body_bytes` 返回 413
+- **状态**：未开始
+
+## 阶段 3 · 串联
+
+### T8 cobra 命令树 + bootstrap.Run + builtins.go + 优雅关闭 + 启动校验 + 健康检查
+
+- **行为**：`bootstrap.Run` 8 步生命周期（含 `app.timezone`/`trusted_proxies` 设置）；`bootstrap/builtins.go` 按序注册阶段 0–2 的内置 Provider（config/logger/database/redis/cache/jwt/authorizer/http；crypt 由 T16 追加）；`OnClose(fn)`/`RegisterProbe(name,fn)` 通用挂接；优雅关闭（SIGINT/SIGTERM → Shutdown → 逆序 Close hook → `logger.Sync()`）；启动期安全校验（production 拒 AutoMigrate/log 驱动、CORS `*`+credential 冲突、缺 `app.key` 失败等）；cobra 根命令 + `serve/migrate/routes:list/key:generate`（`CommandProvider` 接口定义）；`/healthz` + `/readyz`（DB/Redis 探针）。
+- **文件**：`bootstrap/{bootstrap.go,builtins.go}`、`cmd/{root.go,serve.go,migrate.go,routes.go,keygen.go}`
+- **依赖**：T1–T7
+- **验收线**：`go run ./cmd serve` 启动并监听、`routes:list` 打印含权限码路由表、`key:generate` 输出 `app.key` 与 `jwt.secret` 两个密钥、配置缺 DB 时 `serve` 立即报错退出、`Ctrl+C` 按序收尾（在途请求处理完、日志 flush、无 panic）、`GET /healthz` 200、DB 断连时 `GET /readyz` 503
+- **状态**：未开始
+
+### T9 脚手架生成器（new）
+
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,routes,middleware}`、`internal/`、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；`new` 无参列模板。
+- **文件**：`scaffold/templates/`、`cmd/new.go`
+- **依赖**：T8
+- **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
+- **状态**：未开始
+
+### T9b make 命令（文件生成）
+
+- **行为**：`axon make model/handler/service/provider/migration/middleware/factory/seeder` 八类，项目目录内按模板生成单文件；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
+- **文件**：`scaffold/templates/make/`、`cmd/make.go`
+- **依赖**：T9
+- **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
+- **状态**：未开始
+
+## 阶段 4 · 能力模块（各自 Provider 追加 builtins.go）
+
+### T10 文件存储：接口 + 多盘 + local/s3
+
+- **行为**：`Storage` 接口（`Put/Get/Delete/Exists/Stat/List/Copy/Move/URL/SignedURL/UploadURL` + `ErrUnsupported`）+ `Filesystem` 多盘（未配置盘懒实例化）+ local 驱动（`path.Clean` 防越界、固定 `./storage`）+ s3 驱动（`use_ssl`）；Provider 暴露 `Provider()` 并追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`storage/{storage.go,filesystem.go,local.go,s3.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T8（builtins.go 机制）
+- **验收线**：`go test ./storage -run 'TestLocal|TestS3|TestPathTraversal|TestDiskSwitch|TestURL|TestSignedURL|TestUnsupported|TestCopyMove'` 全绿
+- **状态**：未开始
+
+### T11 云存储驱动 oss/cos/obs/kodo
+
+- **行为**：四云驱动，统一 `PutOption`；`domain` 自定义绑定域名；无 AK 时 mock。
+- **文件**：`storage/{oss.go,cos.go,obs.go,kodo.go}`
+- **依赖**：T10
+- **验收线**：`go test ./storage -run 'TestOSS|TestCOS|TestOBS|TestKodo'`（mock）全绿；有 AK 对真实桶 Put/Get/Delete 往返一次
+- **状态**：未开始
+
+### T13 消息队列：接口 + 重试/死信 + redis
+
+- **行为**：`Queue` 接口 + 统一重试/死信 + 消费循环 panic 恢复 + `WithDelay` 选项（redis sorted set 延迟）+ redis Streams 驱动（消费组、ack、`xclaim` 重试）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`queue/{queue.go,retry.go,redis.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T8
+- **验收线**：`go test ./queue -run 'TestRedis|TestRetryDLQ|TestAck|TestDelay'` 全绿
+- **状态**：未开始
+
+### T14 队列驱动 rocketmq/rabbitmq/nsq
+
+- **行为**：三驱动，`PublishOption/ConsumeOption` 收敛（Tag/RoutingKey/Delay/Concurrency）；NSQ 无延迟返回 `ErrUnsupported`；无实例 mock。
+- **文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go}`
+- **依赖**：T13
+- **验收线**：`go test ./queue -run 'TestRocketMQ|TestRabbitMQ|TestNSQ|TestNSQUnsupported'`（mock）全绿；有实例真连往返一次
+- **状态**：未开始
+
+### T15 事件系统
+
+- **行为**：`Dispatcher` `On/Emit/EmitAsync` + worker pool + panic 恢复 + `EmitQueue` 桥接；`Register(name, ctor)` 事件注册表 + JSON `type` 序列化 + 未知 type 进死信；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`event/{event.go,dispatcher.go,queue_bridge.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T13
+- **验收线**：`go test ./event -run 'TestEmit|TestEmitAsync|TestPanicRecover|TestQueueBridge|TestRegistry|TestUnknownType'` 全绿
+- **状态**：未开始
+
+### T16 加解密
+
+- **行为**：`Cipher` AES-256-GCM/HMAC/Hash/`RandomBytes`/`VerifyHash` + 密钥版本前缀 `v<N>:` + `AXON_APP_PREVIOUS_KEY` 临时轮换 + 缺 `app.key` 启动失败 + gorm `Encrypted` 落库（固定 argon2id）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`crypt/{cipher.go,encrypted.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3
+- **验收线**：`go test ./crypt -run 'TestCipher|TestEncrypted|TestHash|TestVerifyHash|TestRandom|TestRotation|TestMissingKey'` 全绿；gorm 模型 `Encrypted` 字段落库为密文、读出为明文；旧版本前缀密文可回读
+- **状态**：未开始
+
+### T17 本地化
+
+- **行为**：i18n Manager（`T`/`TLang` 非 HTTP 渠道）+ `middleware/lang.go` 语言解析（`?lang=` → `Accept-Language` → 默认）+ `Context.T/Lang/SetLang`（`router/context_i18n.go`）+ 错误码 `MsgID` 本地化 + 缺语言文件启动失败；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`i18n/i18n.go`、`router/context_i18n.go`、`middleware/lang.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T4、T6
+- **验收线**：`go test ./i18n -run 'TestT|TestPlural|TestLangResolve|TestTLang|TestMissingLocale'` 与 `go test ./router -run 'TestContextI18n'` 全绿；请求带 `Accept-Language: en` 返回英文文案；`c.Fail` 按 `MsgID` 本地化
+- **状态**：未开始
+
+### T18 定时任务
+
+- **行为**：`Scheduler` `Add/Start/Stop` + Redis 分布式锁（owner token + Lua 续期 + compare-and-delete 释放）+ panic 恢复 + 执行耗时日志；`OnClose` 注册 Stop、`RegisterProbe` 注册；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`cron/scheduler.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T12、T8（OnClose/Probe）
+- **验收线**：`go test ./cron -run 'TestAdd|TestLock|TestPanicRecover|TestRenew|TestRelease'` 全绿；双实例并发跑同一任务只执行一份
+- **状态**：未开始
+
+### T19 验证码 image 模式
+
+- **行为**：`Captcha` 接口 + image 模式（base64Captcha）+ gocache Store；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`captcha/{captcha.go,image.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3
+- **验收线**：`go test ./captcha -run 'TestImage|TestVerify|TestOneTime|TestAtomic'` 全绿（`GetAndDelete` 原子消费）
+- **状态**：未开始
+
+### T19b 行为验证码 behavior 模式
+
+- **行为**：behavior 模式（slide/drag/click/rotate）+ 偏移容差校验。
+- **文件**：`captcha/behavior.go`
+- **依赖**：T19
+- **验收线**：`go test ./captcha -run 'TestBehaviorSlide|TestBehaviorDrag|TestBehaviorClick|TestBehaviorRotate|TestBehaviorVerify'` 全绿
+- **状态**：未开始
+
+### T20 短信：接口 + 注册表 + log
+
+- **行为**：`Sender` 接口 + 驱动注册表 + log 驱动（生产 `app.env=production` 拒绝启动）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`sms/{sms.go,log.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T12
+- **验收线**：`go test ./sms -run 'TestLog|TestRegistry|TestProdRejectLog'` 全绿
+- **状态**：未开始
+
+### T21 短信云驱动 aliyun/tencent/huawei
+
+- **行为**：三驱动，字段归一（`SendRequest` 的 Params/ParamsMap）。
+- **文件**：`sms/{aliyun.go,tencent.go,huawei.go}`
+- **依赖**：T20
+- **验收线**：`go test ./sms -run 'TestAliyun|TestTencent|TestHuawei'`（mock）全绿；有 AK 真发一条
+- **状态**：未开始
+
+### T22 邮件：接口 + 注册表 + smtp/log
+
+- **行为**：`Mailer` 接口 + 驱动注册表 + smtp（go-mail，SSL/STARTTLS）+ log（生产拒绝启动）；`Message` 归一（To/Cc/Bcc/Text/HTML/Attachments/Inline/Headers）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`mail/{mail.go,smtp.go,log.go}`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T12
+- **验收线**：`go test ./mail -run 'TestSMTP|TestLog|TestRegistry|TestProdRejectLog|TestMessage'` 全绿
+- **状态**：未开始
+
+### T23 邮件云驱动 aliyun/tencent/sendcloud
+
+- **行为**：三驱动，`Message` 字段归一。
+- **文件**：`mail/{aliyun.go,tencent.go,sendcloud.go}`
+- **依赖**：T22
+- **验收线**：`go test ./mail -run 'TestAliyun|TestTencent|TestSendCloud'`（mock）全绿；有 AK 真发一封
+- **状态**：未开始
+
+### T24 表单验证
+
+- **行为**：Validator（`Struct`/`Translate(errs, lang)`/`Register` 自定义规则）+ `Context.BindAndValidate`（`router/context_validate.go`）+ 失败返回 422 + 本地化字段错误；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`validate/validate.go`、`router/context_validate.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T17、T4、T6
+- **验收线**：`go test ./validate -run 'TestStruct|TestTranslate|TestCustom'` 与 `go test ./router -run 'TestContextValidate'` 全绿；请求带非法字段返回 422 + 本地化字段错误
+- **状态**：未开始
+
+### T25 会话
+
+- **行为**：`Session`（`Get/Set/Delete/Save/Destroy/Regenerate`）+ `Manager.From/Save` + `middleware/session.go` + `Context.Session`（`router/context_session.go`）+ gocache 后端 + TTL 滑动续期 + per-session 锁并发合并；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`session/{session.go,manager.go}`、`router/context_session.go`、`middleware/session.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T3、T16（crypt.Random 生成 ID）
+- **验收线**：`go test ./session -run 'TestSetGet|TestDestroy|TestTTL|TestRegenerate|TestConcurrent'` 与 `go test ./router -run 'TestContextSession'` 全绿；两实例共享 redis 后端的会话互通
+- **状态**：未开始
+
+### T26 CSRF
+
+- **行为**：`csrf.Token/Verify`（恒定时间比较）+ `middleware/csrf.go`（Bearer 头豁免 + `Route.NoCSRF` 路由级 opt-out + 安全方法豁免 + token 存 session）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`csrf/csrf.go`、`middleware/csrf.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T25
+- **验收线**：`go test ./csrf -run 'TestPass|TestReject|TestSafeMethods'` 与 `go test ./middleware -run 'TestCSRFExempt|TestCSRFNoCSRF'` 全绿；无 token POST 403、带 token 通过、带 Bearer 头跳过
+- **状态**：未开始
+
+### T34 路由增强（借鉴 Laravel Go）
+
+- **行为**：`Router.Resource`（7 CRUD + 自动 `.Name()` + `{id}` 参数）+ `Router.Fallback`（404）+ `middleware.MethodOverride`（`_method` 白名单 PUT/PATCH/DELETE）+ `database.FromRoute` 绑模型。
+- **文件**：`router/route.go`（Resource/Fallback）、`middleware/method_override.go`、`database/bind.go`
+- **依赖**：T4、T3（FromRoute 用 Repository）
+- **验收线**：`go test ./router -run 'TestResource|TestFallback'` 与 `go test ./middleware -run 'TestMethodOverride'` 与 `go test ./database -run 'TestFromRoute'` 全绿；`Resource` 注册出 7 条路由、`_method=DELETE` POST 命中 Destroy、`FromRoute` 找不到返回 404
+- **状态**：未开始
+
+### T36 授权策略 Policy
+
+- **行为**：`Policy` 接口 + `RegisterPolicy` + `auth.Can`/`c.Can`（先 Policy 资源级、无 Policy 回退 RBAC 权限码）+ `router/context_auth.go`。
+- **文件**：`auth/policy.go`、`router/context_auth.go`
+- **依赖**：T5（auth/Authorizer）
+- **验收线**：`go test ./auth -run 'TestPolicy|TestCan|TestFallbackRBAC'` 与 `go test ./router -run 'TestContextCan'` 全绿；有 Policy 的资源级判定命中、无 Policy 回退权限码、未登录返回 false
+- **状态**：未开始
+
+### T37 分布式锁
+
+- **行为**：`lock.Lock`（`Acquire/Renew/Release/Do`，Lua + owner 校验）；后端跟随 gocache；[cron.md](../architecture/cron.md) 重构复用。
+- **文件**：`lock/lock.go`、`cron/scheduler.go`（重构）
+- **依赖**：T3（cache）
+- **验收线**：`go test ./lock -run 'TestAcquire|TestRenew|TestRelease|TestDo|TestOwnerGuard'` 全绿；锁过期被抢后原 owner 无法误删/误续；Do 内 panic 也会 Release
+- **状态**：未开始
+
+### T38 通知（多通道）
+
+- **行为**：`Notifier` + `Notification` 接口 + 多通道分发（mail/sms/ws，单通道失败隔离）+ `SendAsync`（走 queue）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`notification/notification.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T22、T20、T7、T13（mail/sms/ws + queue 异步）
+- **验收线**：`go test ./notification -run 'TestSend|TestMultiChannel|TestFailIsolate|TestAsync'` 全绿；某通道失败其余通道仍投递、聚合 error 返回
+- **状态**：未开始
+
+### T39 追踪（OTel）
+
+- **行为**：`tracing.Init`（TracerProvider + OTLP exporter）+ gin 中间件/gorm 插件/httpclient transport/queue 四埋点 + request-id 打通 + 采样/禁用（no-op）；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`tracing/tracing.go`、各埋点接入、`bootstrap/builtins.go`（追加）
+- **依赖**：T12（logger）
+- **验收线**：`go test ./tracing -run 'TestInit|TestDisabled|TestSample'` 全绿；`enabled=false` 时 no-op 零开销；span 带 trace_id 且与 request-id 关联
+- **状态**：未开始
+
+### T35 Vite 资产管线
+
+- **行为**：`vite.Vite.IsHot/Tags`（hot-file 检测 + manifest 解析 + 依赖图）+ `asset()` 模板函数委托（vite 启用时）。
+- **文件**：`vite/vite.go`、`view/render.go`（asset 委托）
+- **依赖**：T33
+- **验收线**：`go test ./vite -run 'TestHot|TestManifest|TestTags'` 全绿；有 hot 文件时 `Tags` 输出 dev server 脚本、无 hot 时读 manifest 输出 hash 标签
+- **状态**：未开始
+
+### T33 视图渲染
+
+- **行为**：`view.Renderer`（加载 `[view] dir` 下全部模板 + 模板函数 `t/url/csrf/asset`）+ `c.Render(name, data)`（`router/context_view.go`）+ 布局走 `{{define}}`/`{{block}}` 约定；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`view/render.go`、`router/context_view.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T17、T4、T26（i18n/router/csrf 的模板函数）
+- **验收线**：`go test ./view -run 'TestRender|TestFuncs|TestLayout'` 与 `go test ./router -run 'TestContextView'` 全绿；`c.Render` 输出含 `{{t "xx"}}`/`{{csrf}}`/`{{url}}` 的渲染结果
+- **状态**：未开始
+
+### T32 testutil 测试辅助
+
+- **行为**：`testutil.App`（轻量 router + 中间件 + stub 依赖注入）+ `Request`（GET/POST/PUT/DELETE + `WithAuth` 注入身份 + `WithHeader`/`WithJSON`）+ `Response`（`AssertStatus/AssertCode/JSON`，吃统一信封）+ `TestDB`（sqlite 内存库 + 迁移 + 清理）。底层 httptest；非运行时 Provider。
+- **文件**：`testutil/{app.go,request.go,response.go,db.go}`
+- **依赖**：T4、T6、T3（router/响应/database）
+- **验收线**：`go test ./testutil -run 'TestApp|TestRequest|TestWithAuth|TestAssert|TestDB'` 全绿；`WithAuth` 注入身份后 `.Auth()` 路由通过、`AssertCode` 断言业务错误码
+- **状态**：未开始
+
+### T31 HTTP 客户端（resty 封装）
+
+- **行为**：`httpclient.Client` 封装 resty（默认超时 `timeout`/`connect_timeout`、重试退避 `retry`/`retry_wait`/`retry_max_wait`、JSON 便捷 `Get/Post/Put/Delete`、request-id 传播 `X-Request-ID`、日志脱敏、连接池、TLS `skip_verify`）+ `R(ctx)` 逃逸口；Provider 追加 builtins.go（顺序见 core §2 表）。
+- **文件**：`httpclient/client.go`、`bootstrap/builtins.go`（追加）
+- **依赖**：T12、T8
+- **验收线**：`go test ./httpclient -run 'TestGet|TestPost|TestRetry|TestTimeout|TestRequestID|TestEscapeHatch|TestSkipVerify'` 全绿；超时返回错误不卡死；request-id 头随 ctx 透传；非 2xx 返回错误
+- **状态**：未开始
+
+### T28 工厂与数据填充
+
+- **行为**：`factory`（`Define/Make/Create/Count/State` + `WithSeed/WithOverrides` 确定性）；`seed`（`Seeder` 接口 + `Register` + `axon seed [--only][--force]`，生产需 `--force`）；`cmd/seed.go` 接入根命令。
+- **文件**：`factory/factory.go`、`seed/seeder.go`、`cmd/seed.go`
+- **依赖**：T3、T8（根命令）、T9b（make factory/seeder 模板）
+- **验收线**：`go test ./factory -run 'TestDefine|TestMake|TestCreate|TestCount|TestState|TestSeed|TestOverride'` 全绿；`axon make factory User` 生成可编译文件；`axon seed --only users` 跑通一个 seeder；production 无 `--force` 拒绝执行
+- **状态**：未开始
+
+---
+
+## 收尾验收（全部切片完成后一次跑）
+
+```bash
+go build ./... && go vet ./... && go test ./...
+```
+
+覆盖端：框架库编译、静态检查、全部单测；脚手架冒烟（T9 的「生成 → 编译 → 启动」）单独走一遍。

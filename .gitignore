@@ -1,0 +1,37 @@
+# Binaries
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Coverage output
+*.out
+
+# Vendor
+/vendor/
+
+# Go workspace
+go.work
+go.work.sum
+
+# Environment (keep example)
+.env
+.env.*
+!.env.example
+
+# Runtime data
+storage/
+*.log
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# macOS
+.DS_Store

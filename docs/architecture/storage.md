@@ -1,0 +1,116 @@
+# 文件存储（Storage）
+
+> 状态：已确认｜日期：2026-12-16
+> 关联代码：`storage/`
+> 契约：[framework-overview.md](framework-overview.md) §6
+> 取代：无｜被取代：无
+
+## 1. 需求
+
+统一 `Storage` 接口 + 多驱动，用「盘（disk）」组织多套存储后端（本地、云），默认盘 + 具名盘可切换：本地开发用 local，生产切云盘只改配置。
+
+## 2. 设计
+
+```go
+// storage/storage.go
+type Storage interface {
+    Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error
+    Get(ctx context.Context, key string) (io.ReadCloser, error)
+    Delete(ctx context.Context, key string) error
+    Exists(ctx context.Context, key string) (bool, error)
+    Stat(ctx context.Context, key string) (FileInfo, error)
+    List(ctx context.Context, prefix string, limit int) ([]FileInfo, error)
+    Copy(ctx context.Context, src, dst string) error
+    Move(ctx context.Context, src, dst string) error
+    URL(ctx context.Context, key string) string                                         // 公开访问 URL
+    SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error)       // 私有临时签名 URL
+    UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error)       // 直传签名（可选能力，本地/S3 无则返回 ErrUnsupported）
+}
+
+type FileInfo struct {
+    Key, ETag, ContentType string
+    Size                   int64
+    LastModified           time.Time
+}
+```
+
+```go
+// storage/filesystem.go —— 多盘管理器
+type Filesystem struct {
+    defaultDisk string
+    disks       map[string]Storage
+}
+func (f *Filesystem) Disk(name string) (Storage, error) // 具名盘
+func (f *Filesystem) Default() Storage                  // 默认盘（等同 Disk("")）
+```
+
+| driver | 后端 | SDK |
+|---|---|---|
+| `local` | 本地文件系统 | 标准库 `os`/`io` |
+| `s3` | AWS S3 / MinIO / 任意 S3 兼容 | `github.com/minio/minio-go/v7` |
+| `oss` | 阿里云 OSS | `github.com/aliyun/aliyun-oss-go-sdk/oss` |
+| `cos` | 腾讯云 COS | `github.com/tencentyun/cos-go-sdk-v5` |
+| `obs` | 华为云 OBS | `github.com/huaweicloud/huaweicloud-sdk-go-obs/obs` |
+| `kodo` | 七牛云 Kodo | `github.com/qiniu/go-sdk/v7` |
+
+要点：
+
+- **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`Singleton("filesystem", …)` 进容器；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
+- **路径安全**：`local` 驱动 `Put/Get` 前对 key 做 `path.Clean` 并校验结果仍落在固定目录 `./storage` 内，拒绝 `..` 越界与绝对路径逃逸。
+- **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；本地/S3 无法直传时返回 `ErrUnsupported`，由调用方降级为「服务端中转上传」。
+- **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。
+- **后端差异收敛**：各云 SDK 的 PutOption（ACL、ContentType、分片阈值、CDN 域名）统一成 `PutOption` 函数式选项，未知选项按驱动忽略或报错。
+
+## 3. 配置
+
+```go
+type StorageConfig struct {
+    Default string                    `mapstructure:"default"`
+    Disks   map[string]StorageDisk    `mapstructure:"disks"`
+}
+
+type StorageDisk struct {
+    Driver    string `mapstructure:"driver"`     // local|s3|oss|cos|obs|kodo
+    Path      string `mapstructure:"path"`       // local URL 前缀，映射到固定磁盘目录 ./storage；默认 /storage
+    Endpoint  string `mapstructure:"endpoint"`   // s3/oss/obs
+    Region    string `mapstructure:"region"`     // s3/cos
+    Bucket    string `mapstructure:"bucket"`
+    AccessKey string `mapstructure:"access_key"`
+    SecretKey string `mapstructure:"secret_key"`
+    SecretID  string `mapstructure:"secret_id"`  // cos
+    Domain    string `mapstructure:"domain"`     // 自定义绑定域名/CDN（可选，s3/oss/cos/obs/kodo 通用）
+    UseSSL    bool   `mapstructure:"use_ssl"`    // s3/兼容 S3 用 HTTPS；oss/cos/obs/kodo 恒 HTTPS（忽略此字段）
+    ACL       string `mapstructure:"acl"`        // 默认私有/公开读（s3/oss/cos/obs/kodo）
+}
+```
+
+```toml
+[storage]
+default = "local"
+
+[storage.disks.local]
+driver = "local"
+path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage（serve 自动挂静态路由）
+
+[storage.disks.s3]
+driver = "s3"
+endpoint = "s3.amazonaws.com"   # 自建 MinIO 改 "127.0.0.1:9000"
+region = "us-east-1"
+bucket = "my-bucket"
+access_key = "AKIA..."
+secret_key = "..."
+use_ssl = true                  # AWS/公网 HTTPS；本地 MinIO 可设 false
+acl = "private"                 # private | public-read
+domain = ""                     # 可选：自定义绑定域名/CDN
+```
+
+## 4. 决策
+
+| 编号 | 问题 | 结论 |
+|---|---|---|
+| Q-7 | 文件存储 | 内置 local + S3 兼容 + OSS / COS / OBS / Kodo，统一 `Storage` 接口 + 多盘管理 |
+
+## 5. 任务
+
+- T10 文件存储：`Storage` 接口 + `Filesystem` 多盘 + local/s3 驱动，验收 `go test ./storage -run 'TestLocal|TestS3'`
+- T11 云存储驱动：oss/cos/obs/kodo 四驱动，验收各驱动用对应云 AK 做一次 Put/Get/Delete 往返（无 AK 则单测 mock 走接口）
