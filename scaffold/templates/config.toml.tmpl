@@ -26,5 +26,5 @@ driver = "memory"      # memory | redis | ristretto
 default = "default"
 
 [jwt.guards.default]
-secret = "replace-with-key:generate-output"
+secret = "{{.JWTSecret}}"
 issuer = "{{.AppName}}"

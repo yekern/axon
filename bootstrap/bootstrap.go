@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
+	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/router"
@@ -81,8 +84,10 @@ func reset() {
 }
 
 // Bootstrap builds the composition root (core §3 steps 1–6): load config →
-// init logger → register + boot providers → register lifecycle hooks/probes →
-// assemble the router → validate.
+// init logger → register providers → boot providers → assemble the router →
+// validate. On any failure after resources are opened, it tears down whatever
+// was started (close hooks + logger.Sync) so a failed boot never leaks pools,
+// goroutines, or file handles.
 func Bootstrap(name, version, configPath string, providers []container.Provider, cmds []axon.CommandProvider) (*axon.Application, error) {
 	reset()
 	app := axon.NewApplication(name, version)
@@ -97,12 +102,18 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 	if err := applyEnv(cfg); err != nil {
 		return nil, err
 	}
+	// Config-only safety checks run before any resource is opened (fail fast).
+	if err := validateConfig(cfg); err != nil {
+		return nil, err
+	}
 
 	// Step 3: unified logger.
 	if err := logger.Init(cfg.Log); err != nil {
 		return nil, err
 	}
+	logger.RedirectGin() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
 	app.SetLogger(logger.L())
+	database.SetIDStrategy(cfg.App.IDStrategy)
 
 	// Create the router before provider Boot so business providers can register
 	// routes in Boot (core-architecture §3 step 6).
@@ -117,25 +128,37 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 			return nil, fmt.Errorf("bootstrap: register %s: %w", p.Name(), err)
 		}
 	}
+
+	// Lifecycle hooks are registered before Boot so a partial Boot failure still
+	// tears down DB/Redis that earlier providers opened (reverse order runs
+	// provider hooks, then Redis, then DB).
+	registerLifecycle(app)
+
+	success := false
+	defer func() {
+		if !success {
+			RunCloseHooks()
+			logger.Sync()
+		}
+	}()
+
 	for _, p := range all {
 		if err := p.Boot(app); err != nil {
 			return nil, fmt.Errorf("bootstrap: boot %s: %w", p.Name(), err)
 		}
 	}
 
-	registerLifecycle(app)
-
-	// Step 6: finalize the router (auth factories, websocket hub, middleware,
+	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
 	// health routes) now that providers have booted.
 	if err := finalizeRouter(app); err != nil {
 		return nil, err
 	}
-
-	if err := validate(app); err != nil {
+	if err := validateRoutes(app); err != nil {
 		return nil, err
 	}
 
 	app.SetCommands(cmds)
+	success = true
 	return app, nil
 }
 
@@ -156,7 +179,7 @@ func applyEnv(cfg *config.Config) error {
 	return nil
 }
 
-// registerLifecycle wires the DB/Redis close hooks and readiness probes.
+// registerLifecycle wires the DB/Redis/cache close hooks and readiness probes.
 func registerLifecycle(app *axon.Application) {
 	OnClose(func() {
 		if db := app.Database(); db != nil {
@@ -166,6 +189,12 @@ func registerLifecycle(app *axon.Application) {
 	OnClose(func() {
 		if rc := app.Redis(); rc != nil {
 			_ = rc.Close()
+		}
+	})
+	OnClose(func() {
+		// Backends that hold background resources (ristretto) get torn down.
+		if cl, ok := app.Cache().(interface{ Close() }); ok {
+			cl.Close()
 		}
 	})
 	RegisterProbe("database", func() error {
@@ -205,11 +234,14 @@ func createRouter(app *axon.Application) error {
 	r.Use(middleware.CORS(cfg.Cors))
 	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
 	app.SetRouter(r)
-	return nil
+	// Bind the router as a well-known singleton so business providers can resolve
+	// it from the container (container.Application does not expose Router() —
+	// doing so would make container import router and invite an import cycle).
+	return app.Container().Instance("router", r)
 }
 
-// finalizeRouter applies auth factories, the websocket hub, fixed middleware
-// order, and health routes after providers have booted.
+// finalizeRouter applies auth factories, the websocket hub, rate limiting, and
+// health routes after providers have booted.
 func finalizeRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := app.Router()
@@ -234,6 +266,21 @@ func finalizeRouter(app *axon.Application) error {
 				return middleware.Require(authz, perms)
 			},
 		)
+	}
+
+	// Rate limiting (T27): ip-keyed runs in the global slot (before auth, so it
+	// also throttles anonymous floods); user-keyed must run after auth to see the
+	// identity, so it goes in the post-auth slot.
+	if cfg.RateLimit.Enabled {
+		rl, err := middleware.RateLimit(cfg.RateLimit, app.Redis())
+		if err != nil {
+			return fmt.Errorf("bootstrap: rate limit: %w", err)
+		}
+		if cfg.RateLimit.KeyBy == "user" || cfg.RateLimit.KeyBy == "ip+user" {
+			r.SetPostAuth(rl)
+		} else {
+			r.Use(rl)
+		}
 	}
 
 	// websocket hub (redis bus when enabled and available).
@@ -276,13 +323,53 @@ func registerHealthRoutes(r *router.Router) {
 	})
 }
 
-// validate runs startup safety checks.
-func validate(app *axon.Application) error {
-	cfg := app.Config()
+// validateConfig runs config-only startup safety checks before any resource is
+// opened. Production-only checks that depend on abilities not yet implemented
+// (crypt/sms/mail — T16/T20/T22) are added alongside those tasks.
+func validateConfig(cfg *config.Config) error {
 	for _, o := range cfg.Cors.AllowedOrigins {
 		if o == "*" && cfg.Cors.AllowCredentials {
 			return errors.New("bootstrap: cors.allowed_origins '*' cannot be combined with allow_credentials=true")
 		}
 	}
+	if cfg.App.Env == "production" && cfg.App.Key == "" {
+		return errors.New("bootstrap: app.key is required in production")
+	}
 	return nil
+}
+
+// validateRoutes cross-checks route guards against the JWT registry so a
+// .Guard("typo") fails startup with an error instead of panicking inside Build.
+func validateRoutes(app *axon.Application) error {
+	reg := app.JWT()
+	if reg == nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, name := range reg.Names() {
+		known[name] = true
+	}
+	for _, rt := range app.Router().Routes() {
+		if rt.Guard != "" && !known[rt.Guard] {
+			return fmt.Errorf("bootstrap: route %s %s references unknown jwt guard %q", rt.Method, rt.Path, rt.Guard)
+		}
+	}
+	return nil
+}
+
+// mountStatic serves the public/ directory at / (robots, favicon, .well-known,
+// static assets). Missing directory is not an error; directory listing is
+// disabled.
+func mountStatic(r *router.Router, dir string) {
+	if _, err := os.Stat(dir); err != nil {
+		return
+	}
+	// Serve the public/ tree under a catch-all. No exact "/" route is
+	// registered (a business GET "/" would collide with it); http.FileServer
+	// serves index.html for "/" through the catch-all. Directory listing is
+	// disabled by FileServer.
+	fs := http.Dir(dir)
+	r.GET("/*filepath", func(c *router.Context) {
+		http.FileServer(fs).ServeHTTP(c.Writer, c.Request)
+	})
 }

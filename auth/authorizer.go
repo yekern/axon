@@ -80,7 +80,9 @@ func (a *RBACAuthorizer) InvalidateUser(tenantID, userID string) {
 }
 
 func permKey(tenantID string, version int, userID string) string {
-	return fmt.Sprintf("perm:%s:v%d:%s", tenantID, version, userID)
+	// Encode components so a crafted tenant/user ID cannot collide two
+	// identities' cached permission entries (e.g. tenant "a:v1:" vs "a").
+	return fmt.Sprintf("perm:%s:v%d:%s", encodeComponent(tenantID), version, encodeComponent(userID))
 }
 
 func (a *RBACAuthorizer) permissions(id *support.Identity) []string {

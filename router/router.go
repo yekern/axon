@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -21,8 +22,9 @@ type Router struct {
 	engine  *gin.Engine
 	baseURL string // app.url
 
-	global []MiddlewareFunc
-	routes []*Route
+	global   []MiddlewareFunc
+	postAuth []MiddlewareFunc // runs after auth/perm, before the handler
+	routes   []*Route
 
 	authFactory func(AuthMode, string) MiddlewareFunc
 	permFactory func([]string) MiddlewareFunc
@@ -68,6 +70,14 @@ func (r *Router) SetAuthFactories(auth func(AuthMode, string) MiddlewareFunc, pe
 // it stores app.DB()/app.Cache()/… into the request KV).
 func (r *Router) SetServices(fn func(*Context)) {
 	r.services = fn
+}
+
+// SetPostAuth registers middleware that runs after the auth/permission chain
+// and before the handler. This is for middleware that needs the authenticated
+// identity (e.g. user-keyed rate limiting), which the global/route slots —
+// running before auth — cannot see.
+func (r *Router) SetPostAuth(mws ...MiddlewareFunc) {
+	r.postAuth = append(r.postAuth, mws...)
 }
 
 // SetWebSocket wires the websocket hub for Upgrade routes.
@@ -117,16 +127,58 @@ func (r *Router) Build() {
 	for _, rt := range r.routes {
 		r.engine.Handle(rt.method, rt.path, r.buildChain(*rt)...)
 	}
-	// Single catch-all OPTIONS (204) so a CORS preflight reaches the middleware
-	// chain — gin 404s unmatched methods, and per-path OPTIONS registration
-	// would collide on wildcard names across methods. Explicit OPTIONS routes
-	// win by priority (static/param > catch-all).
-	route := Route{
-		method:  http.MethodOptions,
-		path:    "/*path",
-		handler: func(c *Context) { c.Status(http.StatusNoContent) },
+	r.registerPreflightOptions()
+}
+
+// registerPreflightOptions auto-registers an OPTIONS(204) route for every path
+// that has a non-OPTIONS route but no explicit OPTIONS route, so a CORS
+// preflight reaches the middleware chain (gin 404s unmatched methods). Param
+// names are normalized to a placeholder so GET /users/:id and POST /users/:name
+// map to one OPTIONS route without a wildcard-name conflict in gin's OPTIONS
+// tree. Explicit OPTIONS routes win: a normalized path already present is not
+// re-registered, and no root catch-all is used (a catch-all would panic when
+// an explicit OPTIONS route has a static/param segment).
+func (r *Router) registerPreflightOptions() {
+	has := map[string]bool{}
+	for _, rt := range r.routes {
+		if rt.method == http.MethodOptions {
+			has[normalizePattern(rt.path)] = true
+		}
 	}
-	r.engine.Handle(http.MethodOptions, "/*path", r.buildChain(route)...)
+	handler := func(c *Context) { c.Status(http.StatusNoContent) }
+	for _, rt := range r.routes {
+		if rt.method == http.MethodOptions {
+			continue
+		}
+		norm := normalizePattern(rt.path)
+		if has[norm] {
+			continue
+		}
+		has[norm] = true
+		r.engine.Handle(http.MethodOptions, norm, r.buildChain(Route{
+			method:  http.MethodOptions,
+			path:    norm,
+			handler: handler,
+		})...)
+	}
+}
+
+// normalizePattern replaces :name/*name wildcards with a canonical placeholder
+// so paths that differ only in param names map to one preflight route.
+func normalizePattern(path string) string {
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if (path[i] == ':' || path[i] == '*') && (i == 0 || path[i-1] == '/') {
+			b.WriteByte(path[i])
+			for i+1 < len(path) && path[i+1] != '/' {
+				i++
+			}
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
 }
 
 // HTTP verb registration. Each returns the Route for fluent chaining.
@@ -182,6 +234,7 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 	if len(route.permissions) > 0 && r.permFactory != nil {
 		chain = append(chain, r.wrap(r.permFactory(route.permissions)))
 	}
+	chain = append(chain, r.wrapMW(r.postAuth...)...)
 	chain = append(chain, r.wrap(route.handler))
 	return chain
 }

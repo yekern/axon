@@ -52,9 +52,16 @@ func (r *Repository[T]) Count(ctx context.Context, conds ...any) (int64, error) 
 	return n, db.Count(&n).Error
 }
 
-// Update saves all fields of v by primary key.
+// Update writes all fields of v by primary key. It uses Updates (not Save)
+// because Save has an upsert fallback that can resurrect a soft-deleted row:
+// when the scoped UPDATE affects zero rows (deleted_at IS NOT NULL), Save
+// falls back to INSERT … ON CONFLICT, clearing deleted_at and re-inserting
+// missing rows. Updates updates active rows only.
 func (r *Repository[T]) Update(ctx context.Context, v *T) error {
-	return r.db.WithContext(ctx).Save(v).Error
+	// Model(v) so the WHERE is derived from v's primary key (not a zero-value
+	// model); Select("*") writes all fields. Updates (unlike Save) has no upsert
+	// fallback, so a soft-deleted row (0 rows matched) is never resurrected.
+	return r.db.WithContext(ctx).Model(v).Select("*").Updates(v).Error
 }
 
 // Delete soft-deletes v (sets DeletedAt). Use ForceDelete for a hard delete.

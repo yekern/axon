@@ -39,6 +39,12 @@ func (c *memoryCache) Get(_ context.Context, key string) (any, bool) {
 	return it.value, true
 }
 
+// sweepThreshold bounds map growth: when the map exceeds this many entries,
+// Set opportunistically sweeps expired items. One-time keys that are never
+// re-read are still reclaimed, so the default memory driver cannot grow
+// without bound.
+const sweepThreshold = 10000
+
 func (c *memoryCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
 	if ttl == 0 {
 		ttl = c.ttl
@@ -49,6 +55,14 @@ func (c *memoryCache) Set(_ context.Context, key string, value any, ttl time.Dur
 	}
 	c.mu.Lock()
 	c.items[key] = memoryItem{value: value, expire: expire}
+	if len(c.items) > sweepThreshold {
+		now := time.Now()
+		for k, it := range c.items {
+			if !it.expire.IsZero() && now.After(it.expire) {
+				delete(c.items, k)
+			}
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }

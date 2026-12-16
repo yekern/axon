@@ -235,10 +235,12 @@ func (m *JWTManager) Revoke(refreshToken string) error {
 // RevokeAll invalidates every refresh token for a user in this guard (force
 // logout). The guard name in the prefix keeps guards isolated.
 func (m *JWTManager) RevokeAll(userID string) error {
-	return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+userID+":")
+	return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
 }
 
-// refreshKey namespaces the refresh cache entry by guard + user + jti.
+// refreshKey namespaces the refresh cache entry by guard + user + jti. The
+// user ID is encoded so it cannot collide with another user's prefix (a ':'
+// in the ID would otherwise let RevokeAll("a") also match user "a:b").
 func (m *JWTManager) refreshKey(userID, jti string) string {
-	return refreshKeyPrefix + m.guard + ":" + userID + ":" + jti
+	return refreshKeyPrefix + m.guard + ":" + encodeComponent(userID) + ":" + jti
 }

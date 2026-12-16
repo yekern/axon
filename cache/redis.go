@@ -5,10 +5,23 @@ import (
 	"context"
 	"encoding/gob"
 	"fmt"
+	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 )
+
+// init pre-registers the common dynamic types that business code stores in the
+// cache. gob requires the concrete type be registered before an interface value
+// is encoded/decoded; primitives and slices of primitives are pre-registered,
+// but time.Time and maps are not.
+func init() {
+	gob.Register(time.Time{})
+	gob.Register(map[string]string{})
+	gob.Register(map[string]any{})
+	gob.Register([]map[string]string{})
+	gob.Register(map[string][]string{})
+}
 
 // redisKeyPrefix namespaces cache keys so Clear never touches queue/session
 // keys sharing the same redis DB.
@@ -72,7 +85,11 @@ func (c *redisCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
 }
 
 func (c *redisCache) DeleteByPrefix(ctx context.Context, prefix string) error {
-	iter := c.client.Scan(ctx, 0, c.key(prefix)+"*", 0).Iterator()
+	// Escape glob metacharacters so the prefix is matched literally — the
+	// memory/ristretto backends use strings.HasPrefix, and an unescaped '*'
+	// or '[' in a caller-supplied prefix would over-match and delete unrelated
+	// keys (e.g. RevokeAll with a wildcard-containing user ID).
+	iter := c.client.Scan(ctx, 0, c.key(escapeGlob(prefix))+"*", 0).Iterator()
 	for key := range iter.Vals(ctx) {
 		if err := c.client.Del(ctx, key).Err(); err != nil {
 			return err
@@ -81,13 +98,25 @@ func (c *redisCache) DeleteByPrefix(ctx context.Context, prefix string) error {
 	return iter.Err()
 }
 
+// escapeGlob escapes redis glob metacharacters so they match literally.
+func escapeGlob(s string) string {
+	return strings.NewReplacer(
+		`\`, `\\`,
+		`*`, `\*`,
+		`?`, `\?`,
+		`[`, `\[`,
+		`]`, `\]`,
+	).Replace(s)
+}
+
 func (c *redisCache) Clear(ctx context.Context) error {
 	return c.DeleteByPrefix(ctx, "")
 }
 
-// encode gob-encodes a cache value. Built-in types (string, numbers, bool,
-// []byte, time.Time, and their slices/maps) round-trip without setup; custom
-// structs must be registered once via gob.Register(Type{}) at init.
+// encode gob-encodes a cache value. Primitives, slices of primitives, time.Time,
+// and the map types registered in init round-trip without setup; any other
+// dynamic type (custom structs, other maps) must be registered once via
+// gob.Register(Type{}) before first use.
 func encode(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	// Encode the interface (&v), not the concrete value, so gob records the

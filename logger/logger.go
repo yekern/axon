@@ -15,6 +15,9 @@ import (
 
 var (
 	global *zap.Logger
+	// skip reports the caller of the package wrapper functions (Debug/Info/…)
+	// rather than the wrapper itself.
+	skip   = zap.NewNop()
 	stopFn func() // stops the daily rotation goroutine
 )
 
@@ -41,7 +44,13 @@ func Init(cfg config.LogConfig) error {
 		return err
 	}
 
-	global = zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCallerSkip(1))
+	// Stop any previous logger's rotation goroutine before replacing it (Init
+	// may run more than once in tests/embedded apps).
+	if stopFn != nil {
+		stopFn()
+	}
+	global = zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCaller())
+	skip = global.WithOptions(zap.AddCallerSkip(1))
 	stopFn = closeFn
 	return nil
 }
@@ -73,16 +82,16 @@ func L() *zap.Logger {
 }
 
 // Debug logs at debug level.
-func Debug(msg string, fields ...zap.Field) { L().Debug(msg, fields...) }
+func Debug(msg string, fields ...zap.Field) { skip.Debug(msg, fields...) }
 
 // Info logs at info level.
-func Info(msg string, fields ...zap.Field) { L().Info(msg, fields...) }
+func Info(msg string, fields ...zap.Field) { skip.Info(msg, fields...) }
 
 // Warn logs at warn level.
-func Warn(msg string, fields ...zap.Field) { L().Warn(msg, fields...) }
+func Warn(msg string, fields ...zap.Field) { skip.Warn(msg, fields...) }
 
 // Error logs at error level.
-func Error(msg string, fields ...zap.Field) { L().Error(msg, fields...) }
+func Error(msg string, fields ...zap.Field) { skip.Error(msg, fields...) }
 
 // With returns a logger derived with the given structured fields.
 func With(fields ...zap.Field) *zap.Logger { return L().With(fields...) }

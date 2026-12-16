@@ -4,9 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// nameRe restricts a make name to identifier-safe characters (no '/', '\', or
+// '.'), so a name can never traverse out of the project directory.
+var nameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Field is a parsed model field (name:type from --fields).
 type Field struct {
@@ -90,6 +95,9 @@ func DetectProject(dir string) (string, error) {
 func Make(dir, kind, name, fieldsSpec string) error {
 	if name == "" {
 		return fmt.Errorf("scaffold: name is empty")
+	}
+	if !nameRe.MatchString(name) {
+		return fmt.Errorf("scaffold: invalid name %q (must match %s)", name, nameRe)
 	}
 	if _, err := DetectProject(dir); err != nil {
 		return err

@@ -61,12 +61,19 @@ func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
 	}
 }
 
-// bearer extracts the token from an Authorization: Bearer header.
+// bearer extracts the token from an Authorization: Bearer header or, for
+// WebSocket handshakes where browsers cannot set Authorization, from the
+// Sec-WebSocket-Protocol subprotocol header ("Bearer <token>").
 func bearer(r *nethttp.Request) string {
 	const prefix = "Bearer "
-	h := r.Header.Get("Authorization")
-	if len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
+	if h := r.Header.Get("Authorization"); len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
 		return h[len(prefix):]
+	}
+	for _, p := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
+		p = strings.TrimSpace(p)
+		if len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix) {
+			return p[len(prefix):]
+		}
 	}
 	return ""
 }

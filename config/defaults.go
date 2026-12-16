@@ -73,6 +73,8 @@ func defaults(v *viper.Viper) {
 
 	// storage
 	v.SetDefault("storage.default", "local")
+	v.SetDefault("storage.disks.local.driver", "local")
+	v.SetDefault("storage.disks.local.path", "./storage")
 
 	// queue
 	v.SetDefault("queue.driver", "redis")
@@ -80,6 +82,15 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("queue.retry_max", 3)
 	v.SetDefault("queue.redis.stream", "events")
 	v.SetDefault("queue.redis.group", "app-consumer")
+	v.SetDefault("queue.rocketmq.endpoint", "")
+	v.SetDefault("queue.rocketmq.access_key", "")
+	v.SetDefault("queue.rocketmq.secret_key", "")
+	v.SetDefault("queue.rocketmq.producer_group", "")
+	v.SetDefault("queue.rocketmq.consumer_group", "")
+	v.SetDefault("queue.rabbitmq.url", "")
+	v.SetDefault("queue.rabbitmq.exchange", "")
+	v.SetDefault("queue.nsq.nsqd", []string{})
+	v.SetDefault("queue.nsq.lookupd", []string{})
 
 	// i18n
 	v.SetDefault("i18n.default", "zh")
@@ -104,10 +115,41 @@ func defaults(v *viper.Viper) {
 	// sms
 	v.SetDefault("sms.driver", "log")
 	v.SetDefault("sms.default_sign", "")
+	v.SetDefault("sms.aliyun.access_key_id", "")
+	v.SetDefault("sms.aliyun.access_secret", "")
+	v.SetDefault("sms.aliyun.endpoint", "")
+	v.SetDefault("sms.aliyun.sign_name", "")
+	v.SetDefault("sms.tencent.secret_id", "")
+	v.SetDefault("sms.tencent.secret_key", "")
+	v.SetDefault("sms.tencent.region", "")
+	v.SetDefault("sms.tencent.sdk_app_id", "")
+	v.SetDefault("sms.tencent.sign_name", "")
+	v.SetDefault("sms.huawei.access_key", "")
+	v.SetDefault("sms.huawei.secret_key", "")
+	v.SetDefault("sms.huawei.region", "")
+	v.SetDefault("sms.huawei.endpoint", "")
+	v.SetDefault("sms.huawei.sign_id", "")
+	v.SetDefault("sms.huawei.sender", "")
 
 	// mail
 	v.SetDefault("mail.driver", "log")
 	v.SetDefault("mail.from", "")
+	v.SetDefault("mail.smtp.host", "")
+	v.SetDefault("mail.smtp.port", 25)
+	v.SetDefault("mail.smtp.username", "")
+	v.SetDefault("mail.smtp.password", "")
+	v.SetDefault("mail.smtp.ssl", false)
+	v.SetDefault("mail.aliyun.access_key_id", "")
+	v.SetDefault("mail.aliyun.access_secret", "")
+	v.SetDefault("mail.aliyun.endpoint", "")
+	v.SetDefault("mail.aliyun.account_name", "")
+	v.SetDefault("mail.tencent.secret_id", "")
+	v.SetDefault("mail.tencent.secret_key", "")
+	v.SetDefault("mail.tencent.region", "")
+	v.SetDefault("mail.tencent.from_email", "")
+	v.SetDefault("mail.sendcloud.api_user", "")
+	v.SetDefault("mail.sendcloud.api_key", "")
+	v.SetDefault("mail.sendcloud.from", "")
 
 	// view
 	v.SetDefault("view.dir", "./views")

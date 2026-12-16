@@ -225,6 +225,19 @@ func TestRejectOtherFormat(t *testing.T) {
 	}
 }
 
+func TestRejectNonTomlExtension(t *testing.T) {
+	// Format is fixed TOML regardless of extension (SetConfigType forces it):
+	// a valid JSON file named config.json must still be rejected.
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(p, []byte("{\"app\": {\"name\": \"x\"}}\n"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if _, err := config.Load(p); err == nil {
+		t.Fatal("expected error for non-.toml extension")
+	}
+}
+
 func TestConfigPath(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "custom.toml")

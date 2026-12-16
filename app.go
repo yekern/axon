@@ -174,17 +174,18 @@ func (a *Application) JWT() *auth.GuardRegistry {
 }
 
 // SetCommands stores the business cobra command providers (bootstrap step 7).
+// The slice is copied so later caller mutation cannot change root state.
 func (a *Application) SetCommands(cmds []CommandProvider) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cmds = cmds
+	a.cmds = append([]CommandProvider(nil), cmds...)
 }
 
-// Commands returns the business command providers.
+// Commands returns the business command providers (a defensive copy).
 func (a *Application) Commands() []CommandProvider {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.cmds
+	return append([]CommandProvider(nil), a.cmds...)
 }
 
 // Compile-time guarantee: *Application satisfies the surface providers see.

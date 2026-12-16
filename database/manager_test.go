@@ -8,7 +8,6 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
-	"github.com/yekern/axon/router"
 )
 
 type mockApp struct {
@@ -18,7 +17,6 @@ type mockApp struct {
 
 func (m *mockApp) Container() *container.Container { return m.c }
 func (m *mockApp) Config() *config.Config          { return m.cfg }
-func (m *mockApp) Router() *router.Router          { return nil }
 
 func TestManager(t *testing.T) {
 	dir := t.TempDir()

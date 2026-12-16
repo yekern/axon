@@ -59,11 +59,11 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 			params[k] = v
 		}
 		parts := []string{
-			"host=" + conn.Host,
+			"host=" + pgQuote(conn.Host),
 			"port=" + strconv.Itoa(port),
-			"user=" + conn.Username,
-			"password=" + conn.Password,
-			"dbname=" + conn.Database,
+			"user=" + pgQuote(conn.Username),
+			"password=" + pgQuote(conn.Password),
+			"dbname=" + pgQuote(conn.Database),
 		}
 		keys := make([]string, 0, len(params))
 		for k := range params {
@@ -71,7 +71,7 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			parts = append(parts, k+"="+params[k])
+			parts = append(parts, k+"="+pgQuote(params[k]))
 		}
 		return strings.Join(parts, " "), nil
 
@@ -90,6 +90,19 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 // naming strategy (singular table names), the zap log bridge, and connection
 // pooling. It does not connect (gorm opens lazily) — connectivity is validated
 // at Boot via Ping.
+// pgQuote quotes a libpq keyword/value for a DSN. Values containing whitespace,
+// single quotes, or backslashes are wrapped in single quotes with `\` and `'`
+// escaped, so passwords/dbnames/params with special characters cannot corrupt
+// or misparse the DSN.
+func pgQuote(s string) string {
+	if !strings.ContainsAny(s, " \t\n'\\") {
+		return s
+	}
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	return "'" + s + "'"
+}
+
 // ensureSQLiteDir creates the parent directory for a sqlite file path — sqlite
 // cannot create it itself and fails to open. :memory: and file: URIs are left
 // untouched (the caller owns those).

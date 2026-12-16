@@ -6,7 +6,9 @@ package scaffold
 
 import (
 	"bytes"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"go/format"
 	"io/fs"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+	"time"
 )
 
 //go:embed templates
@@ -28,6 +31,7 @@ type templateData struct {
 	Module           string
 	AppName          string
 	FrameworkVersion string
+	JWTSecret        string // random per-generation secret (never a fixed placeholder)
 }
 
 // emptyDirs are created so the project layout is ready on disk (git does not
@@ -60,7 +64,12 @@ func Generate(dir, module, appName string) error {
 	if appName == "" {
 		appName = DirName(module)
 	}
-	data := templateData{Module: module, AppName: appName, FrameworkVersion: FrameworkVersion}
+	data := templateData{
+		Module:           module,
+		AppName:          appName,
+		FrameworkVersion: FrameworkVersion,
+		JWTSecret:        generateSecret(),
+	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -118,5 +127,39 @@ func render(src, dst string, data any) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(dst, out, 0o644)
+	return atomicWrite(dst, out)
+}
+
+// atomicWrite writes data to dst via a temp file + rename so a failed write
+// (disk full, etc.) never leaves a truncated or partial destination.
+func atomicWrite(dst string, data []byte) error {
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".axon-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after successful rename
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
+// generateSecret returns a random 32-byte hex secret for the generated JWT
+// guard, so a scaffolded app never ships with a fixed, repository-known secret.
+func generateSecret() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand is effectively infallible; fall back to a time-based value
+		// only in the impossible case.
+		return hex.EncodeToString([]byte(fmt.Sprintf("axon-%d", time.Now().UnixNano())))
+	}
+	return hex.EncodeToString(b)
 }

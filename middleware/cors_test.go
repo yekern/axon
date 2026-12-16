@@ -104,7 +104,11 @@ func TestRateLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg := config.RateLimitConfig{Enabled: true, Driver: "memory", Requests: 2, Window: "1m", KeyBy: "ip"}
 	r := router.NewRouter("")
-	r.Use(middleware.RateLimit(cfg, nil))
+	rl, err := middleware.RateLimit(cfg, nil)
+	if err != nil {
+		t.Fatalf("RateLimit: %v", err)
+	}
+	r.Use(rl)
 	r.GET("/x", func(c *router.Context) { c.Success("ok") })
 
 	for i := 0; i < 2; i++ {

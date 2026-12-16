@@ -2,7 +2,6 @@ package container
 
 import (
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/router"
 )
 
 // Provider is a two-phase component.
@@ -19,11 +18,15 @@ type Provider interface {
 // Application is the minimal composition-root surface a Provider needs during
 // Register/Boot. *axon.Application satisfies it. It is declared here — not as
 // the concrete root type — to keep container free of an import cycle with the
-// root package. It grows additively as later abilities need more of the root.
+// root package.
+//
+// It deliberately exposes only Container and Config: adding accessors for
+// ability types (router, auth, …) would make container depend on packages that
+// themselves import container to implement Provider, which becomes an import
+// cycle the moment router gains ability packages (core §4.2). Providers that
+// need a shared singleton (e.g. the router) resolve it from the container
+// instead — bootstrap binds it under a well-known name before Boot.
 type Application interface {
 	Container() *Container
 	Config() *config.Config
-	// Router returns the router; available during Provider.Boot so business
-	// providers can register routes (core-architecture §3 step 6).
-	Router() *router.Router
 }

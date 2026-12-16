@@ -2,10 +2,11 @@ package config
 
 // WSConfig holds the WebSocket settings.
 type WSConfig struct {
-	Path             string `mapstructure:"path"`
-	HandshakeTimeout int    `mapstructure:"handshake_timeout"`
-	Heartbeat        int    `mapstructure:"heartbeat"`
-	BusEnabled       bool   `mapstructure:"bus_enabled"`
+	Path             string   `mapstructure:"path"`
+	HandshakeTimeout int      `mapstructure:"handshake_timeout"`
+	Heartbeat        int      `mapstructure:"heartbeat"`
+	BusEnabled       bool     `mapstructure:"bus_enabled"`
+	AllowedOrigins   []string `mapstructure:"allowed_origins"` // cross-origin WS allowlist
 }
 
 // ViewConfig holds the template rendering settings.

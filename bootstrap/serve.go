@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,13 @@ func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 
 func serve(app *axon.Application) error {
 	cfg := app.Config()
+	publicDir := cfg.Vite.PublicDir
+	if publicDir == "" {
+		publicDir = "public"
+	}
+	// Static assets must be mounted before Build (Handler() triggers it).
+	mountStatic(app.Router(), publicDir)
+
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
 		Handler:           app.Router().Handler(),
@@ -43,32 +51,47 @@ func serve(app *axon.Application) error {
 		IdleTimeout:       time.Duration(cfg.Server.IdleTimeout) * time.Second,
 	}
 
+	// Cleanup runs exactly once across the signal path and the error path.
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		RunCloseHooks() // reverse order: ws → cache → redis → database
+		logger.Sync()
+	}
+
 	// Register signal handling before ListenAndServe so there is no window where
 	// SIGINT/SIGTERM uses the default (killing without graceful shutdown).
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
-	done := make(chan struct{})
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
-		<-sig
+		defer wg.Done()
+		select {
+		case <-sig:
+		case <-stop:
+			return // server already failed; cleanup runs on the main path
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Error("graceful shutdown", zap.Error(err))
 		}
-		RunCloseHooks() // reverse order: ws → cache/redis → database
-		logger.Sync()
-		close(done)
+		cleanupOnce.Do(cleanup)
 	}()
 
 	logger.Info("server listening", zap.String("addr", srv.Addr))
 	err := srv.ListenAndServe()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		RunCloseHooks()
-		logger.Sync()
+		// ListenAndServe failed (e.g. port in use): stop the shutdown goroutine
+		// and clean up once before returning.
+		close(stop)
+		wg.Wait()
+		cleanupOnce.Do(cleanup)
 		return err
 	}
-	<-done
+	wg.Wait()
 	return nil
 }

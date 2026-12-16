@@ -45,8 +45,9 @@ func NewManager(cfg config.DatabaseConfig, slowSQL int) (*Manager, error) {
 }
 
 // DB returns the named connection (no args → default), building it lazily.
-// It panics on an unknown name: Boot has already validated every configured
-// connection, so this is a programming error, not a runtime condition.
+// It panics only on an unknown name — a programming error, since Boot has
+// already validated every configured connection — and on a build error that
+// Boot's Validate should have surfaced first.
 func (m *Manager) DB(name ...string) *gorm.DB {
 	n := m.defaultName
 	if len(name) > 0 {
@@ -58,16 +59,30 @@ func (m *Manager) DB(name ...string) *gorm.DB {
 	if db, ok := m.conns[n]; ok {
 		return db
 	}
-	conn, ok := m.configs[n]
-	if !ok {
+	if _, ok := m.configs[n]; !ok {
 		panic(fmt.Sprintf("database: unknown connection %q", n))
 	}
-	db, err := NewGorm(conn, m.slowSQL)
+	db, err := m.openLocked(n)
 	if err != nil {
 		panic(fmt.Sprintf("database: build connection %q: %v", n, err))
 	}
-	m.conns[n] = db
 	return db
+}
+
+// openLocked builds (and caches) the named connection. The caller must hold
+// m.mu. It returns errors so Validate can report connection/build failures
+// instead of panicking (T3: "connect failure returns error, no panic").
+func (m *Manager) openLocked(n string) (*gorm.DB, error) {
+	if db, ok := m.conns[n]; ok {
+		return db, nil
+	}
+	conn := m.configs[n]
+	db, err := NewGorm(conn, m.slowSQL)
+	if err != nil {
+		return nil, err
+	}
+	m.conns[n] = db
+	return db, nil
 }
 
 // Default returns the default connection.
@@ -86,10 +101,16 @@ func (m *Manager) Names() []string {
 }
 
 // Validate builds and pings every configured connection. Called at Boot so
-// misconfiguration fails startup rather than first use.
+// misconfiguration fails startup with an error rather than first use or a panic.
 func (m *Manager) Validate(ctx context.Context) error {
 	for _, name := range m.Names() {
-		sqlDB, err := m.DB(name).DB()
+		m.mu.Lock()
+		db, err := m.openLocked(name)
+		m.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("database: %q: %w", name, err)
+		}
+		sqlDB, err := db.DB()
 		if err != nil {
 			return fmt.Errorf("database: %q: %w", name, err)
 		}

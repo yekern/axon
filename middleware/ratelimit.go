@@ -24,13 +24,13 @@ import (
 // uses an atomic Lua script). The key dimension is cfg.KeyBy (ip|user|ip+user);
 // exceeding the limit responds 429 with Retry-After (middleware.md §3). A
 // backend error fails open (the request proceeds).
-func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) router.MiddlewareFunc {
+func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) (router.MiddlewareFunc, error) {
 	if !cfg.Enabled {
-		return func(c *router.Context) { c.Next() }
+		return func(c *router.Context) { c.Next() }, nil
 	}
 	l, err := newLimiter(cfg, client)
 	if err != nil {
-		panic(fmt.Sprintf("middleware: rate limit: %v", err))
+		return nil, fmt.Errorf("middleware: rate limit: %w", err)
 	}
 	return func(c *router.Context) {
 		ip := clientIPFrom(c.Request.RemoteAddr, c.Request.Header, cfg.TrustProxy)
@@ -53,7 +53,7 @@ func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) router.Middle
 			return
 		}
 		c.Next()
-	}
+	}, nil
 }
 
 // limiter is the backend abstraction for a fixed-window counter.

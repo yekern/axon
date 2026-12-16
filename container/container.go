@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -31,19 +34,34 @@ type Definition struct {
 	shared  bool // true = singleton (built once, cached); false = transient
 }
 
+// call is an in-flight singleton build. Concurrent first-use of the same name
+// shares one build via the WaitGroup (singleflight) instead of building twice.
+type call struct {
+	wg  sync.WaitGroup
+	val any
+	err error
+}
+
+// chainSet is the per-goroutine resolution chain used for cycle detection.
+type chainSet struct {
+	names map[string]bool
+}
+
 // Container is a small manual DI container.
 //
 // A binding's factory may take zero arguments or a single *Container (to
 // resolve dependencies), and may return a single value or (value, error).
 // Singletons are built lazily on first Resolve; Transients rebuild each time.
+// Concurrent resolution of a not-yet-built singleton is singleflight: callers
+// share one build and one result. Circular dependencies (A → … → A) are
+// detected per resolution chain and reported as ErrCircular.
 type Container struct {
-	mu        sync.RWMutex
+	mu        sync.Mutex
 	bindings  map[string]Definition
 	instances map[string]any
 	aliases   map[string]string
-
-	resMu     sync.Mutex
-	resolving map[string]bool // names currently being built — cycle detection
+	calls     map[string]*call // in-flight singleton builds (singleflight)
+	chains    sync.Map         // goroutine id (int64) → *chainSet
 }
 
 // New returns an empty Container.
@@ -52,7 +70,7 @@ func New() *Container {
 		bindings:  make(map[string]Definition),
 		instances: make(map[string]any),
 		aliases:   make(map[string]string),
-		resolving: make(map[string]bool),
+		calls:     make(map[string]*call),
 	}
 }
 
@@ -76,11 +94,8 @@ func (c *Container) bind(name string, factory any, shared bool) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.bindings[name]; exists {
-		return fmt.Errorf("%w: %q", ErrAlreadyBound, name)
-	}
-	if _, exists := c.instances[name]; exists {
-		return fmt.Errorf("%w: %q", ErrAlreadyBound, name)
+	if err := c.checkNameTakenLocked(name); err != nil {
+		return err
 	}
 	c.bindings[name] = Definition{resolve: resolve, shared: shared}
 	return nil
@@ -93,25 +108,45 @@ func (c *Container) Instance(name string, v any) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.checkNameTakenLocked(name); err != nil {
+		return err
+	}
+	c.instances[name] = v
+	return nil
+}
+
+// checkNameTakenLocked rejects a binding/instance name that already exists as a
+// binding, instance, or alias — the binding namespace and alias namespace are
+// one name space, so neither can shadow the other.
+func (c *Container) checkNameTakenLocked(name string) error {
 	if _, exists := c.bindings[name]; exists {
 		return fmt.Errorf("%w: %q", ErrAlreadyBound, name)
 	}
 	if _, exists := c.instances[name]; exists {
 		return fmt.Errorf("%w: %q", ErrAlreadyBound, name)
 	}
-	c.instances[name] = v
+	if _, exists := c.aliases[name]; exists {
+		return fmt.Errorf("%w: %q is an alias", ErrAlreadyBound, name)
+	}
 	return nil
 }
 
 // Alias registers alias as another resolvable name for target. The target may
-// be bound before or after this call. A duplicate alias is overwritten
-// silently, matching the void signature.
+// be bound before or after this call. It is a no-op when alias already names a
+// binding or instance (an alias must never shadow them). Re-aliasing an
+// existing alias overwrites its target, matching the void signature.
 func (c *Container) Alias(alias, target string) {
 	if alias == "" || target == "" || alias == target {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, exists := c.bindings[alias]; exists {
+		return
+	}
+	if _, exists := c.instances[alias]; exists {
+		return
+	}
 	c.aliases[alias] = target
 }
 
@@ -126,50 +161,73 @@ func (c *Container) resolve(name string) (any, error) {
 		return nil, err
 	}
 
-	c.mu.RLock()
+	c.mu.Lock()
 	if v, exists := c.instances[canonical]; exists {
-		c.mu.RUnlock()
+		c.mu.Unlock()
 		return v, nil
 	}
 	def, ok := c.bindings[canonical]
-	c.mu.RUnlock()
+	c.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
 
-	// Cycle detection: mark this name as being built while we invoke its
-	// factory. A nested resolve of the same name (A → … → A) trips the guard
-	// and returns ErrCircular instead of recursing forever.
-	c.resMu.Lock()
-	if c.resolving[canonical] {
-		c.resMu.Unlock()
+	if !def.shared {
+		return c.withChain(canonical, func() (any, error) { return def.resolve(c) })
+	}
+
+	// Singleton: singleflight so concurrent first-use shares one build.
+	return c.withChain(canonical, func() (any, error) {
+		c.mu.Lock()
+		if cl, inFlight := c.calls[canonical]; inFlight {
+			c.mu.Unlock()
+			cl.wg.Wait()
+			return cl.val, cl.err
+		}
+		cl := &call{}
+		cl.wg.Add(1)
+		c.calls[canonical] = cl
+		c.mu.Unlock()
+
+		v, err := def.resolve(c)
+
+		c.mu.Lock()
+		if err == nil {
+			c.instances[canonical] = v
+		}
+		delete(c.calls, canonical)
+		cl.val, cl.err = v, err
+		c.mu.Unlock()
+		cl.wg.Done()
+		return v, err
+	})
+}
+
+// withChain runs fn while tracking canonical in the current goroutine's
+// resolution chain. Re-entering the same name on the same goroutine
+// (A → … → A) returns ErrCircular instead of deadlocking or recursing forever.
+func (c *Container) withChain(canonical string, fn func() (any, error)) (any, error) {
+	id := goid()
+	csAny, _ := c.chains.LoadOrStore(id, &chainSet{names: make(map[string]bool)})
+	cs := csAny.(*chainSet)
+	if cs.names[canonical] {
 		return nil, fmt.Errorf("%w: %q", ErrCircular, canonical)
 	}
-	c.resolving[canonical] = true
-	c.resMu.Unlock()
+	cs.names[canonical] = true
 	defer func() {
-		c.resMu.Lock()
-		delete(c.resolving, canonical)
-		c.resMu.Unlock()
+		delete(cs.names, canonical)
+		if len(cs.names) == 0 {
+			c.chains.Delete(id)
+		}
 	}()
-
-	v, err := def.resolve(c)
-	if err != nil {
-		return nil, err
-	}
-	if def.shared {
-		c.mu.Lock()
-		c.instances[canonical] = v
-		c.mu.Unlock()
-	}
-	return v, nil
+	return fn()
 }
 
 // canonicalName follows alias chains to the target binding name, detecting
 // alias cycles.
 func (c *Container) canonicalName(name string) (string, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	current := name
 	visited := make(map[string]bool)
 	for {
@@ -216,6 +274,9 @@ func buildResolver(factory any) (func(*Container) (any, error), error) {
 	if ft.Kind() != reflect.Func {
 		return nil, fmt.Errorf("%w: %T is not a function", ErrInvalidFactory, factory)
 	}
+	if fv.IsNil() {
+		return nil, fmt.Errorf("%w: nil function", ErrInvalidFactory)
+	}
 
 	nin, nout := ft.NumIn(), ft.NumOut()
 	if nin > 1 || (nin == 1 && ft.In(0) != containerType) {
@@ -242,4 +303,21 @@ func buildResolver(factory any) (func(*Container) (any, error), error) {
 		}
 		return out[0].Interface(), nil
 	}, nil
+}
+
+// goid returns the current goroutine ID from runtime.Stack. The format is
+// stable ("goroutine N [...]:"), and this is used only to key per-goroutine
+// cycle-detection chains. A parse failure falls back to 0, which merely makes
+// those goroutines share a chain (never a correctness hazard for boot-time
+// construction, which is single-goroutine).
+func goid() int64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	s := strings.TrimPrefix(string(buf[:n]), "goroutine ")
+	if i := strings.IndexByte(s, ' '); i > 0 {
+		if id, err := strconv.ParseInt(s[:i], 10, 64); err == nil {
+			return id
+		}
+	}
+	return 0
 }

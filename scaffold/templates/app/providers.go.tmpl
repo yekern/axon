@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/container"
+	"github.com/yekern/axon/router"
 )
 
 // Providers lists the business providers registered on top of the framework
@@ -22,7 +23,13 @@ func (routesProvider) Name() string { return "routes" }
 func (routesProvider) Register(app container.Application) error { return nil }
 
 func (routesProvider) Boot(app container.Application) error {
-	r := app.Router()
+	// The router is bound by bootstrap as the "router" singleton — resolving it
+	// here keeps container.Application free of a router import (import-cycle
+	// trap), while still giving providers a router during Boot.
+	r, err := container.Resolve[*router.Router](app.Container(), "router")
+	if err != nil {
+		return err
+	}
 	for _, mw := range Middleware() {
 		r.Use(mw)
 	}

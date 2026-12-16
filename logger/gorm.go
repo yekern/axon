@@ -60,6 +60,14 @@ func (g *GormAdapter) Error(ctx context.Context, msg string, data ...any) {
 	}
 }
 
+// ParamsFilter keeps gorm from interpolating parameter values into the SQL it
+// hands to Trace: the SQL is logged with ? placeholders and the values are
+// dropped. This guarantees sensitive values never reach the log regardless of
+// Mask, on every path (error, slow, debug).
+func (g *GormAdapter) ParamsFilter(_ context.Context, sql string, _ ...any) (string, []any) {
+	return sql, nil
+}
+
 // Trace logs a single SQL execution, classifying it by outcome and duration.
 func (g *GormAdapter) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	if g.level <= gormlogger.Silent {

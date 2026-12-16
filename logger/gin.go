@@ -9,13 +9,18 @@ import (
 )
 
 var (
-	kvMaskRe    = regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|signature|sign|phone|mobile)\s*=\s*([^&\s"']+)`)
-	phoneMaskRe = regexp.MustCompile(`(1[3-9]\d)\d{4}(\d{4})`)
+	// Unquoted key=value (query strings, parameterized SQL `password = ?`).
+	kvMaskRe = regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|signature|sign|phone|mobile)\s*=\s*([^&\s"']+)`)
+	// Quoted SQL literals (WHERE password = 'secret') — defense in depth on top
+	// of ParamsFilter, which already keeps gorm SQL parameterized.
+	kvMaskQuotedRe = regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|signature|sign|phone|mobile)\s*=\s*('[^']*'|"[^"]*")`)
+	phoneMaskRe    = regexp.MustCompile(`(1[3-9]\d)\d{4}(\d{4})`)
 )
 
 // Mask redacts sensitive values (credentials, tokens, phone numbers) from a
 // log string. Used by the gorm SQL adapter and the access log.
 func Mask(s string) string {
+	s = kvMaskQuotedRe.ReplaceAllString(s, `${1}=***`)
 	s = kvMaskRe.ReplaceAllString(s, `${1}=***`)
 	s = phoneMaskRe.ReplaceAllString(s, `${1}****${2}`)
 	return s

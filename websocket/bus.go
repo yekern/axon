@@ -10,8 +10,9 @@ import (
 // Message is a cross-instance broadcast payload. An empty Room targets every
 // connection; otherwise only connections joined to that room.
 type Message struct {
-	Room string `json:"room,omitempty"`
-	Data []byte `json:"data"`
+	Origin string `json:"origin,omitempty"` // publishing instance id (self-echo skip)
+	Room   string `json:"room,omitempty"`
+	Data   []byte `json:"data"`
 }
 
 // Bus carries cross-instance broadcasts over redis pub/sub. A nil Bus means

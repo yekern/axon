@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
+	"github.com/google/uuid"
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/support"
@@ -20,6 +21,9 @@ type Manager struct {
 	upgrader  gorilla.Upgrader
 	heartbeat time.Duration
 	bus       Bus
+
+	instanceID     string
+	allowedOrigins []string
 
 	mu    sync.RWMutex
 	conns map[*Connection]struct{}
@@ -40,23 +44,46 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 		handshake = 10 * time.Second
 	}
 	m := &Manager{
-		heartbeat: heartbeat,
-		bus:       bus,
-		conns:     make(map[*Connection]struct{}),
-		rooms:     make(map[string]map[*Connection]struct{}),
+		heartbeat:      heartbeat,
+		bus:            bus,
+		instanceID:     uuid.NewString(),
+		allowedOrigins: cfg.AllowedOrigins,
+		conns:          make(map[*Connection]struct{}),
+		rooms:          make(map[string]map[*Connection]struct{}),
 	}
 	m.upgrader = gorilla.Upgrader{
 		ReadBufferSize:   1024,
 		WriteBufferSize:  1024,
 		HandshakeTimeout: handshake,
-		// Origin is not an auth boundary here — the router's auth middleware
-		// validates the token before upgrade (websocket.md §2).
-		CheckOrigin: func(*http.Request) bool { return true },
+		// Origin is not the auth boundary (the router's auth middleware
+		// validates the token before upgrade), but it still gates cross-site
+		// hijacking when an allowed-origins list is configured.
+		CheckOrigin: m.checkOrigin,
 	}
 	if bus != nil {
-		_ = bus.Subscribe(m.route)
+		_ = bus.Subscribe(m.handleBusMessage)
 	}
 	return m
+}
+
+// checkOrigin accepts same-origin and empty-Origin (non-browser) handshakes,
+// and cross-origin only when it is explicitly allowlisted. With no allowlist
+// configured, all origins are accepted (developer opt-in for browser WS).
+func (m *Manager) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	if len(m.allowedOrigins) == 0 {
+		return true
+	}
+	for _, o := range m.allowedOrigins {
+		if o == "*" || o == origin {
+			return true
+		}
+	}
+	host := r.Host
+	return origin == "http://"+host || origin == "https://"+host
 }
 
 // Upgrade upgrades the HTTP request to a WebSocket connection and registers
@@ -88,17 +115,18 @@ func (m *Manager) Join(c *Connection, room string) {
 	m.rooms[room][c] = struct{}{}
 }
 
-// Leave removes c from room.
+// Leave removes c from room. Lock order is m.mu then c.mu, consistent with
+// Join and unregister, so room/connection state cannot diverge.
 func (m *Manager) Leave(c *Connection, room string) {
-	c.leave(room)
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	c.leave(room)
 	if set := m.rooms[room]; set != nil {
 		delete(set, c)
 		if len(set) == 0 {
 			delete(m.rooms, room)
 		}
 	}
-	m.mu.Unlock()
 }
 
 // Broadcast sends data to every connection (cross-instance when a bus is set).
@@ -118,10 +146,12 @@ func (m *Manager) register(c *Connection) {
 }
 
 func (m *Manager) unregister(c *Connection) {
-	rooms := c.roomsList() // snapshot under c.mu (before taking m.mu)
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.conns, c)
-	for _, room := range rooms {
+	// Snapshot rooms while holding m.mu (before c.mu), the same order Join and
+	// Leave use, so a concurrent Join cannot leave c lingering in a room.
+	for _, room := range c.roomsList() {
 		if set := m.rooms[room]; set != nil {
 			delete(set, c)
 			if len(set) == 0 {
@@ -129,14 +159,23 @@ func (m *Manager) unregister(c *Connection) {
 			}
 		}
 	}
-	m.mu.Unlock()
 }
 
-// deliver routes via the bus (round-trips through Subscribe → route) when
-// configured, else locally.
+// deliver routes locally AND publishes to the bus (tagged with this instance's
+// id). Local delivery is immediate and independent of the bus; remote instances
+// receive it via Subscribe → handleBusMessage, which skips self-echo.
 func (m *Manager) deliver(msg Message) {
+	m.route(msg)
 	if m.bus != nil {
+		msg.Origin = m.instanceID
 		_ = m.bus.Publish(context.Background(), msg)
+	}
+}
+
+// handleBusMessage is the bus subscribe callback: it delivers remote messages
+// and drops self-echo (already delivered locally by deliver).
+func (m *Manager) handleBusMessage(msg Message) {
+	if msg.Origin == m.instanceID {
 		return
 	}
 	m.route(msg)

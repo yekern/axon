@@ -77,5 +77,16 @@ func Load(path string) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("config: decode: %w", err)
 	}
+
+	// Production logging preset (logger.md): json → file with rotation, unless
+	// the operator explicitly set format/output in the config file or env.
+	if cfg.App.Env == "production" {
+		if !v.InConfig("log.format") && os.Getenv("AXON_LOG_FORMAT") == "" {
+			cfg.Log.Format = "json"
+		}
+		if !v.InConfig("log.output") && os.Getenv("AXON_LOG_OUTPUT") == "" {
+			cfg.Log.Output = "file"
+		}
+	}
 	return &cfg, nil
 }

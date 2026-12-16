@@ -61,8 +61,10 @@ func RunMigrations(db *gorm.DB, dir string) error {
 			return err
 		}
 		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Exec(string(sql)).Error; err != nil {
-				return fmt.Errorf("database: migrate %s: %w", f.version, err)
+			for _, stmt := range splitSQLStatements(string(sql)) {
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("database: migrate %s: %w", f.version, err)
+				}
 			}
 			return tx.Create(&Migration{Version: f.version, AppliedAt: time.Now()}).Error
 		})
@@ -105,11 +107,86 @@ func RollbackMigration(db *gorm.DB, dir string) error {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(string(sql)).Error; err != nil {
-			return fmt.Errorf("database: rollback %s: %w", latest.Version, err)
+		for _, stmt := range splitSQLStatements(string(sql)) {
+			if err := tx.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("database: rollback %s: %w", latest.Version, err)
+			}
 		}
 		return tx.Delete(&Migration{}, "version = ?", latest.Version).Error
 	})
+}
+
+// splitSQLStatements splits a migration file into statements on ';' outside
+// single/double quotes and line/block comments. MySQL's default DSN does not
+// enable multiStatements, so a multi-statement .sql must be executed one
+// statement at a time within the migration transaction.
+func splitSQLStatements(sql string) []string {
+	var stmts []string
+	var b strings.Builder
+	var inSingle, inDouble, inLineComment, inBlockComment bool
+	runes := []rune(sql)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inLineComment:
+			b.WriteRune(r)
+			if r == '\n' {
+				inLineComment = false
+			}
+		case inBlockComment:
+			if r == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+				b.WriteString("*/")
+				i++
+				inBlockComment = false
+			} else {
+				b.WriteRune(r)
+			}
+		case inSingle:
+			b.WriteRune(r)
+			if r == '\\' && i+1 < len(runes) {
+				b.WriteRune(runes[i+1])
+				i++
+			} else if r == '\'' {
+				inSingle = false
+			}
+		case inDouble:
+			b.WriteRune(r)
+			if r == '\\' && i+1 < len(runes) {
+				b.WriteRune(runes[i+1])
+				i++
+			} else if r == '"' {
+				inDouble = false
+			}
+		default:
+			switch {
+			case r == '\'':
+				inSingle = true
+				b.WriteRune(r)
+			case r == '"':
+				inDouble = true
+				b.WriteRune(r)
+			case r == '-' && i+1 < len(runes) && runes[i+1] == '-':
+				inLineComment = true
+				b.WriteString("--")
+				i++
+			case r == '/' && i+1 < len(runes) && runes[i+1] == '*':
+				inBlockComment = true
+				b.WriteString("/*")
+				i++
+			case r == ';':
+				if s := strings.TrimSpace(b.String()); s != "" {
+					stmts = append(stmts, s)
+				}
+				b.Reset()
+			default:
+				b.WriteRune(r)
+			}
+		}
+	}
+	if s := strings.TrimSpace(b.String()); s != "" {
+		stmts = append(stmts, s)
+	}
+	return stmts
 }
 
 func migrationApplied(db *gorm.DB, version string) (bool, error) {

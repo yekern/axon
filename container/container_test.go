@@ -2,11 +2,13 @@ package container_test
 
 import (
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
-	"github.com/yekern/axon/router"
 )
 
 func TestSingleton(t *testing.T) {
@@ -149,10 +151,47 @@ func TestCircular(t *testing.T) {
 	}
 }
 
+func TestConcurrentSingleton(t *testing.T) {
+	// Concurrent first-use of a lazy singleton must build exactly once and
+	// never report a spurious circular dependency.
+	c := container.New()
+	var builds int32
+	if err := c.Singleton("s", func(*container.Container) (int, error) {
+		atomic.AddInt32(&builds, 1)
+		time.Sleep(5 * time.Millisecond)
+		return 42, nil
+	}); err != nil {
+		t.Fatalf("Singleton: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	results := make([]int, 16)
+	errs := make([]error, 16)
+	for i := range results {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			results[n], errs[n] = container.Resolve[int](c, "s")
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil {
+			t.Fatalf("resolve %d: %v", i, errs[i])
+		}
+		if results[i] != 42 {
+			t.Fatalf("resolve %d = %d, want 42", i, results[i])
+		}
+	}
+	if got := atomic.LoadInt32(&builds); got != 1 {
+		t.Fatalf("factory built %d times, want exactly 1", got)
+	}
+}
+
 type testApp struct{ c *container.Container }
 func (a *testApp) Container() *container.Container { return a.c }
 func (a *testApp) Config() *config.Config          { return nil }
-func (a *testApp) Router() *router.Router          { return nil }
 
 type recorder struct {
 	name               string

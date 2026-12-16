@@ -3,6 +3,7 @@ package router
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -83,7 +84,20 @@ func fillParams(pattern string, params map[string]string) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("router: missing param %q for %q", name, pattern)
 		}
-		b.WriteString(v)
+		if ch == ':' {
+			// A :param is a single path segment: escape so '/', '?', '#' or
+			// spaces in the value cannot change routing/query/fragment semantics.
+			b.WriteString(url.PathEscape(v))
+		} else {
+			// A *param is a catch-all: preserve '/' boundaries but escape each
+			// segment.
+			for k, seg := range strings.Split(v, "/") {
+				if k > 0 {
+					b.WriteByte('/')
+				}
+				b.WriteString(url.PathEscape(seg))
+			}
+		}
 		i = j
 	}
 	return b.String(), nil

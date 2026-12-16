@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -10,12 +11,14 @@ import (
 )
 
 // ristrettoCache is the ristretto backend. ristretto writes through an async
-// buffer, so Set/Delete flush via Wait() to honor the synchronous
-// CacheInterface contract; GetAndDelete is serialized under a mutex.
+// buffer, so every mutating op flushes via Wait() to honor the synchronous
+// CacheInterface contract. All mutations are serialized under c.mu so that
+// GetAndDelete is a true atomic consume, DeleteByPrefix/Clear cannot race with
+// a concurrent Set, and the key index stays consistent with the cache.
 type ristrettoCache struct {
 	mu     sync.Mutex
 	client *ristretto.Cache
-	keys   sync.Map // key index: ristretto cannot iterate; we track keys for DeleteByPrefix
+	keys   map[string]struct{} // key index: ristretto cannot iterate
 	ttl    time.Duration
 }
 
@@ -28,7 +31,7 @@ func newRistrettoCache(ttl time.Duration) (*ristrettoCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ristrettoCache{client: r, ttl: ttl}, nil
+	return &ristrettoCache{client: r, keys: make(map[string]struct{}), ttl: ttl}, nil
 }
 
 func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {
@@ -39,16 +42,22 @@ func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.
 	if ttl == 0 {
 		ttl = c.ttl
 	}
-	c.client.SetWithTTL(key, value, 1, ttl)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.client.SetWithTTL(key, value, 1, ttl) {
+		return fmt.Errorf("cache: ristretto rejected set for %q", key)
+	}
 	c.client.Wait()
-	c.keys.Store(key, struct{}{})
+	c.keys[key] = struct{}{}
 	return nil
 }
 
 func (c *ristrettoCache) Delete(_ context.Context, key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.client.Del(key)
 	c.client.Wait()
-	c.keys.Delete(key)
+	delete(c.keys, key)
 	return nil
 }
 
@@ -63,25 +72,34 @@ func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool)
 	v, ok := c.client.Get(key)
 	if ok {
 		c.client.Del(key)
+		c.client.Wait()
+		delete(c.keys, key)
 	}
 	return v, ok
 }
 
 func (c *ristrettoCache) DeleteByPrefix(_ context.Context, prefix string) error {
-	c.keys.Range(func(k, _ any) bool {
-		s, _ := k.(string)
-		if strings.HasPrefix(s, prefix) {
-			c.client.Del(s)
-			c.keys.Delete(s)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.keys {
+		if strings.HasPrefix(k, prefix) {
+			c.client.Del(k)
+			delete(c.keys, k)
 		}
-		return true
-	})
+	}
 	c.client.Wait()
 	return nil
 }
 
 func (c *ristrettoCache) Clear(_ context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.client.Clear()
-	c.keys = sync.Map{}
+	c.keys = make(map[string]struct{})
 	return nil
+}
+
+// Close stops ristretto's background goroutines and releases its resources.
+func (c *ristrettoCache) Close() {
+	c.client.Close()
 }
