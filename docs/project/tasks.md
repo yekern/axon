@@ -260,11 +260,11 @@
 
 ### T24 表单验证
 
-- **行为**：Validator（`Struct`/`Translate(errs, lang)`/`Register` 自定义规则）+ `Context.BindAndValidate`（`router/context_validate.go`）+ 失败返回 422 + 本地化字段错误；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`validate/validate.go`、`router/context_validate.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Validator`（`Struct` 返回 `FieldError`（json/form tag 名）、`Translate(errs, lang)` 走 `validation.<tag>` i18n 消息、`Register(tag, fn, msgID)` 自定义规则）+ `Context.BindAndValidate`（ShouldBind JSON/Form → Struct → 失败 422 + `data` 本地化字段错误）；assemble 构造 + `Router.SetValidator`。
+- **文件**：`validate/validate.go`、`validate/validate_test.go`、`router/{context_validate.go,context_validate_test.go,router.go}`、`app_validate.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T17、T4、T6
 - **验收线**：`go test ./validate -run 'TestStruct|TestTranslate|TestCustom'` 与 `go test ./router -run 'TestContextValidate'` 全绿；请求带非法字段返回 422 + 本地化字段错误
-- **状态**：未开始
+- **状态**：已实现
 
 ### T25 会话
 
