@@ -1,0 +1,247 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/yekern/axon/config"
+)
+
+func TestLoadTOML(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	content := `
+[app]
+name = "demo"
+env = "production"
+url = "https://api.example.com"
+timezone = "Asia/Shanghai"
+id_strategy = "auto"
+
+[server]
+host = "127.0.0.1"
+port = 9090
+max_body_bytes = 1048576
+trusted_proxies = ["10.0.0.0/8", "127.0.0.1"]
+
+[database]
+default = "main"
+
+[database.connections.main]
+driver = "mysql"
+host = "db.local"
+port = 3306
+database = "app"
+username = "root"
+password = "secret"
+max_open_conns = 50
+
+[database.connections.main.params]
+charset = "utf8mb4"
+
+[redis]
+addr = "127.0.0.1:6380"
+db = 1
+
+[cache]
+driver = "redis"
+default_ttl = "10m"
+
+[jwt]
+algo = "HS512"
+ttl = "1h"
+
+[log]
+level = "debug"
+slow_sql = 500
+
+[log.file]
+path = "./logs/app.log"
+max_size = 200
+compress = false
+
+[storage]
+default = "s3"
+
+[storage.disks.s3]
+driver = "s3"
+bucket = "my-bucket"
+region = "us-east-1"
+use_ssl = true
+
+[queue]
+driver = "redis"
+concurrency = 5
+
+[queue.redis]
+stream = "events"
+group = "workers"
+
+[i18n]
+default = "en"
+languages = ["en", "zh"]
+
+[captcha]
+type = "char"
+length = 6
+
+[session]
+cookie_name = "sid"
+ttl = 3600
+`
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.App.Name != "demo" || cfg.App.Env != "production" || cfg.App.IDStrategy != "auto" {
+		t.Fatalf("app = %+v", cfg.App)
+	}
+	if cfg.Server.Port != 9090 || cfg.Server.MaxBodyBytes != 1048576 {
+		t.Fatalf("server = %+v", cfg.Server)
+	}
+	if len(cfg.Server.TrustedProxies) != 2 || cfg.Server.TrustedProxies[0] != "10.0.0.0/8" {
+		t.Fatalf("trusted_proxies = %v", cfg.Server.TrustedProxies)
+	}
+	if cfg.Database.Default != "main" {
+		t.Fatalf("database.default = %q", cfg.Database.Default)
+	}
+	main, ok := cfg.Database.Connections["main"]
+	if !ok || main.Driver != "mysql" || main.Host != "db.local" {
+		t.Fatalf("connections.main = %+v", main)
+	}
+	if main.Params["charset"] != "utf8mb4" {
+		t.Fatalf("params = %v", main.Params)
+	}
+	if cfg.Redis.Addr != "127.0.0.1:6380" || cfg.Redis.DB != 1 {
+		t.Fatalf("redis = %+v", cfg.Redis)
+	}
+	if cfg.Cache.Driver != "redis" || cfg.Cache.DefaultTTL != 10*time.Minute {
+		t.Fatalf("cache = %+v", cfg.Cache)
+	}
+	if cfg.JWT.Algo != "HS512" || cfg.JWT.TTL != "1h" {
+		t.Fatalf("jwt = %+v", cfg.JWT)
+	}
+	if cfg.Log.Level != "debug" || cfg.Log.File.Path != "./logs/app.log" || cfg.Log.File.Compress {
+		t.Fatalf("log = %+v", cfg.Log)
+	}
+	if cfg.Storage.Default != "s3" || cfg.Storage.Disks["s3"].Bucket != "my-bucket" {
+		t.Fatalf("storage = %+v", cfg.Storage)
+	}
+	if cfg.Queue.Concurrency != 5 || cfg.Queue.Redis.Stream != "events" || cfg.Queue.Redis.Group != "workers" {
+		t.Fatalf("queue = %+v", cfg.Queue)
+	}
+	if cfg.I18n.Default != "en" || len(cfg.I18n.Languages) != 2 {
+		t.Fatalf("i18n = %+v", cfg.I18n)
+	}
+	if cfg.Captcha.Type != "char" || cfg.Captcha.Length != 6 {
+		t.Fatalf("captcha = %+v", cfg.Captcha)
+	}
+	if cfg.Session.CookieName != "sid" || cfg.Session.TTL != 3600 {
+		t.Fatalf("session = %+v", cfg.Session)
+	}
+}
+
+func TestEnvOverride(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(p, []byte("[app]\nenv = \"dev\"\n[server]\nport = 9000\n"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	t.Setenv("AXON_APP_ENV", "production")
+	t.Setenv("AXON_SERVER_PORT", "9999")
+	t.Setenv("AXON_LOG_LEVEL", "debug") // no config entry; overrides the default
+
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Env != "production" {
+		t.Fatalf("app.env = %q, want production (env > file)", cfg.App.Env)
+	}
+	if cfg.Server.Port != 9999 {
+		t.Fatalf("server.port = %d, want 9999 (env > file)", cfg.Server.Port)
+	}
+	if cfg.Log.Level != "debug" {
+		t.Fatalf("log.level = %q, want debug (env > default)", cfg.Log.Level)
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load with no config file: %v", err)
+	}
+	if cfg.App.Name != "axon" || cfg.App.Env != "local" || cfg.App.Timezone != "UTC" || cfg.App.IDStrategy != "snowflake" {
+		t.Fatalf("app defaults = %+v", cfg.App)
+	}
+	if cfg.Server.Port != 8080 || cfg.Server.MaxBodyBytes != 8388608 {
+		t.Fatalf("server defaults = %+v", cfg.Server)
+	}
+	if cfg.Cache.Driver != "memory" || cfg.Cache.DefaultTTL != 5*time.Minute {
+		t.Fatalf("cache defaults = %+v", cfg.Cache)
+	}
+	if cfg.JWT.Algo != "HS256" || cfg.JWT.TTL != "2h" || cfg.JWT.RefreshTTL != "720h" {
+		t.Fatalf("jwt defaults = %+v", cfg.JWT)
+	}
+	if cfg.Log.Level != "info" || cfg.Log.File.Path != "./storage/logs/app.log" {
+		t.Fatalf("log defaults = %+v", cfg.Log)
+	}
+
+	// partial override keeps the other defaults (shallow merge)
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[app]\nenv = \"dev\"\n"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg2, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load after write: %v", err)
+	}
+	if cfg2.App.Env != "dev" {
+		t.Fatalf("app.env = %q, want dev", cfg2.App.Env)
+	}
+	if cfg2.Server.Port != 8080 {
+		t.Fatalf("server.port = %d, want 8080 (default preserved)", cfg2.Server.Port)
+	}
+}
+
+func TestRejectOtherFormat(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "bad.toml")
+	if err := os.WriteFile(p, []byte("{\"app\": {\"name\": \"x\"}}\n"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if _, err := config.Load(p); err == nil {
+		t.Fatal("expected error for non-TOML content")
+	}
+}
+
+func TestConfigPath(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "custom.toml")
+	if err := os.WriteFile(p, []byte("[app]\nname = \"custom\"\n"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("Load(custom path): %v", err)
+	}
+	if cfg.App.Name != "custom" {
+		t.Fatalf("app.name = %q, want custom", cfg.App.Name)
+	}
+
+	// a missing explicit path is an error
+	if _, err := config.Load(filepath.Join(dir, "missing.toml")); err == nil {
+		t.Fatal("expected error for missing explicit config path")
+	}
+}

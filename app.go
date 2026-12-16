@@ -1,0 +1,66 @@
+// Package axon is the framework composition root.
+package axon
+
+import (
+	"sync"
+
+	"github.com/yekern/axon/container"
+)
+
+// Application is the single composition root and lifecycle manager of an axon
+// app. Fields are unexported by design: providers and business code reach
+// singletons through the narrow accessors below. Accessors for types that
+// arrive in later tasks (Router/Config/Logger/DB/Cache/Redis/JWT/…) are added
+// incrementally alongside those types.
+type Application struct {
+	mu        sync.RWMutex
+	name      string
+	version   string
+	env       string
+	container *container.Container
+}
+
+// NewApplication builds the composition root with a fresh container.
+func NewApplication(name, version string) *Application {
+	return &Application{
+		name:      name,
+		version:   version,
+		env:       "local",
+		container: container.New(),
+	}
+}
+
+// Name returns the app name.
+func (a *Application) Name() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.name
+}
+
+// Version returns the app version.
+func (a *Application) Version() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.version
+}
+
+// Env returns the run mode (local|dev|production). Defaults to "local" until
+// configuration is loaded.
+func (a *Application) Env() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.env
+}
+
+// Container returns the dependency-injection container.
+func (a *Application) Container() *container.Container {
+	return a.container
+}
+
+// Resolve is the composition-root shortcut for typed container resolution.
+func (a *Application) Resolve[T any](name string) (T, error) {
+	return container.Resolve[T](a.container, name)
+}
+
+// Compile-time guarantee: *Application satisfies the surface providers see.
+var _ container.Application = (*Application)(nil)

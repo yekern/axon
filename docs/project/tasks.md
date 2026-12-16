@@ -32,7 +32,7 @@
 - **文件**：`app.go`、`container/container.go`、`container/provider.go`、`support/{identity.go,keys.go}`
 - **依赖**：—
 - **验收线**：`go test ./container -run 'TestSingleton|TestTransient|TestInstance|TestAlias|TestResolve|TestCircular|TestProvider'` 全绿，且 `go build ./...` 通过
-- **状态**：未开始
+- **状态**：已实现
 
 ### T2 配置加载
 
@@ -40,7 +40,7 @@
 - **文件**：`config/config.go`（`Config` 及全部子结构 + `defaults()`）
 - **依赖**：—
 - **验收线**：`go test ./config -run 'TestLoadTOML|TestEnvOverride|TestDefaults|TestRejectOtherFormat|TestConfigPath'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T12 统一日志
 
@@ -48,7 +48,7 @@
 - **文件**：`logger/{logger.go,rotate.go,gorm.go,gin.go,context.go,config.go}`、`middleware/{accesslog.go,request_id.go}`
 - **依赖**：T2
 - **验收线**：`go test ./logger -run 'TestInit|TestRotate|TestGormAdapter|TestGinAdapter|TestMask|TestRequestID'` 全绿；手工触发一次慢 SQL + 一次请求，日志文件按 `max_size`/`daily` 正确分割、SQL 参数已脱敏
-- **状态**：未开始
+- **状态**：已实现
 
 ## 阶段 1 · 数据接入
 

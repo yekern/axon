@@ -1,0 +1,103 @@
+// Package logger is the unified logging entry point. Business code, gorm, and
+// gin all log through the single global zap logger built by Init (logger.md).
+package logger
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+
+	"github.com/yekern/axon/config"
+)
+
+var (
+	global *zap.Logger
+	stopFn func() // stops the daily rotation goroutine
+)
+
+// Init builds the global logger from cfg. It must be called (once) before any
+// logging; bootstrap invokes it as its step 3.
+func Init(cfg config.LogConfig) error {
+	level, err := parseLevel(cfg.Level)
+	if err != nil {
+		return err
+	}
+
+	var enc zapcore.Encoder
+	switch cfg.Format {
+	case "json":
+		enc = zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig())
+	case "console":
+		enc = zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig())
+	default:
+		return fmt.Errorf("logger: unsupported format %q", cfg.Format)
+	}
+
+	w, closeFn, err := buildWriter(cfg)
+	if err != nil {
+		return err
+	}
+
+	global = zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCallerSkip(1))
+	stopFn = closeFn
+	return nil
+}
+
+// buildWriter resolves the output sink for cfg.Output.
+func buildWriter(cfg config.LogConfig) (io.Writer, func(), error) {
+	switch cfg.Output {
+	case "stdout":
+		return os.Stdout, nil, nil
+	case "file":
+		return newRotateWriter(cfg.File)
+	case "both":
+		fw, closeFn, err := newRotateWriter(cfg.File)
+		if err != nil {
+			return nil, nil, err
+		}
+		return io.MultiWriter(os.Stdout, fw), closeFn, nil
+	default:
+		return nil, nil, fmt.Errorf("logger: unsupported output %q", cfg.Output)
+	}
+}
+
+// L returns the global logger. Before Init it returns a no-op logger.
+func L() *zap.Logger {
+	if global == nil {
+		return zap.NewNop()
+	}
+	return global
+}
+
+// Debug logs at debug level.
+func Debug(msg string, fields ...zap.Field) { L().Debug(msg, fields...) }
+
+// Info logs at info level.
+func Info(msg string, fields ...zap.Field) { L().Info(msg, fields...) }
+
+// Warn logs at warn level.
+func Warn(msg string, fields ...zap.Field) { L().Warn(msg, fields...) }
+
+// Error logs at error level.
+func Error(msg string, fields ...zap.Field) { L().Error(msg, fields...) }
+
+// With returns a logger derived with the given structured fields.
+func With(fields ...zap.Field) *zap.Logger { return L().With(fields...) }
+
+// Named returns a logger with the given module name.
+func Named(name string) *zap.Logger { return L().Named(name) }
+
+// Sync stops the rotation goroutine and flushes buffered logs. Call it on
+// shutdown (bootstrap defer).
+func Sync() {
+	if stopFn != nil {
+		stopFn()
+		stopFn = nil
+	}
+	if global != nil {
+		_ = global.Sync()
+	}
+}
