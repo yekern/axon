@@ -67,6 +67,33 @@ func TestUnsupportedDriver(t *testing.T) {
 	}
 }
 
+// TestRegisterCache verifies a framework user can inject a custom backend and
+// reach it through config (the registry lookup in New).
+func TestRegisterCache(t *testing.T) {
+	const name = "custom-mem"
+	cache.RegisterCache(name, func(cfg config.CacheConfig, _ *goredis.Client) (cache.CacheInterface, error) {
+		return cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: cfg.DefaultTTL}, nil)
+	})
+
+	c, err := cache.New(config.CacheConfig{Driver: name, DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("New custom: %v", err)
+	}
+	exerciseCache(t, c)
+
+	// duplicate registration is a programming error
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("RegisterCache duplicate did not panic")
+			}
+		}()
+		cache.RegisterCache(name, func(config.CacheConfig, *goredis.Client) (cache.CacheInterface, error) {
+			return nil, nil
+		})
+	}()
+}
+
 func exerciseCache(t *testing.T, c cache.CacheInterface) {
 	t.Helper()
 	ctx := context.Background()
