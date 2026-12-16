@@ -204,11 +204,11 @@
 
 ### T18 定时任务
 
-- **行为**：`Scheduler` `Add/Start/Stop` + Redis 分布式锁（owner token + Lua 续期 + compare-and-delete 释放）+ panic 恢复 + 执行耗时日志；`OnClose` 注册 Stop、`RegisterProbe` 注册；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`cron/scheduler.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Scheduler` `Add/Start/Stop` + Redis 分布式锁（owner token + `SetNX` 抢锁 + Lua 续期 + compare-and-delete 释放；经 `cache.AtomicLockStore` 能力走 gocache 后端）+ panic 恢复 + 执行耗时日志；`OnClose` 注册 Stop、`RegisterProbe("cron")` 注册；`serve` 启动、assemble 装配（生产启用锁要求 cache driver=redis，非生产告警）。
+- **文件**：`cron/{scheduler.go,lock.go}`、`cache/{atomic.go,redis.go,memory.go,ristretto.go}`、`app_cron.go`、`bootstrap/{bootstrap.go,serve.go}`（追加）
 - **依赖**：T3、T12、T8（OnClose/Probe）
 - **验收线**：`go test ./cron -run 'TestAdd|TestLock|TestPanicRecover|TestRenew|TestRelease'` 全绿；双实例并发跑同一任务只执行一份
-- **状态**：未开始
+- **状态**：已实现
 
 ### T19 验证码 image 模式
 
