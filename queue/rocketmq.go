@@ -1,0 +1,141 @@
+package queue
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/apache/rocketmq-client-go/v2"
+	"github.com/apache/rocketmq-client-go/v2/consumer"
+	"github.com/apache/rocketmq-client-go/v2/primitive"
+	"github.com/apache/rocketmq-client-go/v2/producer"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/yekern/axon/config"
+)
+
+// rocketMQQueue drives Apache RocketMQ (topic + tag, group = consumer group).
+type rocketMQQueue struct {
+	producer      rocketmq.Producer
+	endpoint      string
+	producerGroup string
+	consumerGroup string
+	retryMax      int
+}
+
+func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
+	p, err := rocketmq.NewProducer(
+		producer.WithNameServer(primitive.NamesrvAddr{cfg.RocketMQ.Endpoint}),
+		producer.WithGroupName(cfg.RocketMQ.ProducerGroup),
+		producer.WithRetry(cfg.RetryMax),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("queue: rocketmq producer: %w", err)
+	}
+	if err := p.Start(); err != nil {
+		return nil, fmt.Errorf("queue: rocketmq producer start: %w", err)
+	}
+	return &rocketMQQueue{
+		producer:      p,
+		endpoint:      cfg.RocketMQ.Endpoint,
+		producerGroup: cfg.RocketMQ.ProducerGroup,
+		consumerGroup: cfg.RocketMQ.ConsumerGroup,
+		retryMax:      cfg.RetryMax,
+	}, nil
+}
+
+// rocketmqDriver registers the RocketMQ backend; without an endpoint it falls
+// back to the in-memory mock.
+type rocketmqDriver struct{}
+
+func (rocketmqDriver) Name() string { return "rocketmq" }
+func (rocketmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, error) {
+	if cfg.RocketMQ.Endpoint == "" {
+		return newMemoryQueue(cfg.RetryMax), nil // no instance → mock
+	}
+	return newRocketMQ(cfg)
+}
+
+func (q *rocketMQQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	o := resolvePublishOptions(opts)
+	pm := primitive.NewMessage(topic, msg.Body)
+	if o.Tag != "" {
+		pm = pm.WithTag(o.Tag)
+	}
+	if o.Delay > 0 {
+		pm = pm.WithDelayTimeLevel(rocketMQDelayLevel(o.Delay))
+	}
+	if msg.ID != "" {
+		pm = pm.WithKeys([]string{msg.ID})
+	}
+	for k, v := range msg.Headers {
+		pm.WithProperty(k, v)
+	}
+	_, err := q.producer.SendSync(ctx, pm)
+	return err
+}
+
+func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	if group == "" {
+		group = q.consumerGroup
+	}
+	c, err := rocketmq.NewPushConsumer(
+		consumer.WithGroupName(group),
+		consumer.WithNameServer(primitive.NamesrvAddr{q.endpoint}),
+		consumer.WithMaxReconsumeTimes(int32(q.retryMax)),
+	)
+	if err != nil {
+		return fmt.Errorf("queue: rocketmq consumer: %w", err)
+	}
+	defer c.Shutdown()
+
+	if err := c.Subscribe(topic, consumer.MessageSelector{}, func(ctx context.Context, msgs ...*primitive.MessageExt) (consumer.ConsumeResult, error) {
+		for _, m := range msgs {
+			msg := &Message{
+				ID:        m.MsgId,
+				Body:      m.Body,
+				Headers:   m.GetProperties(),
+				Timestamp: time.Now(),
+				Attempts:  int(m.ReconsumeTimes),
+			}
+			outcome, _ := Process(ctx, msg, handler, q.retryMax)
+			switch outcome {
+			case Ack:
+				// consumed
+			case Retry:
+				return consumer.ConsumeRetryLater, nil
+			case DeadLetter:
+				_ = q.Publish(ctx, topic+".dlq", msg)
+			}
+		}
+		return consumer.ConsumeSuccess, nil
+	}); err != nil {
+		return fmt.Errorf("queue: rocketmq subscribe: %w", err)
+	}
+	if err := c.Start(); err != nil {
+		return fmt.Errorf("queue: rocketmq consumer start: %w", err)
+	}
+
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (q *rocketMQQueue) Close() error { return q.producer.Shutdown() }
+
+// rocketMQDelayLevels mirrors the broker's default messageDelayLevel ladder
+// (1s 5s 10s 30s 1m ... 2h); levels are 1-based.
+var rocketMQDelayLevels = []time.Duration{
+	time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second,
+	time.Minute, 2 * time.Minute, 3 * time.Minute, 4 * time.Minute, 5 * time.Minute,
+	6 * time.Minute, 7 * time.Minute, 8 * time.Minute, 9 * time.Minute, 10 * time.Minute,
+	20 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour,
+}
+
+func rocketMQDelayLevel(d time.Duration) int {
+	for i, l := range rocketMQDelayLevels {
+		if d <= l {
+			return i + 1
+		}
+	}
+	return len(rocketMQDelayLevels)
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/queue"
 )
 
 // Options declares how to assemble the composition root. It is the single
@@ -32,6 +33,8 @@ type Options struct {
 	Cache cache.CacheInterface
 	// Authorizer overrides the default deny-all authorizer.
 	Authorizer auth.Authorizer
+	// QueueDrivers extend or override the built-in queue backends.
+	QueueDrivers []queue.Driver
 	// Configure runs after TOML + env load and before the built-ins are
 	// constructed, allowing code-level config that a flat TOML cannot express —
 	// notably the dynamic disk/connection maps (e.g. cfg.Storage.Disks["x"] = …).

@@ -22,6 +22,7 @@ import (
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
+	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/websocket"
@@ -301,6 +302,17 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		return fmt.Errorf("bootstrap: filesystem: %w", err)
 	}
 	app.SetFilesystem(fs)
+
+	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
+	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
+		return fmt.Errorf("bootstrap: queue: %w", err)
+	}
+	q, err := queue.New(cfg.Queue, rc, opts.QueueDrivers...)
+	if err != nil {
+		return fmt.Errorf("bootstrap: queue: %w", err)
+	}
+	app.SetQueue(q)
+	OnClose(func() { _ = q.Close() })
 
 	return nil
 }

@@ -1,0 +1,48 @@
+package queue
+
+import (
+	"context"
+	"fmt"
+	"runtime/debug"
+)
+
+// Outcome classifies the result of processing one message, so a driver knows
+// whether to ack, requeue, or dead-letter it.
+type Outcome int
+
+const (
+	// Ack means the handler succeeded; remove the message.
+	Ack Outcome = iota
+	// Retry means the handler failed and the retry budget remains; requeue.
+	Retry
+	// DeadLetter means the handler failed past retry_max; move to the DLQ.
+	DeadLetter
+)
+
+// Process invokes handler with panic recovery and classifies the result per
+// the retry policy: nil → Ack; error with Attempts+1 < retryMax → Retry; error
+// at/after retryMax → DeadLetter. A handler panic is converted to an error and
+// follows the same retry/dead-letter path, with the stack recorded, so it never
+// crashes the consuming goroutine (queue.md §2).
+func Process(ctx context.Context, msg *Message, handler Handler, retryMax int) (outcome Outcome, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("queue: handler panic: %v\n%s", r, debug.Stack())
+			// A panic is a failure: classify it the same as a handler error.
+			if retryMax > 0 && msg.Attempts+1 >= retryMax {
+				outcome = DeadLetter
+			} else {
+				outcome = Retry
+			}
+		}
+	}()
+
+	err = handler(ctx, msg)
+	if err == nil {
+		return Ack, nil
+	}
+	if retryMax > 0 && msg.Attempts+1 >= retryMax {
+		return DeadLetter, err
+	}
+	return Retry, err
+}

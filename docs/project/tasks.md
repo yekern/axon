@@ -164,19 +164,19 @@
 
 ### T13 消息队列：接口 + 重试/死信 + redis
 
-- **行为**：`Queue` 接口 + 统一重试/死信 + 消费循环 panic 恢复 + `WithDelay` 选项（redis sorted set 延迟）+ redis Streams 驱动（消费组、ack、`xclaim` 重试）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`queue/{queue.go,retry.go,redis.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Queue` 接口 + 统一重试/死信 + 消费循环 panic 恢复 + `WithDelay` 选项（redis sorted set 延迟）+ redis Streams 驱动（消费组、ack、框架自增 Attempts 重试）；驱动接口注入（`Driver` + `Options.QueueDrivers`）。
+- **文件**：`queue/{queue.go,retry.go,redis.go,drivers.go}`、`app_queue.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T3、T8
 - **验收线**：`go test ./queue -run 'TestRedis|TestRetryDLQ|TestAck|TestDelay'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T14 队列驱动 rocketmq/rabbitmq/nsq
 
-- **行为**：三驱动，`PublishOption/ConsumeOption` 收敛（Tag/RoutingKey/Delay/Concurrency）；NSQ 无延迟返回 `ErrUnsupported`；无实例 mock。
-- **文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go}`
+- **行为**：三驱动，`PublishOption/ConsumeOption` 收敛（Tag/RoutingKey/Delay/Concurrency）；NSQ 无延迟返回 `ErrUnsupported`；无实例降级内存 mock。
+- **文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go,memory.go,drivers.go,cloud_test.go}`
 - **依赖**：T13
 - **验收线**：`go test ./queue -run 'TestRocketMQ|TestRabbitMQ|TestNSQ|TestNSQUnsupported'`（mock）全绿；有实例真连往返一次
-- **状态**：未开始
+- **状态**：已实现（mock 全绿；真连往返未执行——本机无 RocketMQ/RabbitMQ/NSQ 实例）
 
 ### T15 事件系统
 

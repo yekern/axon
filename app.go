@@ -10,6 +10,7 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 )
 
@@ -34,6 +35,7 @@ type Application struct {
 	jwt        *auth.GuardRegistry
 	authorizer auth.Authorizer
 	filesystem *filesystem.Filesystem
+	queue      queue.Queue
 
 }
 
