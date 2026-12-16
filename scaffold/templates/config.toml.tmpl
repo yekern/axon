@@ -4,6 +4,7 @@
 [app]
 name = "{{.AppName}}"
 env = "local"          # local | production
+key = ""               # required; real value in gitignored .env (AXON_APP_KEY)
 
 [server]
 host = "0.0.0.0"
@@ -26,5 +27,5 @@ driver = "memory"      # memory | redis | ristretto
 default = "default"
 
 [jwt.guards.default]
-secret = "{{.JWTSecret}}"
+secret = ""           # required; real value in gitignored .env (AXON_JWT_GUARDS_DEFAULT_SECRET)
 issuer = "{{.AppName}}"

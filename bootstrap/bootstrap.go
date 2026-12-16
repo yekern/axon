@@ -18,6 +18,7 @@ import (
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
@@ -136,6 +137,7 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	success := false
 	defer func() {
 		if !success {
+			crypt.SetDefault(nil)
 			RunCloseHooks()
 			logger.Sync()
 		}
@@ -242,6 +244,18 @@ func createRouter(app *axon.Application) error {
 // flat assembly, no service container, no Register/Boot two-phase.
 func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	ctx := context.Background()
+
+	// cipher (app.key): the one required key. Missing → fail startup, no
+	// half-boot (crypt.md §2).
+	if cfg.App.Key == "" {
+		return errors.New("bootstrap: app.key is required (run key:generate, or set AXON_APP_KEY)")
+	}
+	cipher, err := crypt.NewCipher(cfg.App.Key)
+	if err != nil {
+		return fmt.Errorf("bootstrap: crypt: %w", err)
+	}
+	crypt.SetDefault(cipher)
+	app.SetCipher(cipher)
 
 	db, err := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
 	if err != nil {

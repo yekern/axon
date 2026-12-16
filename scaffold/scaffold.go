@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"go/format"
@@ -32,6 +33,7 @@ type templateData struct {
 	AppName          string
 	FrameworkVersion string
 	JWTSecret        string // random per-generation secret (never a fixed placeholder)
+	AppKey           string // random per-generation app key (never a fixed placeholder)
 }
 
 // emptyDirs are created so the project layout is ready on disk (git does not
@@ -64,11 +66,16 @@ func Generate(dir, module, appName string) error {
 	if appName == "" {
 		appName = DirName(module)
 	}
+	appKey, err := generateAppKey()
+	if err != nil {
+		return fmt.Errorf("scaffold: app key: %w", err)
+	}
 	data := templateData{
 		Module:           module,
 		AppName:          appName,
 		FrameworkVersion: FrameworkVersion,
 		JWTSecret:        generateSecret(),
+		AppKey:           appKey,
 	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -162,4 +169,15 @@ func generateSecret() string {
 		return hex.EncodeToString([]byte(fmt.Sprintf("axon-%d", time.Now().UnixNano())))
 	}
 	return hex.EncodeToString(b)
+}
+
+// generateAppKey returns a random 32-byte base64 app key prefixed "base64:"
+// (crypt.md: app.key), matching the key:generate output format. A rand failure
+// is an error — never a predictable fallback key.
+func generateAppKey() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "base64:" + base64.StdEncoding.EncodeToString(b), nil
 }

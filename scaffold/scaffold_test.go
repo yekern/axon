@@ -50,4 +50,20 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), `"example.com/demo/app"`) {
 		t.Errorf("main.go missing module import: %s", b)
 	}
+
+	// secrets live in the gitignored .env, not the tracked config.toml
+	b, _ = os.ReadFile(filepath.Join(dir, "config.toml"))
+	cfg := string(b)
+	if !strings.Contains(cfg, `key = ""`) || !strings.Contains(cfg, `secret = ""`) {
+		t.Errorf("config.toml must keep app key / jwt secret empty:\n%s", cfg)
+	}
+	env, err := os.ReadFile(filepath.Join(dir, ".env"))
+	if err != nil {
+		t.Fatalf("missing .env: %v", err)
+	}
+	for _, want := range []string{"AXON_APP_KEY=base64:", "AXON_JWT_GUARDS_DEFAULT_SECRET="} {
+		if !strings.Contains(string(env), want) {
+			t.Errorf(".env missing %q:\n%s", want, env)
+		}
+	}
 }

@@ -188,11 +188,11 @@
 
 ### T16 加解密
 
-- **行为**：`Cipher` AES-256-GCM/HMAC/Hash/`RandomBytes`/`VerifyHash` + 密钥版本前缀 `v<N>:` + `AXON_APP_PREVIOUS_KEY` 临时轮换 + 缺 `app.key` 启动失败 + gorm `Encrypted` 落库（固定 argon2id）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`crypt/{cipher.go,encrypted.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Cipher` AES-256-GCM/HMAC/Hash/`RandomBytes`/`VerifyHash` + 密钥版本前缀 `v<N>:` + `AXON_APP_PREVIOUS_KEY` 临时轮换 + 缺 `app.key` 启动失败 + gorm `Encrypted` 落库（固定 argon2id）；assemble 装配 + `crypt.SetDefault` 桥接。
+- **文件**：`crypt/{cipher.go,encrypted.go}`、`app_crypt.go`、`bootstrap/bootstrap.go`（追加）、scaffold 模板（生成 `app.key`）
 - **依赖**：T3
 - **验收线**：`go test ./crypt -run 'TestCipher|TestEncrypted|TestHash|TestVerifyHash|TestRandom|TestRotation|TestMissingKey'` 全绿；gorm 模型 `Encrypted` 字段落库为密文、读出为明文；旧版本前缀密文可回读
-- **状态**：未开始
+- **状态**：已实现
 
 ### T17 本地化
 

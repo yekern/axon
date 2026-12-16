@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -22,6 +23,7 @@ func testConfig(t *testing.T, redisAddr string) string {
 [app]
 name = "test"
 env = "local"
+key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 [database]
 default = "main"
@@ -117,6 +119,9 @@ func TestBootstrapMissingDB(t *testing.T) {
 	mr := miniredis.RunT(t)
 	dir := t.TempDir()
 	toml := fmt.Sprintf(`
+[app]
+key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
 [redis]
 addr = %q
 
@@ -131,8 +136,13 @@ secret = "0123456789abcdef0123456789abcdef"
 		t.Fatal(err)
 	}
 
-	// no database configured → the database provider Boot must fail
-	if _, err := bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: path}); err == nil {
+	// no database configured → the database provider Boot must fail (not the
+	// app.key check, which a valid key now passes)
+	_, err := bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: path})
+	if err == nil {
 		t.Fatal("expected error for missing database connection")
+	}
+	if !strings.Contains(err.Error(), "database") {
+		t.Fatalf("expected database error, got: %v", err)
 	}
 }

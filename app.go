@@ -8,6 +8,7 @@ import (
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
@@ -38,6 +39,7 @@ type Application struct {
 	filesystem *filesystem.Filesystem
 	queue      queue.Queue
 	events     *event.Dispatcher
+	cipher     *crypt.Cipher
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

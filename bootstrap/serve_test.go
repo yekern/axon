@@ -20,6 +20,7 @@ func TestServeStarts(t *testing.T) {
 	toml := fmt.Sprintf(`
 [app]
 env = "local"
+key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 [database.connections.main]
 driver = "sqlite"
