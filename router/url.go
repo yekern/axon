@@ -53,6 +53,9 @@ func (u *URLGenerator) base() string {
 
 // routeByName finds a route by logical name.
 func (r *Router) routeByName(name string) (*Route, bool) {
+	if name == "" {
+		return nil, false // unnamed routes must never match an empty name
+	}
 	for _, rt := range r.routes {
 		if rt.name == name {
 			return rt, true

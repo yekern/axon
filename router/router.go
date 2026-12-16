@@ -2,7 +2,6 @@ package router
 
 import (
 	"net/http"
-	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -99,52 +98,29 @@ func (r *Router) Build() {
 		return
 	}
 	r.built = true
-	hasOptions := make(map[string]bool)
+	// Fail fast when a protected route has no auth/permission factory wired —
+	// otherwise .Auth()/.Perm() routes would silently serve anonymously.
 	for _, rt := range r.routes {
-		if rt.method == http.MethodOptions {
-			hasOptions[normalizePattern(rt.path)] = true
+		if rt.auth != AuthNone && r.authFactory == nil {
+			panic("router: route has .Auth() but no auth factory (call SetAuthFactories)")
+		}
+		if len(rt.permissions) > 0 && r.permFactory == nil {
+			panic("router: route has .Perm() but no permission factory (call SetAuthFactories)")
 		}
 	}
 	for _, rt := range r.routes {
 		r.engine.Handle(rt.method, rt.path, r.buildChain(*rt)...)
 	}
-	// Auto-register OPTIONS (204) for paths lacking an explicit OPTIONS route so
-	// a CORS preflight reaches the middleware chain — gin 404s unmatched methods.
-	// Keys use normalizePattern: gin keeps a separate radix tree per method, so
-	// GET /users/:id and POST /users/:name may coexist — but registering both as
-	// OPTIONS would collide on the wildcard name and panic.
-	for _, rt := range r.routes {
-		norm := normalizePattern(rt.path)
-		if hasOptions[norm] {
-			continue
-		}
-		hasOptions[norm] = true
-		route := Route{
-			method:  http.MethodOptions,
-			path:    norm,
-			handler: func(c *Context) { c.Status(http.StatusNoContent) },
-		}
-		r.engine.Handle(http.MethodOptions, norm, r.buildChain(route)...)
+	// Single catch-all OPTIONS (204) so a CORS preflight reaches the middleware
+	// chain — gin 404s unmatched methods, and per-path OPTIONS registration
+	// would collide on wildcard names across methods. Explicit OPTIONS routes
+	// win by priority (static/param > catch-all).
+	route := Route{
+		method:  http.MethodOptions,
+		path:    "/*path",
+		handler: func(c *Context) { c.Status(http.StatusNoContent) },
 	}
-}
-
-// normalizePattern collapses :name/*name parameters to a canonical "_" so paths
-// differing only in parameter names share one structure (and one OPTIONS entry).
-func normalizePattern(path string) string {
-	var b strings.Builder
-	b.Grow(len(path))
-	for i := 0; i < len(path); i++ {
-		if path[i] != ':' && path[i] != '*' {
-			b.WriteByte(path[i])
-			continue
-		}
-		b.WriteByte(path[i])
-		for i+1 < len(path) && path[i+1] != '/' {
-			i++
-		}
-		b.WriteByte('_')
-	}
-	return b.String()
+	r.engine.Handle(http.MethodOptions, "/*path", r.buildChain(route)...)
 }
 
 // HTTP verb registration. Each returns the Route for fluent chaining.
@@ -209,13 +185,13 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 func (r *Router) mountContext() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := r.pool.Get().(*Context)
+		defer func() { r.pool.Put(ctx) }() // registered first: never leak on injector panic
 		ctx.reset(c)
 		ctx.router = r
 		if r.services != nil {
 			r.services(ctx)
 		}
 		c.Set(contextInstanceKey, ctx)
-		defer func() { r.pool.Put(ctx) }()
 		c.Next()
 	}
 }

@@ -35,6 +35,10 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 	if heartbeat <= 0 {
 		heartbeat = 30 * time.Second
 	}
+	handshake := time.Duration(cfg.HandshakeTimeout) * time.Second
+	if handshake <= 0 {
+		handshake = 10 * time.Second
+	}
 	m := &Manager{
 		heartbeat: heartbeat,
 		bus:       bus,
@@ -42,8 +46,9 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 		rooms:     make(map[string]map[*Connection]struct{}),
 	}
 	m.upgrader = gorilla.Upgrader{
-		ReadBufferSize:  1024,
-		WriteBufferSize: 1024,
+		ReadBufferSize:   1024,
+		WriteBufferSize:  1024,
+		HandshakeTimeout: handshake,
 		// Origin is not an auth boundary here — the router's auth middleware
 		// validates the token before upgrade (websocket.md §2).
 		CheckOrigin: func(*http.Request) bool { return true },
@@ -71,13 +76,16 @@ func (m *Manager) Run(c *Connection) { c.run() }
 
 // Join adds c to room.
 func (m *Manager) Join(c *Connection, room string) {
-	c.join(room)
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.conns[c]; !ok {
+		return // connection already closed/unregistered
+	}
+	c.join(room)
 	if m.rooms[room] == nil {
 		m.rooms[room] = make(map[*Connection]struct{})
 	}
 	m.rooms[room][c] = struct{}{}
-	m.mu.Unlock()
 }
 
 // Leave removes c from room.

@@ -22,7 +22,7 @@ func newCache(t *testing.T) cache.CacheInterface {
 
 func newJWT(t *testing.T, c cache.CacheInterface) *auth.JWTManager {
 	t.Helper()
-	m, err := auth.NewJWTManager(config.JWTGuardConfig{
+	m, err := auth.NewJWTManager("test", config.JWTGuardConfig{
 		Secret:     "0123456789abcdef0123456789abcdef",
 		Algo:       "HS256",
 		Issuer:     "axon",
@@ -38,7 +38,7 @@ func newJWT(t *testing.T, c cache.CacheInterface) *auth.JWTManager {
 
 func newJWTWith(t *testing.T, c cache.CacheInterface, secret, algo, issuer string) *auth.JWTManager {
 	t.Helper()
-	m, err := auth.NewJWTManager(config.JWTGuardConfig{
+	m, err := auth.NewJWTManager("test", config.JWTGuardConfig{
 		Secret:     secret,
 		Algo:       algo,
 		Issuer:     issuer,
@@ -77,7 +77,7 @@ func TestJWT(t *testing.T) {
 	if _, err := m.Parse(refresh); err == nil {
 		t.Fatal("refresh token should not parse as access")
 	}
-	if _, err := m.Refresh(access); err == nil {
+	if _, _, err := m.Refresh(access); err == nil {
 		t.Fatal("access token should not refresh")
 	}
 
@@ -106,13 +106,20 @@ func TestRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	access, err := m.Refresh(refresh)
+	access, newRefresh, err := m.Refresh(refresh)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
+	}
+	if newRefresh == "" || newRefresh == refresh {
+		t.Fatal("refresh should rotate to a new token")
 	}
 	got, err := m.Parse(access)
 	if err != nil || got.UserID != "u1" {
 		t.Fatalf("refreshed identity = %+v, %v", got, err)
+	}
+	// old refresh is single-use after rotation
+	if _, _, err := m.Refresh(refresh); err == nil {
+		t.Fatal("old refresh should be consumed after rotation")
 	}
 }
 
@@ -124,7 +131,7 @@ func TestRevoke(t *testing.T) {
 	if err := m.Revoke(refresh); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	if _, err := m.Refresh(refresh); err == nil {
+	if _, _, err := m.Refresh(refresh); err == nil {
 		t.Fatal("revoked refresh should fail")
 	}
 }
@@ -139,13 +146,13 @@ func TestRevokeAll(t *testing.T) {
 	if err := m.RevokeAll("u1"); err != nil {
 		t.Fatalf("RevokeAll: %v", err)
 	}
-	if _, err := m.Refresh(r1); err == nil {
+	if _, _, err := m.Refresh(r1); err == nil {
 		t.Fatal("r1 should be revoked")
 	}
-	if _, err := m.Refresh(r2); err == nil {
+	if _, _, err := m.Refresh(r2); err == nil {
 		t.Fatal("r2 should be revoked")
 	}
-	if _, err := m.Refresh(rOther); err != nil {
+	if _, _, err := m.Refresh(rOther); err != nil {
 		t.Fatalf("u2 refresh should survive: %v", err)
 	}
 }

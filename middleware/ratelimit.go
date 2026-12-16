@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -11,9 +12,11 @@ import (
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 
 	"github.com/yekern/axon/config"
 	axhttp "github.com/yekern/axon/http"
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/router"
 )
 
@@ -39,6 +42,7 @@ func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) router.Middle
 
 		allowed, retryAfter, err := l.allow(c.Request.Context(), key)
 		if err != nil {
+			logger.WithContext(c.Request.Context()).Warn("rate limit backend error", zap.Error(err))
 			c.Next() // fail open on backend error
 			return
 		}
@@ -86,10 +90,11 @@ type hit struct {
 }
 
 type memoryLimiter struct {
-	mu       sync.Mutex
-	requests int
-	window   time.Duration
-	hits     map[string]*hit
+	mu        sync.Mutex
+	requests  int
+	window    time.Duration
+	hits      map[string]*hit
+	lastSweep time.Time
 }
 
 func (l *memoryLimiter) allow(_ context.Context, key string) (bool, int, error) {
@@ -98,8 +103,9 @@ func (l *memoryLimiter) allow(_ context.Context, key string) (bool, int, error) 
 	now := time.Now()
 	h, ok := l.hits[key]
 	if !ok || now.After(h.resetAt) {
-		if len(l.hits) > 10000 {
+		if len(l.hits) > 10000 && now.Sub(l.lastSweep) > l.window {
 			l.sweep(now)
+			l.lastSweep = now
 		}
 		l.hits[key] = &hit{count: 1, resetAt: now.Add(l.window)}
 		return true, 0, nil
@@ -142,7 +148,7 @@ type redisLimiter struct {
 }
 
 func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error) {
-	secs := int(l.window.Seconds())
+	secs := int(math.Ceil(l.window.Seconds()))
 	if secs < 1 {
 		secs = 1
 	}
@@ -182,8 +188,14 @@ func clientIPFrom(remoteAddr string, header http.Header, trustProxy bool) string
 func rateLimitKey(cfg config.RateLimitConfig, ip, user string) string {
 	switch cfg.KeyBy {
 	case "user":
+		if user == "" {
+			return "ip:" + ip // anonymous: fall back to IP (avoids a shared bucket)
+		}
 		return "user:" + user
 	case "ip+user":
+		if user == "" {
+			return "ip:" + ip
+		}
 		return "ip:" + ip + ":user:" + user
 	default: // "ip"
 		return "ip:" + ip

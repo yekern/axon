@@ -69,8 +69,22 @@ func (a *RBACAuthorizer) Check(id *support.Identity, required []string) bool {
 
 // permissions returns the cached (or freshly resolved) permission codes. A
 // lookup failure yields nil (deny).
+// InvalidateUser removes the cached permissions for a user (role/permission
+// change), so the next Check re-resolves via the provider (auth.md §5). A
+// version bump invalidates all users at once (coarse-grained).
+func (a *RBACAuthorizer) InvalidateUser(tenantID, userID string) {
+	if a.cache == nil {
+		return
+	}
+	_ = a.cache.Delete(context.Background(), permKey(tenantID, a.version, userID))
+}
+
+func permKey(tenantID string, version int, userID string) string {
+	return fmt.Sprintf("perm:%s:v%d:%s", tenantID, version, userID)
+}
+
 func (a *RBACAuthorizer) permissions(id *support.Identity) []string {
-	key := fmt.Sprintf("perm:%s:v%d:%s", id.TenantID, a.version, id.UserID)
+	key := permKey(id.TenantID, a.version, id.UserID)
 	ctx := context.Background()
 	if a.cache != nil {
 		if v, ok := a.cache.Get(ctx, key); ok {

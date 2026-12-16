@@ -122,6 +122,10 @@ func TestRoutes(t *testing.T) {
 
 func TestFluentAPI(t *testing.T) {
 	r := newTestRouter(t)
+	r.SetAuthFactories(
+		func(mode AuthMode, guard string) MiddlewareFunc { return func(c *Context) { c.Next() } },
+		func(perms []string) MiddlewareFunc { return func(c *Context) { c.Next() } },
+	)
 	r.GET("/users/:id", func(c *Context) {
 		c.String(http.StatusOK, "uid="+c.Param("id"))
 	}).Auth().Perm("user:read").Name("user.show").NoCSRF().Middleware(func(c *Context) {
@@ -236,6 +240,17 @@ func TestScope(t *testing.T) {
 	if w.Body.String() != "true|false" {
 		t.Fatalf("got %q", w.Body.String())
 	}
+}
+
+func TestBuildMissingFactoryPanics(t *testing.T) {
+	r := newTestRouter(t)
+	r.GET("/x", func(c *Context) {}).Auth()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for .Auth() without an auth factory")
+		}
+	}()
+	r.Handler() // Build → fail closed
 }
 
 func TestBuildParamNameCollision(t *testing.T) {

@@ -33,7 +33,7 @@ func NewGuardRegistry(cfg config.JWTConfig, c cache.CacheInterface) (*GuardRegis
 	}
 	guards := make(map[string]*JWTManager, len(cfg.Guards))
 	for name, gc := range cfg.Guards {
-		m, err := NewJWTManager(gc, c)
+		m, err := NewJWTManager(name, gc, c)
 		if err != nil {
 			return nil, fmt.Errorf("auth: guard %q: %w", name, err)
 		}

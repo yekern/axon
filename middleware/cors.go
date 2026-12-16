@@ -22,6 +22,11 @@ func CORS(cfg config.CorsConfig) router.MiddlewareFunc {
 	exposed := strings.Join(cfg.ExposedHeaders, ", ")
 
 	return func(c *router.Context) {
+		if !allowAll {
+			// Response varies by Origin (even when disallowed/absent), so shared
+			// caches don't serve a no-CORS response to an allowed origin.
+			c.Writer.Header().Add("Vary", "Origin")
+		}
 		origin := c.GetHeader("Origin")
 		if origin == "" {
 			c.Next()
@@ -31,7 +36,6 @@ func CORS(cfg config.CorsConfig) router.MiddlewareFunc {
 			c.Header("Access-Control-Allow-Origin", "*")
 		} else if _, ok := allowed[origin]; ok {
 			c.Header("Access-Control-Allow-Origin", origin)
-			c.Header("Vary", "Origin")
 		} else {
 			c.Next() // disallowed origin → no CORS headers
 			return

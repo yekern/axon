@@ -153,5 +153,5 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("ratelimit.requests", 100)
 	v.SetDefault("ratelimit.window", "1m")
 	v.SetDefault("ratelimit.key_by", "ip")
-	v.SetDefault("ratelimit.trust_proxy", true)
+	v.SetDefault("ratelimit.trust_proxy", false)
 }

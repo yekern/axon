@@ -92,6 +92,9 @@ func ErrorEnvelope(err *Error, reqID string, data any) Response {
 	if err == nil {
 		err = ErrInternal
 	}
+	if data == nil {
+		data = err.Data
+	}
 	return Response{
 		Code:    err.Code,
 		Message: err.Message,

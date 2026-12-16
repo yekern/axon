@@ -61,13 +61,16 @@ func (c *Connection) writePump() {
 	ticker := time.NewTicker(c.manager.heartbeat)
 	defer ticker.Stop()
 	defer c.close()
+	writeWait := c.manager.heartbeat * 2
 	for {
 		select {
 		case msg := <-c.send:
+			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.ws.WriteMessage(gorilla.TextMessage, msg); err != nil {
 				return
 			}
 		case <-ticker.C:
+			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.ws.WriteMessage(gorilla.PingMessage, nil); err != nil {
 				return
 			}
@@ -97,6 +100,10 @@ func (c *Connection) close() {
 	c.once.Do(func() {
 		close(c.done)
 		c.manager.unregister(c)
+		// Best-effort close frame so the peer sees 1000 (normal) rather than
+		// 1006 (abnormal); WriteControl is safe alongside the write pump.
+		_ = c.ws.WriteControl(gorilla.CloseMessage,
+			gorilla.FormatCloseMessage(gorilla.CloseNormalClosure, ""), time.Now().Add(time.Second))
 		_ = c.ws.Close()
 	})
 }

@@ -31,6 +31,7 @@ const refreshKeyPrefix = "axon:refresh:"
 // JWTManager signs and validates HS-family JWTs (algorithm whitelist) and
 // manages refresh tokens in the shared cache (auth.md §3–4).
 type JWTManager struct {
+	guard      string // guard name, namespaces the refresh cache (multi-guard)
 	key        []byte
 	algo       string
 	issuer     string
@@ -43,7 +44,7 @@ type JWTManager struct {
 // NewJWTManager builds a single guard's manager from its config and the shared
 // cache. It validates the algorithm whitelist and the secret length, applying
 // defaults for empty algo/TTL fields.
-func NewJWTManager(cfg config.JWTGuardConfig, c cache.CacheInterface) (*JWTManager, error) {
+func NewJWTManager(guard string, cfg config.JWTGuardConfig, c cache.CacheInterface) (*JWTManager, error) {
 	if len(cfg.Secret) < 32 {
 		return nil, errors.New("auth: guard secret must be at least 32 bytes")
 	}
@@ -53,6 +54,14 @@ func NewJWTManager(cfg config.JWTGuardConfig, c cache.CacheInterface) (*JWTManag
 	}
 	if !validAlgo(algo) {
 		return nil, fmt.Errorf("auth: unsupported algo %q (want HS256/HS384/HS512)", algo)
+	}
+	issuer := cfg.Issuer
+	if issuer == "" {
+		issuer = "axon"
+	}
+	audience := cfg.Audience
+	if audience == "" {
+		audience = "axon-app"
 	}
 	ttlStr := cfg.TTL
 	if ttlStr == "" {
@@ -74,10 +83,11 @@ func NewJWTManager(cfg config.JWTGuardConfig, c cache.CacheInterface) (*JWTManag
 		return nil, errors.New("auth: cache is required for refresh tokens")
 	}
 	return &JWTManager{
+		guard:      guard,
 		key:        []byte(cfg.Secret),
 		algo:       algo,
-		issuer:     cfg.Issuer,
-		audience:   cfg.Audience,
+		issuer:     issuer,
+		audience:   audience,
 		ttl:        ttl,
 		refreshTTL: refreshTTL,
 		cache:      c,
@@ -128,7 +138,7 @@ func (m *JWTManager) Sign(identity *support.Identity) (access, refresh string, e
 	if err != nil {
 		return "", "", err
 	}
-	if err := m.cache.Set(context.Background(), refreshKey(identity.UserID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
+	if err := m.cache.Set(context.Background(), m.refreshKey(identity.UserID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
 		return "", "", fmt.Errorf("auth: store refresh: %w", err)
 	}
 	return access, refresh, nil
@@ -194,22 +204,23 @@ func (m *JWTManager) parse(token string, typ string) (*claims, error) {
 	return c, nil
 }
 
-// Refresh validates a refresh token (signature + cache presence) and issues a
-// new access token, extending the refresh TTL (sliding renewal).
-func (m *JWTManager) Refresh(refreshToken string) (string, error) {
+// Refresh validates a refresh token and atomically consumes it (GetAndDelete),
+// then rotates a fresh access+refresh pair. Rotation makes the old refresh
+// single-use: it cannot be replayed, and a concurrent Revoke cannot be
+// overwritten by a renewal (auth.md §4).
+func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, err error) {
 	c, err := m.parse(refreshToken, refreshType)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	key := refreshKey(c.Subject, c.ID)
-	if !m.cache.Has(context.Background(), key) {
-		return "", errors.New("auth: refresh token revoked or expired")
+	if _, ok := m.cache.GetAndDelete(context.Background(), m.refreshKey(c.Subject, c.ID)); !ok {
+		return "", "", errors.New("auth: refresh token revoked or expired")
 	}
-	// sliding renewal
-	if err := m.cache.Set(context.Background(), key, c.TenantID, m.refreshTTL); err != nil {
-		return "", fmt.Errorf("auth: renew refresh: %w", err)
+	access, newRefresh, err = m.Sign(c.identity())
+	if err != nil {
+		return "", "", err
 	}
-	return m.signToken(c.identity(), accessType, time.Now(), m.ttl)
+	return access, newRefresh, nil
 }
 
 // Revoke invalidates a single refresh token (logout of one device).
@@ -218,14 +229,16 @@ func (m *JWTManager) Revoke(refreshToken string) error {
 	if err != nil {
 		return err
 	}
-	return m.cache.Delete(context.Background(), refreshKey(c.Subject, c.ID))
+	return m.cache.Delete(context.Background(), m.refreshKey(c.Subject, c.ID))
 }
 
-// RevokeAll invalidates every refresh token for a user (force logout).
+// RevokeAll invalidates every refresh token for a user in this guard (force
+// logout). The guard name in the prefix keeps guards isolated.
 func (m *JWTManager) RevokeAll(userID string) error {
-	return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+userID+":")
+	return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+userID+":")
 }
 
-func refreshKey(userID, jti string) string {
-	return refreshKeyPrefix + userID + ":" + jti
+// refreshKey namespaces the refresh cache entry by guard + user + jti.
+func (m *JWTManager) refreshKey(userID, jti string) string {
+	return refreshKeyPrefix + m.guard + ":" + userID + ":" + jti
 }
