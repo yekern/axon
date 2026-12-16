@@ -134,7 +134,7 @@
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
 - **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
-- **状态**：未开始
+- **状态**：已实现
 
 ### T9b make 命令（文件生成）
 

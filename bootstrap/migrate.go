@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"errors"
@@ -9,13 +9,13 @@ import (
 	"github.com/yekern/axon/database"
 )
 
-func newMigrateCmd() *cobra.Command {
+func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 	var connection string
 	migrate := &cobra.Command{
 		Use:   "migrate",
 		Short: "apply pending versioned migrations (migrations/*.up.sql)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			app, err := boot(cmd, nil)
+			app, err := boot()
 			if err != nil {
 				return err
 			}
@@ -29,7 +29,7 @@ func newMigrateCmd() *cobra.Command {
 		Use:   "migrate:rollback",
 		Short: "roll back the latest migration",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			app, err := boot(cmd, nil)
+			app, err := boot()
 			if err != nil {
 				return err
 			}

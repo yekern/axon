@@ -104,6 +104,12 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 	}
 	app.SetLogger(logger.L())
 
+	// Create the router before provider Boot so business providers can register
+	// routes in Boot (core-architecture §3 step 6).
+	if err := createRouter(app); err != nil {
+		return nil, err
+	}
+
 	// Steps 4–5: register then boot all providers (builtins + business).
 	all := append(builtins(), providers...)
 	for _, p := range all {
@@ -119,8 +125,9 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 
 	registerLifecycle(app)
 
-	// Step 6: assemble the router.
-	if err := buildRouter(app); err != nil {
+	// Step 6: finalize the router (auth factories, websocket hub, middleware,
+	// health routes) now that providers have booted.
+	if err := finalizeRouter(app); err != nil {
 		return nil, err
 	}
 
@@ -181,14 +188,23 @@ func registerLifecycle(app *axon.Application) {
 	})
 }
 
-// buildRouter assembles the router: auth factories, websocket hub, fixed
-// middleware order, and health routes.
-func buildRouter(app *axon.Application) error {
+// createRouter builds the router before provider Boot so business providers
+// can register routes in Boot (core-architecture §3 step 6).
+func createRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := router.NewRouter(cfg.App.URL)
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
 	}
+	app.SetRouter(r)
+	return nil
+}
+
+// finalizeRouter applies auth factories, the websocket hub, fixed middleware
+// order, and health routes after providers have booted.
+func finalizeRouter(app *axon.Application) error {
+	cfg := app.Config()
+	r := app.Router()
 
 	if app.JWT() != nil {
 		authz, err := container.Resolve[auth.Authorizer](app.Container(), "authorizer")
@@ -229,8 +245,6 @@ func buildRouter(app *axon.Application) error {
 	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
 
 	registerHealthRoutes(r)
-
-	app.SetRouter(r)
 	return nil
 }
 

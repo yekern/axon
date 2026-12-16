@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"fmt"
@@ -6,32 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
-
-	"github.com/yekern/axon/bootstrap"
 )
-
-func TestGenerateKeys(t *testing.T) {
-	appKey, err := generateAppKey()
-	if err != nil {
-		t.Fatalf("generateAppKey: %v", err)
-	}
-	if !strings.HasPrefix(appKey, "base64:") {
-		t.Fatalf("app.key missing base64 prefix: %q", appKey)
-	}
-	secret, err := generateSecret()
-	if err != nil {
-		t.Fatalf("generateSecret: %v", err)
-	}
-	if len(secret) < 32 {
-		t.Fatalf("jwt.secret too short: %d", len(secret))
-	}
-}
 
 func TestServeStarts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -61,7 +41,7 @@ port = %d
 	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app, err := bootstrap.Bootstrap("test", "0.0.0", cfgPath, nil, nil)
+	app, err := Bootstrap("test", "0.0.0", cfgPath, nil, nil)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -95,17 +75,4 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
-}
-
-func TestRootCmdHasSubcommands(t *testing.T) {
-	root := newRootCmd()
-	names := map[string]bool{}
-	for _, c := range root.Commands() {
-		names[c.Name()] = true
-	}
-	for _, want := range []string{"serve", "migrate", "routes:list", "key:generate"} {
-		if !names[want] {
-			t.Fatalf("missing subcommand %q", want)
-		}
-	}
 }

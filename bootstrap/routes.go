@@ -1,20 +1,20 @@
-package main
+package bootstrap
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/yekern/axon"
 	"github.com/yekern/axon/router"
 )
 
-func newRoutesCmd() *cobra.Command {
+func newRoutesCmd(boot func() (*axon.Application, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:   "routes:list",
 		Short: "list registered routes with auth/permission metadata",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			app, err := boot(cmd, nil)
+			app, err := boot()
 			if err != nil {
 				return err
 			}
@@ -32,7 +32,7 @@ func newRoutesCmd() *cobra.Command {
 				if len(rt.Permissions) > 0 {
 					meta += " perms=" + strings.Join(rt.Permissions, ",")
 				}
-				fmt.Printf("%-8s %-30s%s\n", rt.Method, rt.Path, meta)
+				cmd.Printf("%-8s %-30s%s\n", rt.Method, rt.Path, meta)
 			}
 			return nil
 		},

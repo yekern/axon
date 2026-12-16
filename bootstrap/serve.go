@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"context"
@@ -15,16 +15,15 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
-	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/logger"
 )
 
-func newServeCmd() *cobra.Command {
+func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "start the HTTP server",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			app, err := boot(cmd, nil)
+			app, err := boot()
 			if err != nil {
 				return err
 			}
@@ -55,7 +54,7 @@ func serve(app *axon.Application) error {
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Error("graceful shutdown", zap.Error(err))
 		}
-		bootstrap.RunCloseHooks() // reverse order: ws → cache/redis → database
+		RunCloseHooks() // reverse order: ws → cache/redis → database
 		logger.Sync()
 		close(done)
 	}()

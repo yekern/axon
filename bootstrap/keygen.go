@@ -1,10 +1,9 @@
-package main
+package bootstrap
 
 import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 
 	"github.com/spf13/cobra"
 )
@@ -22,8 +21,8 @@ func newKeygenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("app.key = %s\n", appKey)
-			fmt.Printf("jwt.secret = %s\n", secret)
+			cmd.Printf("app.key = %s\n", appKey)
+			cmd.Printf("jwt.secret = %s\n", secret)
 			return nil
 		},
 	}

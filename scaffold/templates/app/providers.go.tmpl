@@ -1,0 +1,31 @@
+package app
+
+import (
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/container"
+)
+
+// Providers lists the business providers registered on top of the framework
+// builtins (core-architecture §3). Add your services here.
+var Providers = []container.Provider{
+	routesProvider{},
+}
+
+// Commands lists the business CLI commands (core-architecture §6).
+var Commands = []axon.CommandProvider{}
+
+// routesProvider mounts business middleware and routes during Boot.
+type routesProvider struct{}
+
+func (routesProvider) Name() string { return "routes" }
+
+func (routesProvider) Register(app container.Application) error { return nil }
+
+func (routesProvider) Boot(app container.Application) error {
+	r := app.Router()
+	for _, mw := range Middleware() {
+		r.Use(mw)
+	}
+	Routes(r)
+	return nil
+}

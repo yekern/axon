@@ -1,0 +1,11 @@
+package app
+
+import (
+	"github.com/yekern/axon/router"
+)
+
+// Middleware lists business middleware, injected in order after the framework's
+// fixed middleware chain (middleware.md §1).
+func Middleware() []router.MiddlewareFunc {
+	return []router.MiddlewareFunc{}
+}

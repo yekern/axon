@@ -6,6 +6,8 @@ package database
 import (
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +90,16 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 // naming strategy (singular table names), the zap log bridge, and connection
 // pooling. It does not connect (gorm opens lazily) — connectivity is validated
 // at Boot via Ping.
+// ensureSQLiteDir creates the parent directory for a sqlite file path — sqlite
+// cannot create it itself and fails to open. :memory: and file: URIs are left
+// untouched (the caller owns those).
+func ensureSQLiteDir(dsn string) error {
+	if dsn == "" || dsn == ":memory:" || strings.HasPrefix(dsn, "file:") {
+		return nil
+	}
+	return os.MkdirAll(filepath.Dir(dsn), 0o755)
+}
+
 func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	dsn, err := BuildDSN(conn)
 	if err != nil {
@@ -101,6 +113,9 @@ func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	case "postgres", "postgresql":
 		dialector = postgres.Open(dsn)
 	case "sqlite", "sqlite3":
+		if err := ensureSQLiteDir(dsn); err != nil {
+			return nil, err
+		}
 		dialector = sqlite.Open(dsn)
 	default:
 		return nil, fmt.Errorf("database: unsupported driver %q", conn.Driver)

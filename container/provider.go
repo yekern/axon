@@ -2,6 +2,7 @@ package container
 
 import (
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/router"
 )
 
 // Provider is a two-phase component.
@@ -22,4 +23,7 @@ type Provider interface {
 type Application interface {
 	Container() *Container
 	Config() *config.Config
+	// Router returns the router; available during Provider.Boot so business
+	// providers can register routes (core-architecture §3 step 6).
+	Router() *router.Router
 }

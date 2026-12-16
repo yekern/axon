@@ -1,0 +1,17 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/yekern/axon/bootstrap"
+
+	"{{.Module}}/app"
+)
+
+func main() {
+	if err := bootstrap.Run("{{.AppName}}", "0.1.0", app.Providers, app.Commands); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

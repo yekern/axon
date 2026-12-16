@@ -3,12 +3,20 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/yekern/axon/bootstrap"
 )
 
 var version = "0.1.0"
 
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
+	root, err := bootstrap.NewRootCommand("axon", version, nil, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	root.AddCommand(newNewCmd())
+	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

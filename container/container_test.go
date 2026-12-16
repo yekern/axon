@@ -6,6 +6,7 @@ import (
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
+	"github.com/yekern/axon/router"
 )
 
 func TestSingleton(t *testing.T) {
@@ -149,9 +150,9 @@ func TestCircular(t *testing.T) {
 }
 
 type testApp struct{ c *container.Container }
-
 func (a *testApp) Container() *container.Container { return a.c }
 func (a *testApp) Config() *config.Config          { return nil }
+func (a *testApp) Router() *router.Router          { return nil }
 
 type recorder struct {
 	name               string

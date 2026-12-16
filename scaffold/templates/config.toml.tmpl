@@ -1,0 +1,30 @@
+# axon configuration (TOML). All keys shown here are optional: code defaults
+# fill the rest, and AXON_* environment variables override values at runtime.
+
+[app]
+name = "{{.AppName}}"
+env = "local"          # local | production
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[database]
+default = "main"
+
+[database.connections.main]
+driver = "sqlite"      # sqlite | mysql | postgres
+database = "storage/app.db"
+
+[redis]
+addr = "127.0.0.1:6379"
+
+[cache]
+driver = "memory"      # memory | redis | ristretto
+
+[jwt]
+default = "default"
+
+[jwt.guards.default]
+secret = "replace-with-key:generate-output"
+issuer = "{{.AppName}}"
