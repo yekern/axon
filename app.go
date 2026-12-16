@@ -12,6 +12,7 @@ import (
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 )
@@ -40,6 +41,7 @@ type Application struct {
 	queue      queue.Queue
 	events     *event.Dispatcher
 	cipher     *crypt.Cipher
+	i18n       *i18n.Manager
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

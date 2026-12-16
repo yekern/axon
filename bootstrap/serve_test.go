@@ -17,10 +17,25 @@ func TestServeStarts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)
 	dir := t.TempDir()
+	locales := filepath.Join(dir, "locales")
+	if err := os.MkdirAll(locales, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locales, "zh.toml"), []byte("hello = \"你好\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locales, "en.toml"), []byte("hello = \"Hello\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	toml := fmt.Sprintf(`
 [app]
 env = "local"
 key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[i18n]
+default = "zh"
+languages = ["zh", "en"]
+dir = %q
 
 [database.connections.main]
 driver = "sqlite"
@@ -37,7 +52,7 @@ secret = "0123456789abcdef0123456789abcdef"
 
 [server]
 port = %d
-`, filepath.Join(dir, "app.db"), mr.Addr(), freePort(t))
+`, locales, filepath.Join(dir, "app.db"), mr.Addr(), freePort(t))
 	cfgPath := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
 		t.Fatal(err)

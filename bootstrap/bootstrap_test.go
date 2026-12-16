@@ -16,14 +16,35 @@ import (
 	"github.com/yekern/axon/config"
 )
 
+func writeLocales(t *testing.T, dir string) string {
+	t.Helper()
+	locales := filepath.Join(dir, "locales")
+	if err := os.MkdirAll(locales, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locales, "zh.toml"), []byte("hello = \"你好\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locales, "en.toml"), []byte("hello = \"Hello\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return locales
+}
+
 func testConfig(t *testing.T, redisAddr string) string {
 	t.Helper()
 	dir := t.TempDir()
+	locales := writeLocales(t, dir)
 	toml := fmt.Sprintf(`
 [app]
 name = "test"
 env = "local"
 key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[i18n]
+default = "zh"
+languages = ["zh", "en"]
+dir = %q
 
 [database]
 default = "main"
@@ -43,7 +64,7 @@ default = "default"
 
 [jwt.guards.default]
 secret = "0123456789abcdef0123456789abcdef"
-`, filepath.Join(dir, "app.db"), redisAddr)
+`, locales, filepath.Join(dir, "app.db"), redisAddr)
 	path := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(path, []byte(toml), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)

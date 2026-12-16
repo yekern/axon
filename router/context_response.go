@@ -34,7 +34,15 @@ func (c *Context) FailWithData(err *http.Error, data any) {
 		logger.WithContext(c.Request.Context()).Error("request failed",
 			zap.Int("code", err.Code), zap.Error(err.Err))
 	}
-	c.JSON(err.HTTPStatus(), http.ErrorEnvelope(err, c.RequestID(), data))
+	resp := http.ErrorEnvelope(err, c.RequestID(), data)
+	// Localize via MsgID; on a missing translation key c.T returns the key
+	// itself, so fall back to Error.Message (core §5).
+	if err.MsgID != "" && c.router.i18n != nil {
+		if msg := c.T(err.MsgID); msg != err.MsgID {
+			resp.Message = msg
+		}
+	}
+	c.JSON(err.HTTPStatus(), resp)
 }
 
 // Paginate builds a pagination envelope with defaults: page ≥ 1, page_size

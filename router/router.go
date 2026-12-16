@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -32,6 +33,7 @@ type Router struct {
 	services func(*Context) // per-request service injector (bootstrap)
 
 	ws    *websocket.Manager // websocket hub (set via SetWebSocket)
+	i18n  *i18n.Manager      // localization (set via SetI18n)
 	pool  sync.Pool
 	built bool
 }
@@ -83,6 +85,11 @@ func (r *Router) SetPostAuth(mws ...MiddlewareFunc) {
 // SetWebSocket wires the websocket hub for Upgrade routes.
 func (r *Router) SetWebSocket(m *websocket.Manager) {
 	r.ws = m
+}
+
+// SetI18n wires the localization manager for Context.T and Fail MsgID lookup.
+func (r *Router) SetI18n(m *i18n.Manager) {
+	r.i18n = m
 }
 
 // SetTrustedProxies configures the gin engine's trusted proxy list (for

@@ -22,6 +22,7 @@ import (
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/queue"
@@ -235,6 +236,7 @@ func createRouter(app *axon.Application) error {
 	r.Use(middleware.RequestID())
 	r.Use(middleware.CORS(cfg.Cors))
 	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
+	r.Use(middleware.Lang(cfg.I18n.Default))
 	app.SetRouter(r)
 	return nil
 }
@@ -337,6 +339,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	app.SetEventDispatcher(dispatcher)
 	OnClose(dispatcher.Close)
 
+	// i18n (locale files; missing/malformed → startup failure).
+	m, err := i18n.New(cfg.I18n)
+	if err != nil {
+		return fmt.Errorf("bootstrap: i18n: %w", err)
+	}
+	app.SetI18n(m)
+
 	return nil
 }
 
@@ -388,6 +397,9 @@ func finalizeRouter(app *axon.Application) error {
 	mgr := websocket.NewManager(cfg.WS, bus)
 	r.SetWebSocket(mgr)
 	OnClose(mgr.Close)
+
+	// Localization manager for Context.T and Fail MsgID lookup.
+	r.SetI18n(app.I18n())
 
 	// Per-request service injection (core-architecture §4.1): bootstrap provides
 	// the injector that stores resolved singletons into the request KV.
