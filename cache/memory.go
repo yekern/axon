@@ -5,6 +5,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/yekern/axon/config"
 )
 
 // memoryItem is a cached value with an optional expiry (zero = never).
@@ -23,6 +27,14 @@ type memoryCache struct {
 
 func newMemoryCache(ttl time.Duration) *memoryCache {
 	return &memoryCache{items: make(map[string]memoryItem), ttl: ttl}
+}
+
+// memoryDriver registers the in-memory backend.
+type memoryDriver struct{}
+
+func (memoryDriver) Name() string { return "memory" }
+func (memoryDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInterface, error) {
+	return newMemoryCache(cfg.DefaultTTL), nil
 }
 
 func (c *memoryCache) Get(_ context.Context, key string) (any, bool) {

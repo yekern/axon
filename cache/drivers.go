@@ -1,8 +1,6 @@
 package cache
 
 import (
-	"errors"
-
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
@@ -11,42 +9,21 @@ import (
 // Driver constructs a cache backend from its config. Name returns the value
 // matched against the config's `driver` field; built-ins come from
 // defaultDrivers and framework users inject custom backends via Options —
-// interface injection instead of a global string registry.
+// interface injection instead of a global string registry. Each backend lives
+// in its own file (memory.go, redis.go, ristretto.go), which also registers
+// its Driver.
 type Driver interface {
 	Name() string
 	Open(cfg config.CacheConfig, client *goredis.Client) (CacheInterface, error)
 }
 
-// Built-in backends.
-
-type memoryDriver struct{}
-
-func (memoryDriver) Name() string { return "memory" }
-func (memoryDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInterface, error) {
-	return newMemoryCache(cfg.DefaultTTL), nil
-}
-
-type redisDriver struct{}
-
-func (redisDriver) Name() string { return "redis" }
-func (redisDriver) Open(cfg config.CacheConfig, client *goredis.Client) (CacheInterface, error) {
-	if client == nil {
-		return nil, errors.New("cache: redis driver requires a redis client")
-	}
-	return newRedisCache(client, cfg.DefaultTTL), nil
-}
-
-type ristrettoDriver struct{}
-
-func (ristrettoDriver) Name() string { return "ristretto" }
-func (ristrettoDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInterface, error) {
-	return newRistrettoCache(cfg.DefaultTTL)
-}
-
+// defaultDrivers lists the built-in backends; each type is declared next to
+// its implementation.
 func defaultDrivers() []Driver {
 	return []Driver{memoryDriver{}, redisDriver{}, ristrettoDriver{}}
 }
 
+// mergeDrivers overlays custom drivers on the built-ins (same name wins).
 func mergeDrivers(builtin, custom []Driver) []Driver {
 	if len(custom) == 0 {
 		return builtin

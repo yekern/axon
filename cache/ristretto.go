@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/dgraph-io/ristretto"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/yekern/axon/config"
 )
 
 // ristrettoCache is the ristretto backend. ristretto writes through an async
@@ -32,6 +35,14 @@ func newRistrettoCache(ttl time.Duration) (*ristrettoCache, error) {
 		return nil, err
 	}
 	return &ristrettoCache{client: r, keys: make(map[string]struct{}), ttl: ttl}, nil
+}
+
+// ristrettoDriver registers the ristretto backend.
+type ristrettoDriver struct{}
+
+func (ristrettoDriver) Name() string { return "ristretto" }
+func (ristrettoDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInterface, error) {
+	return newRistrettoCache(cfg.DefaultTTL)
 }
 
 func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {

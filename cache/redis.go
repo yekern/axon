@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/yekern/axon/config"
 )
 
 // init pre-registers the common dynamic types that business code stores in the
@@ -36,6 +39,17 @@ type redisCache struct {
 
 func newRedisCache(client *goredis.Client, ttl time.Duration) *redisCache {
 	return &redisCache{client: client, ttl: ttl}
+}
+
+// redisDriver registers the redis backend, which reuses the framework client.
+type redisDriver struct{}
+
+func (redisDriver) Name() string { return "redis" }
+func (redisDriver) Open(cfg config.CacheConfig, client *goredis.Client) (CacheInterface, error) {
+	if client == nil {
+		return nil, errors.New("cache: redis driver requires a redis client")
+	}
+	return newRedisCache(client, cfg.DefaultTTL), nil
 }
 
 func (c *redisCache) key(k string) string { return redisKeyPrefix + k }
