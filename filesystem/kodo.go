@@ -47,6 +47,14 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 	}, nil
 }
 
+// kodoDriver registers the Qiniu Kodo backend.
+type kodoDriver struct{}
+
+func (kodoDriver) Name() string { return "kodo" }
+func (kodoDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newKodo(cfg)
+}
+
 func (k *kodoStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	policy := storage.PutPolicy{Scope: k.bucket + ":" + key, Expires: 3600}

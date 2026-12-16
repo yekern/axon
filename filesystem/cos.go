@@ -48,6 +48,14 @@ func newCOS(d config.StorageDisk) (Storage, error) {
 	return &cosStorage{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain}, nil
 }
 
+// cosDriver registers the Tencent COS backend.
+type cosDriver struct{}
+
+func (cosDriver) Name() string { return "cos" }
+func (cosDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newCOS(cfg)
+}
+
 func (c *cosStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	h := &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}

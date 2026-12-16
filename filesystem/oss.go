@@ -41,6 +41,14 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	return &ossStorage{bucket: b, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
+// ossDriver registers the Aliyun OSS backend.
+type ossDriver struct{}
+
+func (ossDriver) Name() string { return "oss" }
+func (ossDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newOSS(cfg)
+}
+
 func (o *ossStorage) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	var oo []oss.Option

@@ -38,6 +38,14 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 	return &obsStorage{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
+// obsDriver registers the Huawei OBS backend.
+type obsDriver struct{}
+
+func (obsDriver) Name() string { return "obs" }
+func (obsDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newOBS(cfg)
+}
+
 func (o *obsStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	input := &obs.PutObjectInput{

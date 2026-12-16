@@ -42,6 +42,14 @@ func newS3(d config.StorageDisk) (*s3, error) {
 	return &s3{client: client, bucket: d.Bucket, acl: d.ACL, domain: d.Domain}, nil
 }
 
+// s3Driver registers the AWS S3 backend.
+type s3Driver struct{}
+
+func (s3Driver) Name() string { return "s3" }
+func (s3Driver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newS3(cfg)
+}
+
 func (s *s3) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	o := resolvePutOptions(opts)
 	if o.ACL == "" {

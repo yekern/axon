@@ -29,6 +29,14 @@ func newLocal(d config.StorageDisk, baseURL string) *local {
 	return newLocalAt(d, baseURL, defaultBaseDir)
 }
 
+// localDriver registers the local disk backend.
+type localDriver struct{}
+
+func (localDriver) Name() string { return "local" }
+func (localDriver) Open(cfg config.StorageDisk, baseURL string) (Storage, error) {
+	return newLocal(cfg, baseURL), nil
+}
+
 // newLocalAt builds a local driver rooted at dir (tests use a temp dir).
 func newLocalAt(d config.StorageDisk, baseURL, dir string) *local {
 	path := d.Path
