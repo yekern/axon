@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 type ristrettoCache struct {
 	mu     sync.Mutex
 	client *ristretto.Cache
+	keys   sync.Map // key index: ristretto cannot iterate; we track keys for DeleteByPrefix
 	ttl    time.Duration
 }
 
@@ -39,12 +41,14 @@ func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.
 	}
 	c.client.SetWithTTL(key, value, 1, ttl)
 	c.client.Wait()
+	c.keys.Store(key, struct{}{})
 	return nil
 }
 
 func (c *ristrettoCache) Delete(_ context.Context, key string) error {
 	c.client.Del(key)
 	c.client.Wait()
+	c.keys.Delete(key)
 	return nil
 }
 
@@ -63,7 +67,21 @@ func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool)
 	return v, ok
 }
 
+func (c *ristrettoCache) DeleteByPrefix(_ context.Context, prefix string) error {
+	c.keys.Range(func(k, _ any) bool {
+		s, _ := k.(string)
+		if strings.HasPrefix(s, prefix) {
+			c.client.Del(s)
+			c.keys.Delete(s)
+		}
+		return true
+	})
+	c.client.Wait()
+	return nil
+}
+
 func (c *ristrettoCache) Clear(_ context.Context) error {
 	c.client.Clear()
+	c.keys = sync.Map{}
 	return nil
 }

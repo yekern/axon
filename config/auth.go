@@ -1,7 +1,18 @@
 package config
 
-// JWTConfig holds the JWT signing/validation settings.
+// JWTConfig holds the named JWT guards (multi-guard). Independent account
+// systems (admin/api/…) are separate guards, each with its own
+// secret/issuer/audience/TTL. Routes select a guard via Route.Guard(name);
+// the default guard is used when no guard is named.
 type JWTConfig struct {
+	Default string                    `mapstructure:"default"` // default guard name ("" → "default")
+	Guards  map[string]JWTGuardConfig `mapstructure:"guards"`  // named guards
+}
+
+// JWTGuardConfig is one guard's signing/validation settings. Algo/TTL/
+// RefreshTTL default to HS256/2h/720h when empty; Secret is required (32+
+// bytes).
+type JWTGuardConfig struct {
 	Secret     string `mapstructure:"secret"`
 	Algo       string `mapstructure:"algo"` // HS256|HS384|HS512
 	Issuer     string `mapstructure:"issuer"`

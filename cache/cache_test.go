@@ -120,6 +120,26 @@ func exerciseCache(t *testing.T, c cache.CacheInterface) {
 		t.Fatal("expected key gone after Delete")
 	}
 
+	// DeleteByPrefix
+	if err := c.Set(ctx, "pre:a", 1, 0); err != nil {
+		t.Fatalf("Set pre:a: %v", err)
+	}
+	if err := c.Set(ctx, "pre:b", 2, 0); err != nil {
+		t.Fatalf("Set pre:b: %v", err)
+	}
+	if err := c.Set(ctx, "keep", 3, 0); err != nil {
+		t.Fatalf("Set keep: %v", err)
+	}
+	if err := c.DeleteByPrefix(ctx, "pre:"); err != nil {
+		t.Fatalf("DeleteByPrefix: %v", err)
+	}
+	if c.Has(ctx, "pre:a") || c.Has(ctx, "pre:b") {
+		t.Fatal("prefix keys should be gone")
+	}
+	if !c.Has(ctx, "keep") {
+		t.Fatal("non-prefix key should remain")
+	}
+
 	// Clear
 	if err := c.Set(ctx, "a", 1, 0); err != nil {
 		t.Fatalf("Set a: %v", err)

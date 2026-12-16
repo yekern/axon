@@ -24,6 +24,7 @@ type CacheInterface interface {
 	Delete(ctx context.Context, key string) error
 	Has(ctx context.Context, key string) bool
 	GetAndDelete(ctx context.Context, key string) (any, bool) // atomic consume
+	DeleteByPrefix(ctx context.Context, prefix string) error
 	Clear(ctx context.Context) error
 }
 

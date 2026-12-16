@@ -48,13 +48,8 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("cache.driver", "memory")
 	v.SetDefault("cache.default_ttl", "5m")
 
-	// jwt
-	v.SetDefault("jwt.secret", "")
-	v.SetDefault("jwt.algo", "HS256")
-	v.SetDefault("jwt.issuer", "axon")
-	v.SetDefault("jwt.audience", "axon-app")
-	v.SetDefault("jwt.ttl", "2h")
-	v.SetDefault("jwt.refresh_ttl", "720h")
+	// jwt (multi-guard; per-guard defaults applied by auth.NewJWTManager)
+	v.SetDefault("jwt.default", "default")
 
 	// log
 	v.SetDefault("log.level", "info")

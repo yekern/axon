@@ -22,7 +22,7 @@ type Router struct {
 	global []MiddlewareFunc
 	routes []*Route
 
-	authFactory func(AuthMode) MiddlewareFunc
+	authFactory func(AuthMode, string) MiddlewareFunc
 	permFactory func([]string) MiddlewareFunc
 
 	services func(*Context) // per-request service injector (bootstrap)
@@ -53,9 +53,10 @@ func (r *Router) Group(path string, mws ...MiddlewareFunc) *Group {
 	return &Group{router: r, prefix: path, mws: mws}
 }
 
-// SetAuthFactories injects the auth/permission middleware factories. bootstrap
-// wires middleware.AuthRequired/Require here; router never imports middleware.
-func (r *Router) SetAuthFactories(auth func(AuthMode) MiddlewareFunc, perm func([]string) MiddlewareFunc) {
+// SetAuthFactories injects the auth/permission middleware factories. The auth
+// factory receives the route's guard name ("" → default) so bootstrap can wire
+// middleware.AuthRequired per guard; router never imports middleware.
+func (r *Router) SetAuthFactories(auth func(AuthMode, string) MiddlewareFunc, perm func([]string) MiddlewareFunc) {
 	r.authFactory = auth
 	r.permFactory = perm
 }
@@ -123,7 +124,7 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 	chain = append(chain, r.wrapMW(r.global...)...)
 	chain = append(chain, r.wrapMW(route.middleware...)...)
 	if route.auth != AuthNone && r.authFactory != nil {
-		chain = append(chain, r.wrap(r.authFactory(route.auth)))
+		chain = append(chain, r.wrap(r.authFactory(route.auth, route.guard)))
 	}
 	if len(route.permissions) > 0 && r.permFactory != nil {
 		chain = append(chain, r.wrap(r.permFactory(route.permissions)))

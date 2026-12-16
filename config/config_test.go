@@ -49,7 +49,7 @@ db = 1
 driver = "redis"
 default_ttl = "10m"
 
-[jwt]
+[jwt.guards.default]
 algo = "HS512"
 ttl = "1h"
 
@@ -125,7 +125,7 @@ ttl = 3600
 	if cfg.Cache.Driver != "redis" || cfg.Cache.DefaultTTL != 10*time.Minute {
 		t.Fatalf("cache = %+v", cfg.Cache)
 	}
-	if cfg.JWT.Algo != "HS512" || cfg.JWT.TTL != "1h" {
+	if cfg.JWT.Guards["default"].Algo != "HS512" || cfg.JWT.Guards["default"].TTL != "1h" {
 		t.Fatalf("jwt = %+v", cfg.JWT)
 	}
 	if cfg.Log.Level != "debug" || cfg.Log.File.Path != "./logs/app.log" || cfg.Log.File.Compress {
@@ -191,7 +191,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.Cache.Driver != "memory" || cfg.Cache.DefaultTTL != 5*time.Minute {
 		t.Fatalf("cache defaults = %+v", cfg.Cache)
 	}
-	if cfg.JWT.Algo != "HS256" || cfg.JWT.TTL != "2h" || cfg.JWT.RefreshTTL != "720h" {
+	if cfg.JWT.Default != "default" {
 		t.Fatalf("jwt defaults = %+v", cfg.JWT)
 	}
 	if cfg.Log.Level != "info" || cfg.Log.File.Path != "./storage/logs/app.log" {

@@ -71,14 +71,18 @@ func (c *redisCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
 	return v, true
 }
 
-func (c *redisCache) Clear(ctx context.Context) error {
-	iter := c.client.Scan(ctx, 0, redisKeyPrefix+"*", 0).Iterator()
+func (c *redisCache) DeleteByPrefix(ctx context.Context, prefix string) error {
+	iter := c.client.Scan(ctx, 0, c.key(prefix)+"*", 0).Iterator()
 	for key := range iter.Vals(ctx) {
 		if err := c.client.Del(ctx, key).Err(); err != nil {
 			return err
 		}
 	}
 	return iter.Err()
+}
+
+func (c *redisCache) Clear(ctx context.Context) error {
+	return c.DeleteByPrefix(ctx, "")
 }
 
 // encode gob-encodes a cache value. Built-in types (string, numbers, bool,

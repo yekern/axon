@@ -100,7 +100,7 @@
 - **文件**：`auth/{jwt.go,authorizer.go}`、`support/identity.go`、`middleware/auth.go`
 - **依赖**：T4、T6、T3（refresh/权限查缓存）
 - **验收线**：`go test ./auth -run 'TestJWT|TestRefresh|TestRevoke|TestRevokeAll|TestRBAC|TestAnyOf|TestSuperAdmin|TestTenant'` 与 `go test ./middleware -run 'TestAuth|TestRequire'` 全绿；无 token 访问 `.Auth()` 返回 401、权限不足 403、refresh 拿新 access、Revoke 后 refresh 失效
-- **状态**：未开始
+- **状态**：已实现
 
 ### T7 WebSocket
 

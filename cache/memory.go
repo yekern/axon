@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -76,6 +77,17 @@ func (c *memoryCache) GetAndDelete(_ context.Context, key string) (any, bool) {
 		return nil, false
 	}
 	return it.value, true
+}
+
+func (c *memoryCache) DeleteByPrefix(_ context.Context, prefix string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.items {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.items, k)
+		}
+	}
+	return nil
 }
 
 func (c *memoryCache) Clear(_ context.Context) error {

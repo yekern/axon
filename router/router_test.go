@@ -51,7 +51,7 @@ func TestBuildChain(t *testing.T) {
 	}
 	r.Use(record("global"))
 	r.SetAuthFactories(
-		func(mode AuthMode) MiddlewareFunc {
+		func(mode AuthMode, guard string) MiddlewareFunc {
 			return func(c *Context) { order = append(order, "auth"); c.Next() }
 		},
 		func(perms []string) MiddlewareFunc {

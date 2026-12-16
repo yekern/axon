@@ -27,6 +27,7 @@ type Route struct {
 	name        string
 	handler     HandlerFunc
 	auth        AuthMode
+	guard       string   // auth guard name ("" → default)
 	permissions []string
 	noCSRF      bool
 	middleware  []MiddlewareFunc // route-level (group middleware is prepended)
@@ -39,6 +40,7 @@ type RouteInfo struct {
 	Path        string
 	Name        string
 	Auth        AuthMode
+	Guard       string
 	Permissions []string
 	NoCSRF      bool
 }
@@ -48,6 +50,9 @@ func (r *Route) Auth() *Route { r.auth = AuthRequired; return r }
 
 // AuthOptional marks the route as optional-authenticated.
 func (r *Route) AuthOptional() *Route { r.auth = AuthOptional; return r }
+
+// Guard selects which JWT guard authenticates this route ("" → default guard).
+func (r *Route) Guard(name string) *Route { r.guard = name; return r }
 
 // Perm appends required permission codes.
 func (r *Route) Perm(perms ...string) *Route {
@@ -74,6 +79,7 @@ func (r *Route) info() RouteInfo {
 		Path:        r.path,
 		Name:        r.name,
 		Auth:        r.auth,
+		Guard:       r.guard,
 		Permissions: append([]string{}, r.permissions...),
 		NoCSRF:      r.noCSRF,
 	}
