@@ -1,0 +1,171 @@
+package filesystem
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/huaweicloud/huaweicloud-sdk-go-obs/obs"
+
+	"github.com/yekern/axon/config"
+)
+
+// obsDriver drives Huawei OBS.
+type obsDriver struct {
+	client   *obs.ObsClient
+	bucket   string
+	endpoint string
+	domain   string
+}
+
+func newOBS(d config.StorageDisk) (Storage, error) {
+	if m, ok := mockIfNoAK(d); ok {
+		return m, nil
+	}
+	if d.Endpoint == "" || d.Bucket == "" {
+		return nil, errors.New("obs: endpoint and bucket are required")
+	}
+	client, err := obs.New(d.AccessKey, d.SecretKey, d.Endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("obs: %w", err)
+	}
+	return &obsDriver{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
+}
+
+func (o *obsDriver) Put(ctx context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {
+	p := resolvePutOptions(opts)
+	_, err := o.client.PutObject(&obs.PutObjectInput{
+		Bucket:      o.bucket,
+		Key:         key,
+		Body:        r,
+		ContentType: p.ContentType,
+	})
+	return normalizeOBSErr(err)
+}
+
+func (o *obsDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	out, err := o.client.GetObject(&obs.GetObjectInput{Bucket: o.bucket, Key: key})
+	if err != nil {
+		return nil, normalizeOBSErr(err)
+	}
+	return out.Body, nil
+}
+
+func (o *obsDriver) Delete(ctx context.Context, key string) error {
+	_, err := o.client.DeleteObject(&obs.DeleteObjectInput{Bucket: o.bucket, Key: key})
+	return normalizeOBSErr(err)
+}
+
+func (o *obsDriver) Exists(ctx context.Context, key string) (bool, error) {
+	_, err := o.client.HeadObject(&obs.HeadObjectInput{Bucket: o.bucket, Key: key})
+	if err == nil {
+		return true, nil
+	}
+	if isOBSNotFound(err) {
+		return false, nil
+	}
+	return false, normalizeOBSErr(err)
+}
+
+func (o *obsDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
+	resp, err := o.client.HeadObject(&obs.HeadObjectInput{Bucket: o.bucket, Key: key})
+	if err != nil {
+		return FileInfo{}, normalizeOBSErr(err)
+	}
+	h := resp.ResponseHeaders
+	return FileInfo{
+		Key:          key,
+		ETag:         strings.Trim(headerVal(h, "ETag"), `"`),
+		ContentType:  headerVal(h, "Content-Type"),
+		Size:         parseIntHeader(headerVal(h, "Content-Length")),
+		LastModified: parseLastModified(headerVal(h, "Last-Modified")),
+	}, nil
+}
+
+func (o *obsDriver) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
+	out, err := o.client.ListObjects(&obs.ListObjectsInput{
+		Bucket:  o.bucket,
+		Prefix:  prefix,
+		MaxKeys: limit,
+	})
+	if err != nil {
+		return nil, normalizeOBSErr(err)
+	}
+	res := make([]FileInfo, 0, len(out.Contents))
+	for _, obj := range out.Contents {
+		res = append(res, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: obj.LastModified})
+	}
+	return res, nil
+}
+
+func (o *obsDriver) Copy(ctx context.Context, src, dst string) error {
+	_, err := o.client.CopyObject(&obs.CopyObjectInput{
+		Bucket:           o.bucket,
+		Key:              dst,
+		CopySourceBucket: o.bucket,
+		CopySourceKey:    src,
+	})
+	return normalizeOBSErr(err)
+}
+
+func (o *obsDriver) Move(ctx context.Context, src, dst string) error {
+	if err := o.Copy(ctx, src, dst); err != nil {
+		return err
+	}
+	return o.Delete(ctx, src)
+}
+
+func (o *obsDriver) URL(_ context.Context, key string) string {
+	if o.domain != "" {
+		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + key
+	}
+	return "https://" + o.bucket + "." + o.endpoint + "/" + key
+}
+
+func (o *obsDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	out, err := o.client.CreateSignedUrl(&obs.CreateSignedUrlInput{
+		Method:  obs.HttpMethodGet,
+		Bucket:  o.bucket,
+		Key:     key,
+		Expires: int(ttl.Seconds()),
+	})
+	if err != nil {
+		return "", err
+	}
+	return out.SignedUrl, nil
+}
+
+func (o *obsDriver) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	out, err := o.client.CreateSignedUrl(&obs.CreateSignedUrlInput{
+		Method:  obs.HttpMethodPut,
+		Bucket:  o.bucket,
+		Key:     key,
+		Expires: int(ttl.Seconds()),
+	})
+	if err != nil {
+		return "", err
+	}
+	return out.SignedUrl, nil
+}
+
+// isOBSNotFound reports whether err is an OBS 404.
+func isOBSNotFound(err error) bool {
+	if obsErr, ok := err.(obs.ObsError); ok {
+		return obsErr.StatusCode == http.StatusNotFound
+	}
+	return false
+}
+
+func normalizeOBSErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isOBSNotFound(err) {
+		return ErrNotFound
+	}
+	return err
+}

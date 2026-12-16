@@ -1,7 +1,7 @@
 # 文件存储（Storage）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`storage/`
+> 关联代码：`filesystem/`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -12,7 +12,7 @@
 ## 2. 设计
 
 ```go
-// storage/storage.go
+// filesystem/storage.go
 type Storage interface {
     Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error
     Get(ctx context.Context, key string) (io.ReadCloser, error)
@@ -35,7 +35,7 @@ type FileInfo struct {
 ```
 
 ```go
-// storage/filesystem.go —— 多盘管理器
+// filesystem/filesystem.go —— 多盘管理器
 type Filesystem struct {
     defaultDisk string
     disks       map[string]Storage

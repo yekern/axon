@@ -74,7 +74,7 @@ func defaults(v *viper.Viper) {
 	// storage
 	v.SetDefault("storage.default", "local")
 	v.SetDefault("storage.disks.local.driver", "local")
-	v.SetDefault("storage.disks.local.path", "./storage")
+	v.SetDefault("storage.disks.local.path", "/storage")
 
 	// queue
 	v.SetDefault("queue.driver", "redis")

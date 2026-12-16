@@ -1,0 +1,165 @@
+package filesystem
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/tencentyun/cos-go-sdk-v5"
+
+	"github.com/yekern/axon/config"
+)
+
+// cosDriver drives Tencent COS.
+type cosDriver struct {
+	client    *cos.Client
+	bucketURL string
+	ak, sk    string
+	domain    string
+}
+
+func newCOS(d config.StorageDisk) (Storage, error) {
+	if m, ok := mockIfNoAK(d); ok {
+		return m, nil
+	}
+	if d.Bucket == "" || d.Region == "" {
+		return nil, errors.New("cos: bucket and region are required")
+	}
+	// Default bucket endpoint: https://<bucket>.cos.<region>.myqcloud.com
+	host := d.Bucket + ".cos." + d.Region + ".myqcloud.com"
+	u, err := url.Parse("https://" + host)
+	if err != nil {
+		return nil, fmt.Errorf("cos: %w", err)
+	}
+	client := cos.NewClient(&cos.BaseURL{BucketURL: u}, &http.Client{
+		Transport: &cos.AuthorizationTransport{
+			SecretID:  d.AccessKey,
+			SecretKey: d.SecretKey,
+		},
+	})
+	return &cosDriver{client: client, bucketURL: host, ak: d.AccessKey, sk: d.SecretKey, domain: d.Domain}, nil
+}
+
+func (c *cosDriver) Put(ctx context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {
+	p := resolvePutOptions(opts)
+	var o *cos.ObjectPutOptions
+	if p.ContentType != "" {
+		o = &cos.ObjectPutOptions{ObjectPutHeaderOptions: &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}}
+	}
+	_, err := c.client.Object.Put(ctx, key, r, o)
+	return normalizeCOSErr(err)
+}
+
+func (c *cosDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	resp, err := c.client.Object.Get(ctx, key, nil)
+	if err != nil {
+		return nil, normalizeCOSErr(err)
+	}
+	return resp.Body, nil
+}
+
+func (c *cosDriver) Delete(ctx context.Context, key string) error {
+	_, err := c.client.Object.Delete(ctx, key)
+	return normalizeCOSErr(err)
+}
+
+func (c *cosDriver) Exists(ctx context.Context, key string) (bool, error) {
+	_, err := c.client.Object.Head(ctx, key, nil)
+	if err == nil {
+		return true, nil
+	}
+	if isCOSNotFound(err) {
+		return false, nil
+	}
+	return false, normalizeCOSErr(err)
+}
+
+func (c *cosDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
+	resp, err := c.client.Object.Head(ctx, key, nil)
+	if err != nil {
+		return FileInfo{}, normalizeCOSErr(err)
+	}
+	return FileInfo{
+		Key:          key,
+		ETag:         strings.Trim(resp.Header.Get("ETag"), `"`),
+		ContentType:  resp.Header.Get("Content-Type"),
+		Size:         parseIntHeader(resp.Header.Get("Content-Length")),
+		LastModified: parseLastModified(resp.Header.Get("Last-Modified")),
+	}, nil
+}
+
+func (c *cosDriver) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
+	res, _, err := c.client.Bucket.Get(ctx, &cos.BucketGetOptions{Prefix: prefix, MaxKeys: limit})
+	if err != nil {
+		return nil, normalizeCOSErr(err)
+	}
+	out := make([]FileInfo, 0, len(res.Contents))
+	for _, obj := range res.Contents {
+		out = append(out, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: parseCOSTime(obj.LastModified)})
+	}
+	return out, nil
+}
+
+func (c *cosDriver) Copy(ctx context.Context, src, dst string) error {
+	srcURL := c.bucketURL + "/" + src
+	_, _, err := c.client.Object.Copy(ctx, dst, srcURL, nil)
+	return normalizeCOSErr(err)
+}
+
+func (c *cosDriver) Move(ctx context.Context, src, dst string) error {
+	if err := c.Copy(ctx, src, dst); err != nil {
+		return err
+	}
+	return c.Delete(ctx, src)
+}
+
+func (c *cosDriver) URL(_ context.Context, key string) string {
+	if c.domain != "" {
+		return "https://" + strings.TrimSuffix(c.domain, "/") + "/" + key
+	}
+	return "https://" + c.bucketURL + "/" + key
+}
+
+func (c *cosDriver) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	u, err := c.client.Object.GetPresignedURL(ctx, http.MethodGet, key, c.ak, c.sk, ttl, nil)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+func (c *cosDriver) UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	u, err := c.client.Object.GetPresignedURL(ctx, http.MethodPut, key, c.ak, c.sk, ttl, nil)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+// isCOSNotFound reports whether err is a COS 404.
+func isCOSNotFound(err error) bool {
+	return cos.IsNotFoundError(err)
+}
+
+func normalizeCOSErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isCOSNotFound(err) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func parseCOSTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, _ := time.Parse(time.RFC3339, s)
+	return t
+}

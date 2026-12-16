@@ -5,6 +5,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/redis"
 )
 
@@ -18,5 +19,6 @@ func builtins() []container.Provider {
 		redis.Provider(),    // 5 redis
 		cache.Provider(),    // 6 cache
 		auth.Provider(),     // 8 jwt + 9 authorizer
+		filesystem.Provider(), // 12 filesystem
 	}
 }

@@ -197,6 +197,15 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Level != "info" || cfg.Log.File.Path != "./storage/logs/app.log" {
 		t.Fatalf("log defaults = %+v", cfg.Log)
 	}
+	// storage: default local disk must materialize from SetDefault map keys
+	// (the storage provider depends on it) with path = URL prefix /storage.
+	if cfg.Storage.Default != "local" {
+		t.Fatalf("storage defaults = %+v", cfg.Storage)
+	}
+	ld, ok := cfg.Storage.Disks["local"]
+	if !ok || ld.Driver != "local" || ld.Path != "/storage" {
+		t.Fatalf("storage.disks.local = %+v (ok=%v)", ld, ok)
+	}
 
 	// partial override keeps the other defaults (shallow merge)
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[app]\nenv = \"dev\"\n"), 0o644); err != nil {
