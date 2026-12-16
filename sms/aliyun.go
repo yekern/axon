@@ -1,0 +1,95 @@
+package sms
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	dysmsapi "github.com/alibabacloud-go/dysmsapi-20170525/v4/client"
+	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
+	"github.com/alibabacloud-go/tea/tea"
+
+	"github.com/yekern/axon/config"
+)
+
+// aliyunAPI is the narrow SDK surface the aliyun sender uses; *dysmsapi.Client
+// satisfies it and tests inject a fake.
+type aliyunAPI interface {
+	SendSms(req *dysmsapi.SendSmsRequest) (*dysmsapi.SendSmsResponse, error)
+}
+
+type aliyunSender struct {
+	api         aliyunAPI
+	defaultSign string
+}
+
+// aliyunDriver registers the Aliyun SMS vendor.
+type aliyunDriver struct{}
+
+func (aliyunDriver) Name() string { return "aliyun" }
+
+func (aliyunDriver) Open(cfg *config.SmsConfig) (Sender, error) {
+	if cfg == nil || cfg.Aliyun.AccessKeyID == "" || cfg.Aliyun.AccessSecret == "" {
+		return nil, errors.New("sms: aliyun access_key_id and access_secret are required")
+	}
+	endpoint := cfg.Aliyun.Endpoint
+	if endpoint == "" {
+		endpoint = "dysmsapi.aliyuncs.com"
+	}
+	oc := &openapi.Config{}
+	oc.SetAccessKeyId(cfg.Aliyun.AccessKeyID)
+	oc.SetAccessKeySecret(cfg.Aliyun.AccessSecret)
+	oc.SetEndpoint(endpoint)
+	client, err := dysmsapi.NewClient(oc)
+	if err != nil {
+		return nil, fmt.Errorf("sms: aliyun client: %w", err)
+	}
+	return &aliyunSender{
+		api:         client,
+		defaultSign: firstNonEmpty(cfg.DefaultSign, cfg.Aliyun.SignName),
+	}, nil
+}
+
+func (s *aliyunSender) Send(ctx context.Context, req SendRequest) (*SendResult, error) {
+	if len(req.Phones) == 0 {
+		return nil, errNoPhones
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Aliyun template variables are named (${name}); ordered Params cannot be
+	// mapped to valid keys, so require ParamsMap.
+	if len(req.ParamsMap) == 0 && len(req.Params) > 0 {
+		return nil, errors.New("sms: aliyun template params are named; use ParamsMap")
+	}
+	sign := firstNonEmpty(req.Sign, s.defaultSign)
+	apiReq := &dysmsapi.SendSmsRequest{
+		PhoneNumbers: tea.String(strings.Join(req.Phones, ",")),
+		SignName:     tea.String(sign),
+		TemplateCode: tea.String(req.TemplateID),
+	}
+	if len(req.ParamsMap) > 0 {
+		param, err := json.Marshal(req.ParamsMap)
+		if err != nil {
+			return nil, fmt.Errorf("sms: aliyun template param: %w", err)
+		}
+		apiReq.TemplateParam = tea.String(string(param))
+	}
+	resp, err := s.api.SendSms(apiReq)
+	if err != nil {
+		return nil, fmt.Errorf("sms: aliyun send: %w", err)
+	}
+	if resp == nil || resp.Body == nil {
+		return nil, errors.New("sms: aliyun send: empty response")
+	}
+	if code := tea.StringValue(resp.Body.Code); code != "OK" {
+		return nil, fmt.Errorf("sms: aliyun send: %s: %s", code, tea.StringValue(resp.Body.Message))
+	}
+	return &SendResult{
+		RequestID: tea.StringValue(resp.Body.RequestId),
+		BizID:     tea.StringValue(resp.Body.BizId),
+		Success:   len(req.Phones),
+	}, nil
+}

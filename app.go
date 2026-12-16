@@ -17,6 +17,7 @@ import (
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/sms"
 )
 
 // Application is the composition root and the single entry point providers and
@@ -46,6 +47,7 @@ type Application struct {
 	i18n       *i18n.Manager
 	cron       *cron.Scheduler
 	captcha    captcha.Captcha
+	sms        sms.Sender
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

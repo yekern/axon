@@ -8,6 +8,7 @@ import (
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/queue"
+	"github.com/yekern/axon/sms"
 )
 
 // Options declares how to assemble the composition root. It is the single
@@ -36,6 +37,9 @@ type Options struct {
 	Authorizer auth.Authorizer
 	// QueueDrivers extend or override the built-in queue backends.
 	QueueDrivers []queue.Driver
+	// SmsDrivers extend or override the built-in SMS vendors (aliyun/tencent/
+	// huawei arrive in T21; log is built in).
+	SmsDrivers []sms.Driver
 	// EventDispatcher overrides the default dispatcher (assembled with a queue
 	// bridge to `<app>.events`).
 	EventDispatcher *event.Dispatcher

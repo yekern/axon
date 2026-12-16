@@ -31,6 +31,7 @@ import (
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -369,6 +370,14 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetCaptcha(captchaSvc)
 
+	// sms (log driver for local development; cloud vendors are injected via
+	// Options.SmsDrivers in T21).
+	smsSender, err := sms.New(&cfg.Sms, opts.SmsDrivers...)
+	if err != nil {
+		return fmt.Errorf("bootstrap: sms: %w", err)
+	}
+	app.SetSMS(smsSender)
+
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
@@ -485,6 +494,9 @@ func validateConfig(cfg *config.Config) error {
 	}
 	if cfg.App.Env == "production" && cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 && cfg.Cache.Driver != "redis" {
 		return errors.New("bootstrap: cron distributed lock requires cache.driver=redis in production")
+	}
+	if err := sms.CheckProduction(&cfg.Sms, cfg.App.Env); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
 	}
 	return nil
 }
