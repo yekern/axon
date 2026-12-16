@@ -3,8 +3,6 @@ package cache_test
 import (
 	"context"
 	"encoding/gob"
-	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,9 +12,6 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 )
-
-// testCacheSeq makes each TestRegisterCache run use a unique backend name.
-var testCacheSeq atomic.Int64
 
 // payload is the roundtrip fixture; registered for gob (redis backend).
 type payload struct {
@@ -72,31 +67,52 @@ func TestUnsupportedDriver(t *testing.T) {
 	}
 }
 
-// TestRegisterCache verifies a framework user can inject a custom backend and
-// reach it through config (the registry lookup in New).
-func TestRegisterCache(t *testing.T) {
-	name := fmt.Sprintf("custom-mem-%d", testCacheSeq.Add(1))
-	cache.RegisterCache(name, func(cfg config.CacheConfig, _ *goredis.Client) (cache.CacheInterface, error) {
-		return cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: cfg.DefaultTTL}, nil)
-	})
+// customDriver is a user-defined cache backend injected via New.
+type customDriver struct{ name string }
 
-	c, err := cache.New(config.CacheConfig{Driver: name, DefaultTTL: time.Minute}, nil)
+func (d customDriver) Name() string { return d.name }
+func (d customDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (cache.CacheInterface, error) {
+	return cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: cfg.DefaultTTL}, nil)
+}
+
+// TestCustomDriver verifies a framework user can inject a custom backend.
+func TestCustomDriver(t *testing.T) {
+	c, err := cache.New(config.CacheConfig{Driver: "custom", DefaultTTL: time.Minute}, nil, customDriver{name: "custom"})
 	if err != nil {
 		t.Fatalf("New custom: %v", err)
 	}
 	exerciseCache(t, c)
+}
 
-	// duplicate registration is a programming error
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("RegisterCache duplicate did not panic")
-			}
-		}()
-		cache.RegisterCache(name, func(config.CacheConfig, *goredis.Client) (cache.CacheInterface, error) {
-			return nil, nil
-		})
-	}()
+// sentinelCache is a recognizable backend for the override test.
+type sentinelCache struct{}
+
+func (sentinelCache) Get(context.Context, string) (any, bool)            { return "sentinel", true }
+func (sentinelCache) Set(context.Context, string, any, time.Duration) error { return nil }
+func (sentinelCache) Delete(context.Context, string) error                { return nil }
+func (sentinelCache) Has(context.Context, string) bool                    { return true }
+func (sentinelCache) GetAndDelete(context.Context, string) (any, bool)    { return nil, false }
+func (sentinelCache) DeleteByPrefix(context.Context, string) error        { return nil }
+func (sentinelCache) Clear(context.Context) error                         { return nil }
+
+type overrideDriver struct{}
+
+func (overrideDriver) Name() string { return "memory" }
+func (overrideDriver) Open(config.CacheConfig, *goredis.Client) (cache.CacheInterface, error) {
+	return sentinelCache{}, nil
+}
+
+// TestCustomDriverOverridesBuiltin verifies a custom driver with a built-in
+// name replaces the built-in (mergeDrivers last-wins).
+func TestCustomDriverOverridesBuiltin(t *testing.T) {
+	c, err := cache.New(config.CacheConfig{Driver: "memory"}, nil, overrideDriver{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	v, ok := c.Get(context.Background(), "x")
+	if !ok || v != "sentinel" {
+		t.Fatalf("override not applied: got %v,%v", v, ok)
+	}
 }
 
 func exerciseCache(t *testing.T, c cache.CacheInterface) {

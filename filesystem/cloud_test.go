@@ -3,18 +3,13 @@ package filesystem
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/yekern/axon/config"
 )
 
-// testDriverSeq makes each TestRegisterDriver run use a unique name, since the
-// registry is process-global and duplicate registration panics.
-var testDriverSeq atomic.Int64
 
 // TestOSS: no AK → memory mock walks the interface; with AK → real client
 // constructs (lazily, no connection) and URL generation is correct.
@@ -37,8 +32,8 @@ func TestOSS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newOSS real: %v", err)
 	}
-	if _, ok := real.(*ossDriver); !ok {
-		t.Fatalf("newOSS with AK = %T, want *ossDriver", real)
+	if _, ok := real.(*ossStorage); !ok {
+		t.Fatalf("newOSS with AK = %T, want *ossStorage", real)
 	}
 	if got := real.URL(context.Background(), "k.txt"); got != "https://mybucket.oss-cn.aliyuncs.com/k.txt" {
 		t.Fatalf("oss URL = %q", got)
@@ -59,8 +54,8 @@ func TestCOS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newCOS real: %v", err)
 	}
-	if _, ok := real.(*cosDriver); !ok {
-		t.Fatalf("newCOS with AK = %T, want *cosDriver", real)
+	if _, ok := real.(*cosStorage); !ok {
+		t.Fatalf("newCOS with AK = %T, want *cosStorage", real)
 	}
 	if got := real.URL(context.Background(), "k.txt"); got != "https://b.cos.ap-shanghai.myqcloud.com/k.txt" {
 		t.Fatalf("cos URL = %q", got)
@@ -85,8 +80,8 @@ func TestOBS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newOBS real: %v", err)
 	}
-	if _, ok := real.(*obsDriver); !ok {
-		t.Fatalf("newOBS with AK = %T, want *obsDriver", real)
+	if _, ok := real.(*obsStorage); !ok {
+		t.Fatalf("newOBS with AK = %T, want *obsStorage", real)
 	}
 	if got := real.URL(context.Background(), "k.txt"); got != "https://b.obs.cn-north-4.myhuaweicloud.com/k.txt" {
 		t.Fatalf("obs URL = %q", got)
@@ -107,9 +102,9 @@ func TestKodo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newKodo real: %v", err)
 	}
-	k, ok := real.(*kodoDriver)
+	k, ok := real.(*kodoStorage)
 	if !ok {
-		t.Fatalf("newKodo with AK = %T, want *kodoDriver", real)
+		t.Fatalf("newKodo with AK = %T, want *kodoStorage", real)
 	}
 	// Kodo needs a bound domain for download/signed URLs
 	if got := k.URL(context.Background(), "k.txt"); got != "" {
@@ -127,32 +122,30 @@ func TestKodo(t *testing.T) {
 	}
 }
 
-// TestRegisterDriver verifies a framework user can inject a custom disk
-// driver and reach it through config (the registry lookup in newDisk).
-func TestRegisterDriver(t *testing.T) {
-	name := fmt.Sprintf("custom-mem-%d", testDriverSeq.Add(1))
-	RegisterDriver(name, func(d config.StorageDisk, _ string) (Storage, error) {
-		return newMemory(d.Domain), nil
-	})
+// customDriver is a user-defined disk driver injected via New (interface
+// injection, no global registry).
+type customDriver struct{ name string }
 
-	s, err := newDisk(config.StorageDisk{Driver: name, Domain: "cdn.example.com"}, "http://x")
+func (d customDriver) Name() string { return d.name }
+func (d customDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
+	return newMemory(cfg.Domain), nil
+}
+
+// TestCustomDriver verifies a framework user can inject a custom disk driver
+// and reach it through config.
+func TestCustomDriver(t *testing.T) {
+	drv := customDriver{name: "custom-mem"}
+	fs, err := New(config.StorageConfig{
+		Default: "custom-mem",
+		Disks:   map[string]config.StorageDisk{"custom-mem": {Driver: "custom-mem", Domain: "cdn.example.com"}},
+	}, "http://x", drv)
 	if err != nil {
-		t.Fatalf("newDisk custom: %v", err)
+		t.Fatalf("New with custom driver: %v", err)
 	}
-	if _, ok := s.(*memory); !ok {
-		t.Fatalf("custom driver = %T, want *memory", s)
+	if _, ok := fs.Default().(*memory); !ok {
+		t.Fatalf("custom driver = %T, want *memory", fs.Default())
 	}
-	roundTrip(t, s)
-
-	// duplicate registration is a programming error
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("RegisterDriver duplicate did not panic")
-			}
-		}()
-		RegisterDriver(name, func(config.StorageDisk, string) (Storage, error) { return nil, nil })
-	}()
+	roundTrip(t, fs.Default())
 }
 
 // roundTrip exercises the common interface: Put/Get/Delete round-trips and

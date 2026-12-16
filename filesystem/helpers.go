@@ -35,7 +35,7 @@ func diskCredentials(d config.StorageDisk) (ak, sk string) {
 // credentials at all (tasks.md T11 "无 AK 时 mock"), so local development and
 // unit tests run without a live cloud account. A partially configured disk
 // (exactly one credential) is a configuration error, not a mock. Production is
-// guarded separately in the storage provider.
+// guarded separately in bootstrap.assemble.
 func mockIfNoAK(d config.StorageDisk) (Storage, bool, error) {
 	ak, sk := diskCredentials(d)
 	switch {

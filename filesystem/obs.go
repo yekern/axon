@@ -14,8 +14,8 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-// obsDriver drives Huawei OBS.
-type obsDriver struct {
+// obsStorage drives Huawei OBS.
+type obsStorage struct {
 	client   *obs.ObsClient
 	bucket   string
 	endpoint string
@@ -35,10 +35,10 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("obs: %w", err)
 	}
-	return &obsDriver{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
+	return &obsStorage{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
-func (o *obsDriver) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
+func (o *obsStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	input := &obs.PutObjectInput{
 		Bucket:        o.bucket,
@@ -54,7 +54,7 @@ func (o *obsDriver) Put(ctx context.Context, key string, r io.Reader, size int64
 	return normalizeOBSErr(err)
 }
 
-func (o *obsDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+func (o *obsStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	out, err := o.client.GetObject(&obs.GetObjectInput{Bucket: o.bucket, Key: key})
 	if err != nil {
 		return nil, normalizeOBSErr(err)
@@ -62,12 +62,12 @@ func (o *obsDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) 
 	return out.Body, nil
 }
 
-func (o *obsDriver) Delete(ctx context.Context, key string) error {
+func (o *obsStorage) Delete(ctx context.Context, key string) error {
 	_, err := o.client.DeleteObject(&obs.DeleteObjectInput{Bucket: o.bucket, Key: key})
 	return normalizeOBSErr(err)
 }
 
-func (o *obsDriver) Exists(ctx context.Context, key string) (bool, error) {
+func (o *obsStorage) Exists(ctx context.Context, key string) (bool, error) {
 	_, err := o.client.HeadObject(&obs.HeadObjectInput{Bucket: o.bucket, Key: key})
 	if err == nil {
 		return true, nil
@@ -78,7 +78,7 @@ func (o *obsDriver) Exists(ctx context.Context, key string) (bool, error) {
 	return false, normalizeOBSErr(err)
 }
 
-func (o *obsDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
+func (o *obsStorage) Stat(ctx context.Context, key string) (FileInfo, error) {
 	resp, err := o.client.HeadObject(&obs.HeadObjectInput{Bucket: o.bucket, Key: key})
 	if err != nil {
 		return FileInfo{}, normalizeOBSErr(err)
@@ -93,7 +93,7 @@ func (o *obsDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
 	}, nil
 }
 
-func (o *obsDriver) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
+func (o *obsStorage) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
 	out, err := o.client.ListObjects(&obs.ListObjectsInput{
 		Bucket:  o.bucket,
 		Prefix:  prefix,
@@ -109,7 +109,7 @@ func (o *obsDriver) List(ctx context.Context, prefix string, limit int) ([]FileI
 	return res, nil
 }
 
-func (o *obsDriver) Copy(ctx context.Context, src, dst string) error {
+func (o *obsStorage) Copy(ctx context.Context, src, dst string) error {
 	_, err := o.client.CopyObject(&obs.CopyObjectInput{
 		Bucket:           o.bucket,
 		Key:              dst,
@@ -119,21 +119,21 @@ func (o *obsDriver) Copy(ctx context.Context, src, dst string) error {
 	return normalizeOBSErr(err)
 }
 
-func (o *obsDriver) Move(ctx context.Context, src, dst string) error {
+func (o *obsStorage) Move(ctx context.Context, src, dst string) error {
 	if err := o.Copy(ctx, src, dst); err != nil {
 		return err
 	}
 	return o.Delete(ctx, src)
 }
 
-func (o *obsDriver) URL(_ context.Context, key string) string {
+func (o *obsStorage) URL(_ context.Context, key string) string {
 	if o.domain != "" {
 		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
 	}
 	return "https://" + o.bucket + "." + o.endpoint + "/" + escapeKey(key)
 }
 
-func (o *obsDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+func (o *obsStorage) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}
@@ -149,7 +149,7 @@ func (o *obsDriver) SignedURL(_ context.Context, key string, ttl time.Duration) 
 	return out.SignedUrl, nil
 }
 
-func (o *obsDriver) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+func (o *obsStorage) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}

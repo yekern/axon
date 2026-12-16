@@ -70,6 +70,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("ws.handshake_timeout", 10)
 	v.SetDefault("ws.heartbeat", 30)
 	v.SetDefault("ws.bus_enabled", true)
+	v.SetDefault("ws.allowed_origins", []string{})
 
 	// storage
 	v.SetDefault("storage.default", "local")

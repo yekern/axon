@@ -1,17 +1,10 @@
 package providers
 
-import (
-	"github.com/yekern/axon/container"
-)
+import "github.com/yekern/axon"
 
-// {{.TypeName}}Provider 是业务 Provider（两阶段 Register/Boot）。
-type {{.TypeName}}Provider struct{}
-
-// Name 返回 Provider 名称。
-func ({{.TypeName}}Provider) Name() string { return "{{.FileName}}" }
-
-// Register 绑定服务（不解析）。
-func ({{.TypeName}}Provider) Register(app container.Application) error { return nil }
-
-// Boot 解析并装配依赖。
-func ({{.TypeName}}Provider) Boot(app container.Application) error { return nil }
+// New{{.TypeName}} 是业务装配函数（扁平装配，无容器、无两阶段）。把它加入
+// app.Providers 后，bootstrap 会在内置单例构造完成后调用它。
+func New{{.TypeName}}(app *axon.Application) error {
+	// 例：r := app.Router()；r.GET("/{{.FileName}}", …)
+	return nil
+}

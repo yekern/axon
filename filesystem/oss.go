@@ -13,9 +13,9 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-// ossDriver drives Aliyun OSS. The client is created lazily (no connection at
+// ossStorage drives Aliyun OSS. The client is created lazily (no connection at
 // construction); the first operation dials the endpoint.
-type ossDriver struct {
+type ossStorage struct {
 	bucket   *oss.Bucket
 	endpoint string
 	domain   string
@@ -38,10 +38,10 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oss: %w", err)
 	}
-	return &ossDriver{bucket: b, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
+	return &ossStorage{bucket: b, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
-func (o *ossDriver) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
+func (o *ossStorage) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	var oo []oss.Option
 	if p.ContentType != "" {
@@ -56,7 +56,7 @@ func (o *ossDriver) Put(_ context.Context, key string, r io.Reader, size int64, 
 	return o.bucket.PutObject(key, r, oo...)
 }
 
-func (o *ossDriver) Get(_ context.Context, key string) (io.ReadCloser, error) {
+func (o *ossStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	rc, err := o.bucket.GetObject(key)
 	if err != nil {
 		return nil, normalizeOSSNotFound(err)
@@ -64,16 +64,16 @@ func (o *ossDriver) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	return rc, nil
 }
 
-func (o *ossDriver) Delete(_ context.Context, key string) error {
+func (o *ossStorage) Delete(_ context.Context, key string) error {
 	return normalizeOSSNotFound(o.bucket.DeleteObject(key))
 }
 
-func (o *ossDriver) Exists(ctx context.Context, key string) (bool, error) {
+func (o *ossStorage) Exists(ctx context.Context, key string) (bool, error) {
 	ok, err := o.bucket.IsObjectExist(key)
 	return ok, err
 }
 
-func (o *ossDriver) Stat(_ context.Context, key string) (FileInfo, error) {
+func (o *ossStorage) Stat(_ context.Context, key string) (FileInfo, error) {
 	meta, err := o.bucket.GetObjectMeta(key)
 	if err != nil {
 		return FileInfo{}, normalizeOSSNotFound(err)
@@ -91,7 +91,7 @@ func (o *ossDriver) Stat(_ context.Context, key string) (FileInfo, error) {
 	}, nil
 }
 
-func (o *ossDriver) List(_ context.Context, prefix string, limit int) ([]FileInfo, error) {
+func (o *ossStorage) List(_ context.Context, prefix string, limit int) ([]FileInfo, error) {
 	var out []FileInfo
 	marker := ""
 	for {
@@ -121,33 +121,33 @@ func (o *ossDriver) List(_ context.Context, prefix string, limit int) ([]FileInf
 	return out, nil
 }
 
-func (o *ossDriver) Copy(_ context.Context, src, dst string) error {
+func (o *ossStorage) Copy(_ context.Context, src, dst string) error {
 	_, err := o.bucket.CopyObject(src, dst)
 	return normalizeOSSNotFound(err)
 }
 
-func (o *ossDriver) Move(ctx context.Context, src, dst string) error {
+func (o *ossStorage) Move(ctx context.Context, src, dst string) error {
 	if err := o.Copy(ctx, src, dst); err != nil {
 		return err
 	}
 	return o.Delete(ctx, src)
 }
 
-func (o *ossDriver) URL(_ context.Context, key string) string {
+func (o *ossStorage) URL(_ context.Context, key string) string {
 	if o.domain != "" {
 		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
 	}
 	return "https://" + o.bucket.BucketName + "." + o.endpoint + "/" + escapeKey(key)
 }
 
-func (o *ossDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+func (o *ossStorage) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}
 	return o.bucket.SignURL(key, oss.HTTPGet, int64(ttl.Seconds()))
 }
 
-func (o *ossDriver) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+func (o *ossStorage) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}

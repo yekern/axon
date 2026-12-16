@@ -15,8 +15,8 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-// cosDriver drives Tencent COS.
-type cosDriver struct {
+// cosStorage drives Tencent COS.
+type cosStorage struct {
 	client    *cos.Client
 	bucketURL string
 	ak, sk    string
@@ -45,10 +45,10 @@ func newCOS(d config.StorageDisk) (Storage, error) {
 			SecretKey: sk,
 		},
 	})
-	return &cosDriver{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain}, nil
+	return &cosStorage{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain}, nil
 }
 
-func (c *cosDriver) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
+func (c *cosStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	h := &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}
 	if size >= 0 {
@@ -62,7 +62,7 @@ func (c *cosDriver) Put(ctx context.Context, key string, r io.Reader, size int64
 	return normalizeCOSErr(err)
 }
 
-func (c *cosDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+func (c *cosStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	resp, err := c.client.Object.Get(ctx, key, nil)
 	if err != nil {
 		return nil, normalizeCOSErr(err)
@@ -70,12 +70,12 @@ func (c *cosDriver) Get(ctx context.Context, key string) (io.ReadCloser, error) 
 	return resp.Body, nil
 }
 
-func (c *cosDriver) Delete(ctx context.Context, key string) error {
+func (c *cosStorage) Delete(ctx context.Context, key string) error {
 	_, err := c.client.Object.Delete(ctx, key)
 	return normalizeCOSErr(err)
 }
 
-func (c *cosDriver) Exists(ctx context.Context, key string) (bool, error) {
+func (c *cosStorage) Exists(ctx context.Context, key string) (bool, error) {
 	_, err := c.client.Object.Head(ctx, key, nil)
 	if err == nil {
 		return true, nil
@@ -86,7 +86,7 @@ func (c *cosDriver) Exists(ctx context.Context, key string) (bool, error) {
 	return false, normalizeCOSErr(err)
 }
 
-func (c *cosDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
+func (c *cosStorage) Stat(ctx context.Context, key string) (FileInfo, error) {
 	resp, err := c.client.Object.Head(ctx, key, nil)
 	if err != nil {
 		return FileInfo{}, normalizeCOSErr(err)
@@ -100,7 +100,7 @@ func (c *cosDriver) Stat(ctx context.Context, key string) (FileInfo, error) {
 	}, nil
 }
 
-func (c *cosDriver) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
+func (c *cosStorage) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
 	res, _, err := c.client.Bucket.Get(ctx, &cos.BucketGetOptions{Prefix: prefix, MaxKeys: limit})
 	if err != nil {
 		return nil, normalizeCOSErr(err)
@@ -112,27 +112,27 @@ func (c *cosDriver) List(ctx context.Context, prefix string, limit int) ([]FileI
 	return out, nil
 }
 
-func (c *cosDriver) Copy(ctx context.Context, src, dst string) error {
+func (c *cosStorage) Copy(ctx context.Context, src, dst string) error {
 	srcURL := c.bucketURL + "/" + escapeKey(src)
 	_, _, err := c.client.Object.Copy(ctx, dst, srcURL, nil)
 	return normalizeCOSErr(err)
 }
 
-func (c *cosDriver) Move(ctx context.Context, src, dst string) error {
+func (c *cosStorage) Move(ctx context.Context, src, dst string) error {
 	if err := c.Copy(ctx, src, dst); err != nil {
 		return err
 	}
 	return c.Delete(ctx, src)
 }
 
-func (c *cosDriver) URL(_ context.Context, key string) string {
+func (c *cosStorage) URL(_ context.Context, key string) string {
 	if c.domain != "" {
 		return "https://" + strings.TrimSuffix(c.domain, "/") + "/" + escapeKey(key)
 	}
 	return "https://" + c.bucketURL + "/" + escapeKey(key)
 }
 
-func (c *cosDriver) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+func (c *cosStorage) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}
@@ -143,7 +143,7 @@ func (c *cosDriver) SignedURL(ctx context.Context, key string, ttl time.Duration
 	return u.String(), nil
 }
 
-func (c *cosDriver) UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+func (c *cosStorage) UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if err := validateTTL(ttl); err != nil {
 		return "", err
 	}

@@ -267,3 +267,30 @@ func TestConfigPath(t *testing.T) {
 		t.Fatal("expected error for missing explicit config path")
 	}
 }
+
+func TestProductionLogPreset(t *testing.T) {
+	// production, no explicit → json/file
+	cfg := &config.Config{App: config.AppConfig{Env: "production"}}
+	cfg.ApplyProductionLogPreset()
+	if cfg.Log.Format != "json" || cfg.Log.Output != "file" {
+		t.Fatalf("prod preset = %q/%q, want json/file", cfg.Log.Format, cfg.Log.Output)
+	}
+
+	// production, explicit format → kept
+	cfg2 := &config.Config{App: config.AppConfig{Env: "production"}}
+	cfg2.Log.Format = "console"
+	cfg2.MarkLogExplicit(true, false)
+	cfg2.ApplyProductionLogPreset()
+	if cfg2.Log.Format != "console" {
+		t.Fatalf("explicit format = %q, want console", cfg2.Log.Format)
+	}
+
+	// non-production restores dev defaults (no leaked json/file)
+	cfg3 := &config.Config{App: config.AppConfig{Env: "local"}}
+	cfg3.Log.Format = "json"
+	cfg3.Log.Output = "file"
+	cfg3.ApplyProductionLogPreset()
+	if cfg3.Log.Format != "console" || cfg3.Log.Output != "stdout" {
+		t.Fatalf("dev restore = %q/%q, want console/stdout", cfg3.Log.Format, cfg3.Log.Output)
+	}
+}

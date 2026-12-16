@@ -19,31 +19,38 @@ func NewRepository[T any](db *gorm.DB) *Repository[T] {
 	return &Repository[T]{db: db}
 }
 
+// conn resolves the connection for a call: the transaction bound to ctx (when
+// it belongs to the same connection) or r.db. Repository methods use it so a
+// transaction propagates to nested calls automatically.
+func (r *Repository[T]) conn(ctx context.Context) *gorm.DB {
+	return resolveDB(ctx, r.db)
+}
+
 // Create inserts v (hooks run, ID/timestamps populated).
 func (r *Repository[T]) Create(ctx context.Context, v *T) error {
-	return r.db.WithContext(ctx).Create(v).Error
+	return r.conn(ctx).WithContext(ctx).Create(v).Error
 }
 
 // First loads the first matching record into dest. conds follow gorm
 // semantics: (query, args…), a map, or a primary-key value.
 func (r *Repository[T]) First(ctx context.Context, dest *T, conds ...any) error {
-	return r.db.WithContext(ctx).First(dest, conds...).Error
+	return r.conn(ctx).WithContext(ctx).First(dest, conds...).Error
 }
 
 // FirstByID loads the record with primary key id into dest.
 func (r *Repository[T]) FirstByID(ctx context.Context, id any, dest *T) error {
-	return r.db.WithContext(ctx).First(dest, id).Error
+	return r.conn(ctx).WithContext(ctx).First(dest, id).Error
 }
 
 // Find loads all matching records into dest (dest is a *[]T).
 func (r *Repository[T]) Find(ctx context.Context, dest *[]T, conds ...any) error {
-	return r.db.WithContext(ctx).Find(dest, conds...).Error
+	return r.conn(ctx).WithContext(ctx).Find(dest, conds...).Error
 }
 
 // Count returns the number of records matching conds.
 func (r *Repository[T]) Count(ctx context.Context, conds ...any) (int64, error) {
 	var n int64
-	db := r.db.WithContext(ctx).Model(new(T))
+	db := r.conn(ctx).WithContext(ctx).Model(new(T))
 	if len(conds) > 0 {
 		// gorm.Where has a required query arg; split the slice so the first
 		// element is guaranteed present.
@@ -61,24 +68,24 @@ func (r *Repository[T]) Update(ctx context.Context, v *T) error {
 	// Model(v) so the WHERE is derived from v's primary key (not a zero-value
 	// model); Select("*") writes all fields. Updates (unlike Save) has no upsert
 	// fallback, so a soft-deleted row (0 rows matched) is never resurrected.
-	return r.db.WithContext(ctx).Model(v).Select("*").Updates(v).Error
+	return r.conn(ctx).WithContext(ctx).Model(v).Select("*").Updates(v).Error
 }
 
 // Delete soft-deletes v (sets DeletedAt). Use ForceDelete for a hard delete.
 func (r *Repository[T]) Delete(ctx context.Context, v *T) error {
-	return r.db.WithContext(ctx).Delete(v).Error
+	return r.conn(ctx).WithContext(ctx).Delete(v).Error
 }
 
 // Restore clears the soft-delete marker on the record with primary key id.
 func (r *Repository[T]) Restore(ctx context.Context, id any) error {
-	return r.db.WithContext(ctx).Unscoped().
+	return r.conn(ctx).WithContext(ctx).Unscoped().
 		Model(new(T)).Where("id = ?", id).
 		UpdateColumn("deleted_at", gorm.DeletedAt{}).Error
 }
 
 // ForceDelete hard-deletes the record with primary key id, bypassing soft delete.
 func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error {
-	return r.db.WithContext(ctx).Unscoped().Delete(new(T), id).Error
+	return r.conn(ctx).WithContext(ctx).Unscoped().Delete(new(T), id).Error
 }
 
 // Query filters a List call. Where is equal-filter (AND); Like is LIKE
@@ -112,7 +119,7 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 		size = 20
 	}
 
-	db := r.db.WithContext(ctx).Model(new(T))
+	db := r.conn(ctx).WithContext(ctx).Model(new(T))
 	if q.WithTrashed {
 		db = db.Unscoped()
 	}
@@ -141,11 +148,16 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 	return &ListResult[T]{Items: items, Total: total, Page: page, PageSize: size}, nil
 }
 
-// Tx runs fn inside a transaction; fn receives a Repository bound to the tx.
-// Returning an error rolls back; nil commits.
-func (r *Repository[T]) Tx(ctx context.Context, fn func(tx *Repository[T]) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&Repository[T]{db: tx})
+// Transaction runs fn inside a transaction. fn's ctx carries the transaction,
+// so Repository methods called inside fn resolve to it automatically — no
+// need to pass a tx-bound Repository. Returning an error rolls back; nil
+// commits.
+func (r *Repository[T]) Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	// conn(ctx) so a transaction already on ctx is reused as a savepoint
+	// (gorm's Transaction checks the ConnPool) rather than opening a second,
+	// independent transaction on another pooled connection.
+	return r.conn(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(withTx(ctx, tx))
 	})
 }
 

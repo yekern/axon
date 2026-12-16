@@ -1,35 +1,19 @@
 package app
 
-import (
-	"github.com/yekern/axon"
-	"github.com/yekern/axon/container"
-	"github.com/yekern/axon/router"
-)
+import "github.com/yekern/axon"
 
-// Providers lists the business providers registered on top of the framework
-// builtins (core-architecture §3). Add your services here.
-var Providers = []container.Provider{
-	routesProvider{},
+// Providers lists the business providers that run after the framework built-ins
+// are assembled (core-architecture §3). Add your assembly funcs here.
+var Providers = []axon.Provider{
+	routes,
 }
 
 // Commands lists the business CLI commands (core-architecture §6).
 var Commands = []axon.CommandProvider{}
 
-// routesProvider mounts business middleware and routes during Boot.
-type routesProvider struct{}
-
-func (routesProvider) Name() string { return "routes" }
-
-func (routesProvider) Register(app container.Application) error { return nil }
-
-func (routesProvider) Boot(app container.Application) error {
-	// The router is bound by bootstrap as the "router" singleton — resolving it
-	// here keeps container.Application free of a router import (import-cycle
-	// trap), while still giving providers a router during Boot.
-	r, err := container.Resolve[*router.Router](app.Container(), "router")
-	if err != nil {
-		return err
-	}
+// routes mounts business middleware and routes.
+func routes(app *axon.Application) error {
+	r := app.Router()
 	for _, mw := range Middleware() {
 		r.Use(mw)
 	}

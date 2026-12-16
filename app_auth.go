@@ -1,16 +1,16 @@
 package axon
 
-import (
-	"github.com/yekern/axon/auth"
-	"github.com/yekern/axon/container"
-)
+import "github.com/yekern/axon/auth"
 
-// JWT returns the multi-guard JWT registry, or nil before the auth provider
-// has booted.
-func (a *Application) JWT() *auth.GuardRegistry {
-	j, err := container.Resolve[*auth.GuardRegistry](a.container, "jwt")
-	if err != nil {
-		return nil
-	}
-	return j
-}
+// JWT returns the multi-guard JWT registry, or nil before bootstrap.
+func (a *Application) JWT() *auth.GuardRegistry { return a.jwt }
+
+// SetJWT stores the assembled JWT registry.
+func (a *Application) SetJWT(j *auth.GuardRegistry) { a.jwt = j }
+
+// Authorizer returns the permission checker, or nil before bootstrap.
+func (a *Application) Authorizer() auth.Authorizer { return a.authorizer }
+
+// SetAuthorizer overrides the authorizer (business providers may install a
+// DB-backed one after the default is constructed).
+func (a *Application) SetAuthorizer(z auth.Authorizer) { a.authorizer = z }

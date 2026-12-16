@@ -86,10 +86,6 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 	}
 }
 
-// NewGorm builds a gorm instance from a connection config: DSN generation,
-// naming strategy (singular table names), the zap log bridge, and connection
-// pooling. It does not connect (gorm opens lazily) — connectivity is validated
-// at Boot via Ping.
 // pgQuote quotes a libpq keyword/value for a DSN. Values containing whitespace,
 // single quotes, or backslashes are wrapped in single quotes with `\` and `'`
 // escaped, so passwords/dbnames/params with special characters cannot corrupt
@@ -113,6 +109,10 @@ func ensureSQLiteDir(dsn string) error {
 	return os.MkdirAll(filepath.Dir(dsn), 0o755)
 }
 
+// NewGorm builds a gorm instance from a connection config: DSN generation,
+// naming strategy (singular table names), the zap log bridge, and connection
+// pooling. It does not connect (gorm opens lazily) — connectivity is validated
+// during assemble via Ping.
 func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	dsn, err := BuildDSN(conn)
 	if err != nil {

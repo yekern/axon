@@ -10,11 +10,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 )
 
 // Manager holds all configured database connections (default + named), built
-// lazily on first access and validated at Boot (database.md §1).
+// lazily on first access and validated via Validate (database.md §1).
 type Manager struct {
 	mu          sync.Mutex
 	defaultName string
@@ -45,12 +44,12 @@ func NewManager(cfg config.DatabaseConfig, slowSQL int) (*Manager, error) {
 }
 
 // DB returns the named connection (no args → default), building it lazily.
-// It panics only on an unknown name — a programming error, since Boot has
+// It panics only on an unknown name — a programming error, since Validate has
 // already validated every configured connection — and on a build error that
-// Boot's Validate should have surfaced first.
+// Validate should have surfaced first.
 func (m *Manager) DB(name ...string) *gorm.DB {
 	n := m.defaultName
-	if len(name) > 0 {
+	if len(name) > 0 && name[0] != "" {
 		n = name[0]
 	}
 
@@ -90,6 +89,25 @@ func (m *Manager) Default() *gorm.DB {
 	return m.DB()
 }
 
+// From returns the connection for a call: the transaction bound to ctx (when
+// it belongs to the selected connection) or the selected connection. name
+// selects a named connection (default when omitted). Use it for raw gorm
+// queries that Repository does not wrap, so they too propagate into a
+// transaction.
+func (m *Manager) From(ctx context.Context, name ...string) *gorm.DB {
+	return resolveDB(ctx, m.DB(name...))
+}
+
+// Transaction runs fn in a transaction on the default connection. fn's ctx
+// carries the transaction, so Repository/DB operations inside fn resolve to it
+// automatically (transaction propagation, Laravel-for-Go model). An existing
+// transaction on ctx is reused as a savepoint, not a second transaction.
+func (m *Manager) Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	return m.From(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(withTx(ctx, tx))
+	})
+}
+
 // Names returns all configured connection names, sorted.
 func (m *Manager) Names() []string {
 	names := make([]string, 0, len(m.configs))
@@ -100,7 +118,7 @@ func (m *Manager) Names() []string {
 	return names
 }
 
-// Validate builds and pings every configured connection. Called at Boot so
+// Validate builds and pings every configured connection. Called during assemble so
 // misconfiguration fails startup with an error rather than first use or a panic.
 func (m *Manager) Validate(ctx context.Context) error {
 	for _, name := range m.Names() {
@@ -139,29 +157,3 @@ func (m *Manager) Close() error {
 	return errors.Join(errs...)
 }
 
-// Provider binds the Manager as the "database" singleton and validates all
-// connections at Boot (which preheats the default).
-func Provider() container.Provider { return &provider{} }
-
-type provider struct{}
-
-func (p *provider) Name() string { return "database" }
-
-func (p *provider) Register(app container.Application) error {
-	cfg := app.Config()
-	// NewManager only validates the config (no connection); connections are
-	// built lazily on first DB(name). Config errors fail here, at Register.
-	m, err := NewManager(cfg.Database, cfg.Log.SlowSQL)
-	if err != nil {
-		return err
-	}
-	return app.Container().Instance("database", m)
-}
-
-func (p *provider) Boot(app container.Application) error {
-	m, err := container.Resolve[*Manager](app.Container(), "database")
-	if err != nil {
-		return err
-	}
-	return m.Validate(context.Background())
-}

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/yekern/axon"
-	"github.com/yekern/axon/container"
 )
 
 func TestNewApplication(t *testing.T) {
@@ -18,25 +17,22 @@ func TestNewApplication(t *testing.T) {
 	if app.Env() != "local" {
 		t.Fatalf("Env = %q, want local", app.Env())
 	}
-	if app.Container() == nil {
-		t.Fatal("Container() = nil")
+	// Ability fields are nil until bootstrap assembles them.
+	if app.DB() != nil || app.Cache() != nil || app.Redis() != nil ||
+		app.JWT() != nil || app.Authorizer() != nil || app.Filesystem() != nil ||
+		app.Router() != nil || app.Logger() != nil || app.Config() != nil {
+		t.Fatal("ability fields should be nil before assembly")
 	}
 }
 
-func TestApplicationResolve(t *testing.T) {
+func TestProvider(t *testing.T) {
 	app := axon.NewApplication("demo", "1.0.0")
-	if err := app.Container().Instance("cfg", "ok"); err != nil {
-		t.Fatalf("Instance: %v", err)
+	called := false
+	p := axon.Provider(func(a *axon.Application) error { called = true; return nil })
+	if err := p(app); err != nil {
+		t.Fatalf("Provider: %v", err)
 	}
-	got, err := app.Resolve[string]("cfg")
-	if err != nil || got != "ok" {
-		t.Fatalf("Resolve = %q, %v; want ok", got, err)
-	}
-}
-
-func TestApplicationSatisfiesContainer(t *testing.T) {
-	var app container.Application = axon.NewApplication("demo", "1.0.0")
-	if app.Container() == nil {
-		t.Fatal("Container() = nil")
+	if !called {
+		t.Fatal("provider func not called")
 	}
 }

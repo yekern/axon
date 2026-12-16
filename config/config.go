@@ -89,7 +89,8 @@ func Load(path string) (*Config, error) {
 	// Options.Configure might change app.env.
 	cfg.logFormatExplicit = v.InConfig("log.format") || os.Getenv("AXON_LOG_FORMAT") != ""
 	cfg.logOutputExplicit = v.InConfig("log.output") || os.Getenv("AXON_LOG_OUTPUT") != ""
-	cfg.applyProductionLogPreset()
+	// The production preset is NOT applied here: bootstrap applies it once,
+	// after Options.Configure, against the final app.env.
 	return &cfg, nil
 }
 
@@ -100,14 +101,30 @@ func (c *Config) ApplyProductionLogPreset() {
 	c.applyProductionLogPreset()
 }
 
+// MarkLogExplicit records that format/output were set outside the file/env
+// (e.g. by Options.Configure), so the production preset must not clobber them.
+func (c *Config) MarkLogExplicit(format, output bool) {
+	c.logFormatExplicit = c.logFormatExplicit || format
+	c.logOutputExplicit = c.logOutputExplicit || output
+}
+
 func (c *Config) applyProductionLogPreset() {
-	if c.App.Env != "production" {
+	if c.App.Env == "production" {
+		if !c.logFormatExplicit {
+			c.Log.Format = "json"
+		}
+		if !c.logOutputExplicit {
+			c.Log.Output = "file"
+		}
 		return
 	}
+	// Non-production restores the dev defaults (console/stdout) for fields not
+	// set explicitly, so a Configure that moves env out of production does not
+	// leak json/file.
 	if !c.logFormatExplicit {
-		c.Log.Format = "json"
+		c.Log.Format = "console"
 	}
 	if !c.logOutputExplicit {
-		c.Log.Output = "file"
+		c.Log.Output = "stdout"
 	}
 }

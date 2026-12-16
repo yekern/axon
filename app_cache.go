@@ -1,15 +1,9 @@
 package axon
 
-import (
-	"github.com/yekern/axon/cache"
-	"github.com/yekern/axon/container"
-)
+import "github.com/yekern/axon/cache"
 
-// Cache returns the shared cache, or nil before the cache provider has booted.
-func (a *Application) Cache() cache.CacheInterface {
-	c, err := container.Resolve[cache.CacheInterface](a.container, "cache")
-	if err != nil {
-		return nil
-	}
-	return c
-}
+// Cache returns the shared cache, or nil before bootstrap.
+func (a *Application) Cache() cache.CacheInterface { return a.cache }
+
+// SetCache stores the assembled cache backend.
+func (a *Application) SetCache(c cache.CacheInterface) { a.cache = c }

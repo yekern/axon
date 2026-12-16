@@ -16,11 +16,13 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
+	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/websocket"
 )
@@ -83,7 +85,7 @@ func reset() {
 	probesMu.Unlock()
 }
 
-// Bootstrap builds the composition root (core §3 steps 1–6): load config →
+// Bootstrap builds the composition root (core §3): load config → logger →
 // init logger → register providers → boot providers → assemble the router →
 // validate. On any failure after resources are opened, it tears down whatever
 // was started (close hooks + logger.Sync) so a failed boot never leaks pools,
@@ -103,10 +105,12 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		if err := opts.Configure(cfg); err != nil {
 			return nil, fmt.Errorf("bootstrap: configure: %w", err)
 		}
-		// Configure may have changed app.env; re-derive the production logging
-		// preset (explicit format/output are never overwritten).
-		cfg.ApplyProductionLogPreset()
+		// Configure is code-level config: its format/output take final say, so
+		// mark them explicit (the preset must not clobber them).
+		cfg.MarkLogExplicit(true, true)
 	}
+	// Apply the production preset once, against the final app.env.
+	cfg.ApplyProductionLogPreset()
 	app.SetConfig(cfg)
 	app.SetEnv(cfg.App.Env)
 	if err := applyEnv(cfg); err != nil {
@@ -125,25 +129,8 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	app.SetLogger(logger.L())
 	database.SetIDStrategy(cfg.App.IDStrategy)
 
-	// Create the router before provider Boot so business providers can register
-	// routes in Boot (core-architecture §3 step 6).
-	if err := createRouter(app); err != nil {
-		return nil, err
-	}
-
-	// Steps 4–5: register then boot all providers (builtins + business).
-	all := append(builtins(), opts.Providers...)
-	for _, p := range all {
-		if err := p.Register(app); err != nil {
-			return nil, fmt.Errorf("bootstrap: register %s: %w", p.Name(), err)
-		}
-	}
-
-	// Lifecycle hooks are registered before Boot so a partial Boot failure still
-	// tears down DB/Redis that earlier providers opened (reverse order runs
-	// provider hooks, then Redis, then DB).
-	registerLifecycle(app)
-
+	// Defer teardown from here on: any later failure (router, assembly, provider)
+	// runs the close hooks that assemble already registered and flushes logs.
 	success := false
 	defer func() {
 		if !success {
@@ -152,14 +139,31 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		}
 	}()
 
-	for _, p := range all {
-		if err := p.Boot(app); err != nil {
-			return nil, fmt.Errorf("bootstrap: boot %s: %w", p.Name(), err)
+	// Create the router (fixed middleware) before business providers mount
+	// routes (core-architecture §3 step 6).
+	if err := createRouter(app); err != nil {
+		return nil, err
+	}
+
+	// Step 4: assemble the built-in singletons in dependency order — flat
+	// construction, no service container. Each resource registers its close
+	// hook as it is created, so a mid-assembly failure tears down what opened.
+	if err := assemble(app, cfg, opts); err != nil {
+		return nil, err
+	}
+
+	// Readiness probes (close hooks are registered inside assemble).
+	registerProbes(app)
+
+	// Step 5: business providers mount routes and override defaults.
+	for i, p := range opts.Providers {
+		if err := p(app); err != nil {
+			return nil, fmt.Errorf("bootstrap: provider %d: %w", i, err)
 		}
 	}
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
-	// health routes) now that providers have booted.
+	// health routes) now that business providers have run.
 	if err := finalizeRouter(app); err != nil {
 		return nil, err
 	}
@@ -167,7 +171,6 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		return nil, err
 	}
 
-	app.SetCommands(opts.Commands)
 	success = true
 	return app, nil
 }
@@ -189,24 +192,9 @@ func applyEnv(cfg *config.Config) error {
 	return nil
 }
 
-// registerLifecycle wires the DB/Redis/cache close hooks and readiness probes.
-func registerLifecycle(app *axon.Application) {
-	OnClose(func() {
-		if db := app.Database(); db != nil {
-			_ = db.Close()
-		}
-	})
-	OnClose(func() {
-		if rc := app.Redis(); rc != nil {
-			_ = rc.Close()
-		}
-	})
-	OnClose(func() {
-		// Backends that hold background resources (ristretto) get torn down.
-		if cl, ok := app.Cache().(interface{ Close() }); ok {
-			cl.Close()
-		}
-	})
+// registerProbes wires the DB/Redis readiness probes. Close hooks are
+// registered inside assemble, one per resource as it is created.
+func registerProbes(app *axon.Application) {
 	RegisterProbe("database", func() error {
 		db := app.DB()
 		if db == nil {
@@ -227,8 +215,8 @@ func registerLifecycle(app *axon.Application) {
 	})
 }
 
-// createRouter builds the router before provider Boot so business providers
-// can register routes in Boot (core-architecture §3 step 6).
+// createRouter builds the router (fixed middleware) before business providers
+// mount routes (core-architecture §3 step 4).
 func createRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := router.NewRouter(cfg.App.URL)
@@ -236,7 +224,7 @@ func createRouter(app *axon.Application) error {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
 	}
 	// Fixed framework middleware (middleware.md §1), registered before provider
-	// Boot so business middleware registered in Boot runs after them. AccessLog
+	// assembly so business middleware registered later runs after them. AccessLog
 	// is outermost so it observes the final status even after Recovery writes 5xx.
 	r.Use(middleware.AccessLog())
 	r.Use(middleware.Recovery())
@@ -244,23 +232,87 @@ func createRouter(app *axon.Application) error {
 	r.Use(middleware.CORS(cfg.Cors))
 	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
 	app.SetRouter(r)
-	// Bind the router as a well-known singleton so business providers can resolve
-	// it from the container (container.Application does not expose Router() —
-	// doing so would make container import router and invite an import cycle).
-	return app.Container().Instance("router", r)
+	return nil
+}
+
+// assemble constructs the built-in singletons in dependency order (database →
+// redis → cache → jwt/authorizer → filesystem) and stores them on the app —
+// flat assembly, no service container, no Register/Boot two-phase.
+func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
+	ctx := context.Background()
+
+	db, err := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
+	if err != nil {
+		return fmt.Errorf("bootstrap: database: %w", err)
+	}
+	// Register the close hook before Validate so a validation failure still
+	// closes any connection pools it opened.
+	OnClose(func() { _ = db.Close() })
+	if err := db.Validate(ctx); err != nil {
+		return err
+	}
+	app.SetDatabase(db)
+
+	rc := redis.New(cfg.Redis)
+	// Register before Ping so a ping failure still closes the client pools.
+	OnClose(func() { _ = rc.Close() })
+	if err := rc.Ping(ctx).Err(); err != nil {
+		return fmt.Errorf("bootstrap: redis: %w", err)
+	}
+	app.SetRedis(rc)
+
+	// Only construct the default cache when no override is supplied, so an
+	// override does not open (and then leak) a discarded backend.
+	var c cache.CacheInterface
+	if opts.Cache != nil {
+		c = opts.Cache
+	} else {
+		var err error
+		c, err = cache.New(cfg.Cache, rc, opts.CacheDrivers...)
+		if err != nil {
+			return fmt.Errorf("bootstrap: cache: %w", err)
+		}
+	}
+	app.SetCache(c)
+	switch cl := c.(type) {
+	case interface{ Close() }:
+		OnClose(cl.Close)
+	case interface{ Close() error }:
+		OnClose(func() { _ = cl.Close() })
+	}
+
+	j, err := auth.NewGuardRegistry(cfg.JWT, c)
+	if err != nil {
+		return fmt.Errorf("bootstrap: jwt: %w", err)
+	}
+	app.SetJWT(j)
+
+	var authorizer auth.Authorizer = auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute)
+	if opts.Authorizer != nil {
+		authorizer = opts.Authorizer
+	}
+	app.SetAuthorizer(authorizer)
+
+	if err := filesystem.CheckProduction(cfg.Storage, cfg.App.Env); err != nil {
+		return err
+	}
+	fs, err := filesystem.New(cfg.Storage, cfg.App.URL, opts.FilesystemDrivers...)
+	if err != nil {
+		return fmt.Errorf("bootstrap: filesystem: %w", err)
+	}
+	app.SetFilesystem(fs)
+
+	return nil
 }
 
 // finalizeRouter applies auth factories, the websocket hub, rate limiting, and
-// health routes after providers have booted.
+// health routes after business providers have run.
 func finalizeRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := app.Router()
 
 	if app.JWT() != nil {
-		authz, err := container.Resolve[auth.Authorizer](app.Container(), "authorizer")
-		if err != nil {
-			return fmt.Errorf("bootstrap: authorizer: %w", err)
-		}
+		authz := app.Authorizer()
 		r.SetAuthFactories(
 			func(mode router.AuthMode, guard string) router.MiddlewareFunc {
 				switch mode {

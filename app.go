@@ -2,139 +2,79 @@
 package axon
 
 import (
-	"sync"
-
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
+	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/router"
 )
 
-// Application is the single composition root and lifecycle manager of an axon
-// app. Fields are unexported by design: providers and business code reach
-// singletons through the narrow accessors below. Ability-singleton accessors
-// (DB/Cache/Redis/JWT/Filesystem/…) live one file per service (app_db.go,
-// app_cache.go, …) and are added incrementally alongside each ability's type.
+// Application is the composition root and the single entry point providers and
+// business code use to reach framework singletons. Fields are set during
+// bootstrap assembly and read-only afterward, so they need no lock.
+//
+// Each ability singleton is a concrete field (not a resolved container binding):
+// bootstrap constructs them in dependency order and calls the matching setter.
+// This is the Laravel-for-Go model — flat assembly, no service container.
 type Application struct {
-	mu        sync.RWMutex
 	name      string
 	version   string
 	env       string
 	cfg       *config.Config
 	logger    *zap.Logger
 	router    *router.Router
-	container *container.Container
-	cmds      []CommandProvider
+
+	db         *database.Manager
+	cache      cache.CacheInterface
+	redis      *goredis.Client
+	jwt        *auth.GuardRegistry
+	authorizer auth.Authorizer
+	filesystem *filesystem.Filesystem
+
 }
 
-// NewApplication builds the composition root with a fresh container.
+// NewApplication builds an empty composition root. Bootstrap fills the ability
+// fields via the setters below before the application starts serving.
 func NewApplication(name, version string) *Application {
-	return &Application{
-		name:      name,
-		version:   version,
-		env:       "local",
-		container: container.New(),
-	}
+	return &Application{name: name, version: version, env: "local"}
 }
 
 // Name returns the app name.
-func (a *Application) Name() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.name
-}
+func (a *Application) Name() string { return a.name }
 
 // Version returns the app version.
-func (a *Application) Version() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.version
-}
+func (a *Application) Version() string { return a.version }
 
-// Env returns the run mode (local|dev|production). Defaults to "local" until
-// configuration is loaded.
-func (a *Application) Env() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.env
-}
+// Env returns the run mode (local|dev|production).
+func (a *Application) Env() string { return a.env }
 
 // SetEnv stores the run mode (bootstrap derives it from app.env).
-func (a *Application) SetEnv(env string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.env = env
-}
+func (a *Application) SetEnv(env string) { a.env = env }
 
-// Container returns the dependency-injection container.
-func (a *Application) Container() *container.Container {
-	return a.container
-}
+// Config returns the strongly typed configuration, or nil before it is loaded.
+func (a *Application) Config() *config.Config { return a.cfg }
 
-// Config returns the strongly typed configuration, or nil before it is loaded
-// (bootstrap step 2).
-func (a *Application) Config() *config.Config {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.cfg
-}
-
-// SetConfig stores the loaded configuration. Called once by bootstrap before
-// providers Register/Boot.
-func (a *Application) SetConfig(cfg *config.Config) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.cfg = cfg
-}
+// SetConfig stores the loaded configuration (bootstrap step 2).
+func (a *Application) SetConfig(cfg *config.Config) { a.cfg = cfg }
 
 // Logger returns the global logger, or nil before Init.
-func (a *Application) Logger() *zap.Logger {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.logger
-}
+func (a *Application) Logger() *zap.Logger { return a.logger }
 
 // SetLogger stores the initialized logger (bootstrap step 3).
-func (a *Application) SetLogger(l *zap.Logger) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.logger = l
-}
+func (a *Application) SetLogger(l *zap.Logger) { a.logger = l }
 
 // Router returns the assembled router, or nil before bootstrap step 6.
-func (a *Application) Router() *router.Router {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.router
-}
+func (a *Application) Router() *router.Router { return a.router }
 
 // SetRouter stores the assembled router (bootstrap step 6).
-func (a *Application) SetRouter(r *router.Router) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.router = r
-}
+func (a *Application) SetRouter(r *router.Router) { a.router = r }
 
-// Resolve is the composition-root shortcut for typed container resolution.
-func (a *Application) Resolve[T any](name string) (T, error) {
-	return container.Resolve[T](a.container, name)
-}
-
-// SetCommands stores the business cobra command providers (bootstrap step 7).
-// The slice is copied so later caller mutation cannot change root state.
-func (a *Application) SetCommands(cmds []CommandProvider) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.cmds = append([]CommandProvider(nil), cmds...)
-}
-
-// Commands returns the business command providers (a defensive copy).
-func (a *Application) Commands() []CommandProvider {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return append([]CommandProvider(nil), a.cmds...)
-}
-
-// Compile-time guarantee: *Application satisfies the surface providers see.
-var _ container.Application = (*Application)(nil)
+// Provider assembles one piece of the application during bootstrap. Business
+// providers mount routes, middleware, and override framework defaults here —
+// they run after the framework's built-in singletons are constructed, so they
+// can read a.DB(), a.Cache(), etc., and override them via the setters.
+type Provider func(app *Application) error

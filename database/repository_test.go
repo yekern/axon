@@ -222,7 +222,7 @@ func TestSoftDelete(t *testing.T) {
 	}
 }
 
-func TestTx(t *testing.T) {
+func TestTransaction(t *testing.T) {
 	database.SetIDStrategy("auto")
 	db := newTestDB(t)
 	if err := db.AutoMigrate(&user{}); err != nil {
@@ -233,14 +233,16 @@ func TestTx(t *testing.T) {
 
 	// rollback path: fn returns error → nothing persisted
 	boom := errors.New("boom")
-	err := repo.Tx(ctx, func(tx *database.Repository[user]) error {
-		if err := tx.Create(ctx, &user{Name: "tx-rollback", Age: 1}); err != nil {
+	err := repo.Transaction(ctx, func(txCtx context.Context) error {
+		// The SAME repo, called with the transaction ctx, automatically uses
+		// the transaction — no tx-bound Repository needed.
+		if err := repo.Create(txCtx, &user{Name: "tx-rollback", Age: 1}); err != nil {
 			return err
 		}
 		return boom
 	})
 	if !errors.Is(err, boom) {
-		t.Fatalf("Tx err = %v, want boom", err)
+		t.Fatalf("Transaction err = %v, want boom", err)
 	}
 	n, _ := repo.Count(ctx)
 	if n != 0 {
@@ -248,13 +250,84 @@ func TestTx(t *testing.T) {
 	}
 
 	// commit path
-	if err := repo.Tx(ctx, func(tx *database.Repository[user]) error {
-		return tx.Create(ctx, &user{Name: "tx-commit", Age: 2})
+	if err := repo.Transaction(ctx, func(txCtx context.Context) error {
+		return repo.Create(txCtx, &user{Name: "tx-commit", Age: 2})
 	}); err != nil {
-		t.Fatalf("Tx commit: %v", err)
+		t.Fatalf("Transaction commit: %v", err)
 	}
 	n, _ = repo.Count(ctx)
 	if n != 1 {
 		t.Fatalf("commit count = %d, want 1", n)
+	}
+}
+
+// TestNestedTransaction verifies an inner Transaction reuses the outer
+// transaction as a savepoint (not a second connection): if the outer returns
+// an error, the inner's committed writes roll back too.
+func TestNestedTransaction(t *testing.T) {
+	database.SetIDStrategy("auto")
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&user{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	repo := database.NewRepository[user](db)
+	ctx := context.Background()
+
+	err := repo.Transaction(ctx, func(outerCtx context.Context) error {
+		if err := repo.Create(outerCtx, &user{Name: "outer", Age: 1}); err != nil {
+			return err
+		}
+		// Inner transaction on the SAME ctx: must reuse the outer tx.
+		if err := repo.Transaction(outerCtx, func(innerCtx context.Context) error {
+			return repo.Create(innerCtx, &user{Name: "inner", Age: 2})
+		}); err != nil {
+			return err
+		}
+		return errors.New("outer rollback")
+	})
+	if err == nil {
+		t.Fatal("expected outer transaction error")
+	}
+	n, _ := repo.Count(ctx)
+	if n != 0 {
+		t.Fatalf("nested rollback left %d rows, want 0 (inner must be rolled back)", n)
+	}
+}
+
+// TestNestedTransactionInnerErrorOuterCommit verifies an inner error rolls back
+// only to the savepoint, leaving the outer transaction free to commit its own
+// writes.
+func TestNestedTransactionInnerErrorOuterCommit(t *testing.T) {
+	database.SetIDStrategy("auto")
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&user{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	repo := database.NewRepository[user](db)
+	ctx := context.Background()
+
+	innerErr := errors.New("inner boom")
+	err := repo.Transaction(ctx, func(outerCtx context.Context) error {
+		if err := repo.Create(outerCtx, &user{Name: "outer", Age: 1}); err != nil {
+			return err
+		}
+		// Inner transaction returns an error → rolls back to the savepoint only.
+		if err := repo.Transaction(outerCtx, func(innerCtx context.Context) error {
+			if err := repo.Create(innerCtx, &user{Name: "inner", Age: 2}); err != nil {
+				return err
+			}
+			return innerErr
+		}); !errors.Is(err, innerErr) {
+			return err
+		}
+		return nil // outer continues and commits
+	})
+	if err != nil {
+		t.Fatalf("outer commit: %v", err)
+	}
+	// outer persists; inner rolled back by the savepoint.
+	n, _ := repo.Count(ctx)
+	if n != 1 {
+		t.Fatalf("count = %d, want 1 (outer only, inner rolled back)", n)
 	}
 }

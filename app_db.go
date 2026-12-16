@@ -3,24 +3,19 @@ package axon
 import (
 	"gorm.io/gorm"
 
-	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
 )
 
-// Database returns the multi-connection manager, or nil before the database
-// provider has booted.
-func (a *Application) Database() *database.Manager {
-	m, err := container.Resolve[*database.Manager](a.container, "database")
-	if err != nil {
-		return nil
-	}
-	return m
-}
+// Database returns the multi-connection manager, or nil before bootstrap.
+func (a *Application) Database() *database.Manager { return a.db }
+
+// SetDatabase stores the assembled database manager.
+func (a *Application) SetDatabase(m *database.Manager) { a.db = m }
 
 // DB returns the default gorm connection, or the named one when given.
 func (a *Application) DB(name ...string) *gorm.DB {
-	if m := a.Database(); m != nil {
-		return m.DB(name...)
+	if a.db == nil {
+		return nil
 	}
-	return nil
+	return a.db.DB(name...)
 }

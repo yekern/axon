@@ -4,16 +4,13 @@
 package redis
 
 import (
-	"context"
-
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 )
 
-// New builds a go-redis client from cfg. It does not connect (lazy); the
-// connection is validated at Boot via Ping.
+// New builds a go-redis client from cfg. It does not connect (lazy); bootstrap
+// validates the connection with a Ping before serving.
 func New(cfg config.RedisConfig) *goredis.Client {
 	return goredis.NewClient(&goredis.Options{
 		Addr:     cfg.Addr,
@@ -21,27 +18,4 @@ func New(cfg config.RedisConfig) *goredis.Client {
 		DB:       cfg.DB,
 		PoolSize: cfg.PoolSize,
 	})
-}
-
-// Provider binds the redis client singleton and preheats it (Ping) at Boot.
-func Provider() container.Provider { return &provider{} }
-
-type provider struct{}
-
-func (p *provider) Name() string { return "redis" }
-
-func (p *provider) Register(app container.Application) error {
-	cfg := app.Config()
-	app.Container().Singleton("redis", func() *goredis.Client {
-		return New(cfg.Redis)
-	})
-	return nil
-}
-
-func (p *provider) Boot(app container.Application) error {
-	client, err := container.Resolve[*goredis.Client](app.Container(), "redis")
-	if err != nil {
-		return err
-	}
-	return client.Ping(context.Background()).Err()
 }

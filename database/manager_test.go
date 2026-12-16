@@ -6,17 +6,8 @@ import (
 	"testing"
 
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
 )
-
-type mockApp struct {
-	c   *container.Container
-	cfg *config.Config
-}
-
-func (m *mockApp) Container() *container.Container { return m.c }
-func (m *mockApp) Config() *config.Config          { return m.cfg }
 
 func TestManager(t *testing.T) {
 	dir := t.TempDir()
@@ -115,45 +106,26 @@ func TestMultiConn(t *testing.T) {
 	}()
 }
 
-func TestDatabaseProvider(t *testing.T) {
-	app := &mockApp{
-		c: container.New(),
-		cfg: &config.Config{
-			Database: config.DatabaseConfig{
-				Default: "main",
-				Connections: map[string]config.DatabaseConnection{
-					"main": {Driver: "sqlite", Database: ":memory:"},
-				},
-			},
+func TestNewManagerValidate(t *testing.T) {
+	m, err := database.NewManager(config.DatabaseConfig{
+		Default: "main",
+		Connections: map[string]config.DatabaseConnection{
+			"main": {Driver: "sqlite", Database: ":memory:"},
 		},
+	}, 0)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
 	}
-
-	p := database.Provider()
-	if p.Name() != "database" {
-		t.Fatalf("name = %q", p.Name())
-	}
-	if err := p.Register(app); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if err := p.Boot(app); err != nil {
-		t.Fatalf("Boot: %v", err)
-	}
-
-	m, err := container.Resolve[*database.Manager](app.c, "database")
-	if err != nil || m == nil {
-		t.Fatalf("resolve database manager = %v, %v", m, err)
+	if err := m.Validate(context.Background()); err != nil {
+		t.Fatalf("Validate: %v", err)
 	}
 	if err := m.Default().Exec("SELECT 1").Error; err != nil {
 		t.Fatalf("SELECT 1: %v", err)
 	}
 }
 
-func TestDatabaseProviderMissingConnection(t *testing.T) {
-	app := &mockApp{
-		c:   container.New(),
-		cfg: &config.Config{Database: config.DatabaseConfig{Default: "nope"}},
-	}
-	if err := database.Provider().Register(app); err == nil {
+func TestNewManagerMissingConnection(t *testing.T) {
+	if _, err := database.NewManager(config.DatabaseConfig{Default: "nope"}, 0); err == nil {
 		t.Fatal("expected error for missing connection")
 	}
 }

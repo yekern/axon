@@ -5,7 +5,6 @@ import (
 	"sort"
 
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 )
 
 // Filesystem is the multi-disk manager: a default disk plus named disks,
@@ -18,14 +17,16 @@ type Filesystem struct {
 // New builds a Filesystem from config. Every configured disk is instantiated
 // (cheaply, without connecting — the drivers connect lazily on first use) so a
 // cloud disk left unreachable in local development never blocks startup.
-func New(cfg config.StorageConfig, baseURL string) (*Filesystem, error) {
+// Extra drivers extend or override the built-ins (custom disk drivers).
+func New(cfg config.StorageConfig, baseURL string, drivers ...Driver) (*Filesystem, error) {
 	def := cfg.Default
 	if def == "" {
 		def = "local"
 	}
+	all := mergeDrivers(defaultDrivers(), drivers)
 	disks := make(map[string]Storage, len(cfg.Disks))
 	for name, d := range cfg.Disks {
-		s, err := newDisk(d, baseURL)
+		s, err := newDisk(d, baseURL, all)
 		if err != nil {
 			return nil, fmt.Errorf("storage: disk %q: %w", name, err)
 		}
@@ -59,43 +60,28 @@ func (f *Filesystem) Names() []string {
 	return names
 }
 
-func newDisk(d config.StorageDisk, baseURL string) (Storage, error) {
-	driverRegistry.RLock()
-	f, ok := driverRegistry.m[d.Driver]
-	driverRegistry.RUnlock()
-	if !ok {
-		return nil, fmt.Errorf("unsupported driver %q", d.Driver)
+func newDisk(d config.StorageDisk, baseURL string, drivers []Driver) (Storage, error) {
+	for _, drv := range drivers {
+		if drv.Name() == d.Driver {
+			return drv.Open(d, baseURL)
+		}
 	}
-	return f(d, baseURL)
+	return nil, fmt.Errorf("unsupported driver %q", d.Driver)
 }
 
-// Provider registers the Filesystem singleton (core §2 builtins, row 12).
-// Boot is a no-op: drivers connect lazily, and a cloud disk must not block
-// startup when unreachable.
-func Provider() container.Provider { return &provider{} }
-
-type provider struct{}
-
-func (p *provider) Name() string { return "storage" }
-
-func (p *provider) Register(app container.Application) error {
-	cfg := app.Config()
-	// Production must never silently fall back to an in-memory mock for a
-	// cloud disk missing credentials — that loses data on restart.
-	if cfg.App.Env == "production" {
-		for name, d := range cfg.Storage.Disks {
-			if isCloudDriver(d.Driver) {
-				if ak, sk := diskCredentials(d); ak == "" || sk == "" {
-					return fmt.Errorf("filesystem: cloud disk %q (%s) has no credentials; production requires real credentials", name, d.Driver)
-				}
+// CheckProduction disallows cloud disks without credentials in production, so
+// a mistyped/missing credential never silently degrades to an in-memory mock.
+// Bootstrap calls it before New.
+func CheckProduction(cfg config.StorageConfig, env string) error {
+	if env != "production" {
+		return nil
+	}
+	for name, d := range cfg.Disks {
+		if isCloudDriver(d.Driver) {
+			if ak, sk := diskCredentials(d); ak == "" || sk == "" {
+				return fmt.Errorf("filesystem: cloud disk %q (%s) has no credentials; production requires real credentials", name, d.Driver)
 			}
 		}
 	}
-	fs, err := New(cfg.Storage, cfg.App.URL)
-	if err != nil {
-		return err
-	}
-	return app.Container().Instance("filesystem", fs)
+	return nil
 }
-
-func (p *provider) Boot(container.Application) error { return nil }

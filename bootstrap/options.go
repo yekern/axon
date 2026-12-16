@@ -2,8 +2,10 @@ package bootstrap
 
 import (
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
+	"github.com/yekern/axon/filesystem"
 )
 
 // Options declares how to assemble the composition root. It is the single
@@ -15,13 +17,24 @@ type Options struct {
 	Version string
 	// ConfigPath is the default TOML path; the --config flag overrides it.
 	ConfigPath string
-	// Providers are business providers registered after the framework builtins.
-	Providers []container.Provider
+	// Providers are business providers that run after the framework built-ins
+	// are constructed; they mount routes and override defaults.
+	Providers []axon.Provider
 	// Commands are business CLI commands registered onto the root command.
 	Commands []axon.CommandProvider
-	// Configure runs after TOML + env load and before providers Register/Boot,
-	// allowing code-level config that a flat TOML cannot express — notably the
-	// dynamic disk/connection maps (e.g. cfg.Storage.Disks["documents"] = …).
+	// FilesystemDrivers extend or override the built-in storage drivers
+	// (interface injection — no global registry).
+	FilesystemDrivers []filesystem.Driver
+	// CacheDrivers extend or override the built-in cache backends.
+	CacheDrivers []cache.Driver
+	// Cache overrides the assembled cache backend entirely (constructed at
+	// assembly, so dependents — JWT/authorizer — use this one, not the default).
+	Cache cache.CacheInterface
+	// Authorizer overrides the default deny-all authorizer.
+	Authorizer auth.Authorizer
+	// Configure runs after TOML + env load and before the built-ins are
+	// constructed, allowing code-level config that a flat TOML cannot express —
+	// notably the dynamic disk/connection maps (e.g. cfg.Storage.Disks["x"] = …).
 	// Values set here take precedence over the file and environment.
 	Configure func(cfg *config.Config) error
 }
