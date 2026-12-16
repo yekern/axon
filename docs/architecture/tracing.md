@@ -19,7 +19,7 @@ func Init(cfg TracingConfig) (shutdown func(), error)  // TracerProvider + OTLP 
 ```
 
 - **埋点**：gin 中间件（span 包裹请求）、gorm 插件（span 包裹 SQL）、httpclient transport（span + W3C `traceparent` 传播）、queue 发布/消费。
-- **松耦合**：gorm/httpclient/queue 的埋点经可选 hook（`tracing.OnGorm(db)`/`OnHTTPClient(c)`/`OnQueue(q)`）在 `Boot` 后调用，能力包不编译期依赖 tracing；`enabled=false` 时这些 hook 为 no-op。
+- **松耦合**：gorm/httpclient/queue 的埋点经可选 hook（`tracing.OnGorm(db)`/`OnHTTPClient(c)`/`OnQueue(q)`）在 Provider func 后调用，能力包不编译期依赖 tracing；`enabled=false` 时这些 hook 为 no-op。
 - **与 logger 打通**：span 的 `trace_id` 写入日志字段（关联 [logger.md](logger.md) request-id）。
 - **采样/禁用**：`sample_ratio`（prod 建议低采样）；`enabled=false` 时 no-op provider（零开销）。
 

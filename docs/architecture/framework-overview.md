@@ -16,13 +16,13 @@
 
 目标：产出**框架库** + **脚手架生成器**两部分：
 
-- 框架库：提供 `Application`（组合根）、`Context`（请求级封装）、`Router`（带元数据的路由）、`Container`（手动 DI）、`bootstrap`（生命周期）五大支柱；
+- 框架库：提供 `Application`（组合根）、`Context`（请求级封装）、`Router`（带元数据的路由）、`Application`（扁平字段装配）、`bootstrap`（生命周期）五大支柱；
 - 脚手架生成器：`axon new <module>` 从内嵌模板生成标准业务项目骨架（Q-1 已确认），生成的项目 import 框架库即可开写业务。
 
 ## 2. 非目标
 
 - **不做编译期代码生成**（不用 `go:generate`/wire 之类在编译期生成业务代码）；`axon new` 只做一次性模板生成。
-- **不用 Wire / dig / fx**：DI 全部手动，容器只做「绑定 + 解析」，不做编译期图生成。
+- **不用 Wire / dig / fx**：DI 全部手动，装配只做「顺序构造 + SetXxx 写入」，不做编译期图生成。
 - **不重写 gin**：保留 `*gin.Context` 全部能力（Next/Abort/JSON/Param/文件上传…），框架 Context 只是在其上叠加类型化能力。
 - **不绑定具体权限模型**：只提供可插拔的 `Authorizer` 接口与内置实现（RBAC + 缓存），权限来源可换。
 - **不实现业务 ORM 模型/迁移内容**：只提供 gorm 的装配、连接池、zap 日志桥接、迁移命令骨架。
@@ -54,8 +54,8 @@
 | HTTP 客户端 | `github.com/go-resty/resty/v2` | 出站 HTTP（默认超时/重试/日志/request-id） |
 | 断言 | `github.com/stretchr/testify` | 测试断言/mock（直接引用） |
 | 验证码 | `base64Captcha` + `go-captcha` | 图片（数字/算术）+ 行为式（滑动/点选/旋转） |
-| 短信 | 自有 `Sender` 接口 + 驱动注册表 | 阿里云 / 腾讯云 / 华为云 / log |
-| 邮件 | 自有 `Mailer` 接口 + 驱动注册表 | SMTP / 阿里云 / 腾讯云 / SendCloud / log |
+| 短信 | 自有 `Sender` 接口 + 驱动接口注入 | 阿里云 / 腾讯云 / 华为云 / log |
+| 邮件 | 自有 `Mailer` 接口 + 驱动接口注入 | SMTP / 阿里云 / 腾讯云 / SendCloud / log |
 | 表单验证 | `go-playground/validator/v10` | 结构体 tag 校验 + i18n 错误消息 |
 | 会话 | 自研 `Session` + gocache 后端 | 服务端会话，cookie 只放不透明 ID |
 | CSRF | 自研 `CSRF` 中间件 | 同步令牌，存 session，恒定时间比较 |
@@ -64,7 +64,7 @@
 
 | 能力 | 设计文档 | 决策 |
 |---|---|---|
-| 核心骨架（组合根 / 容器 / bootstrap / Context 路由 / 统一响应 / CLI） | [core-architecture.md](core-architecture.md) | Q-3 / Q-5 / Q-23 / Q-29 |
+| 核心骨架（组合根 / 扁平装配 / bootstrap / Context 路由 / 统一响应 / CLI） | [core-architecture.md](core-architecture.md) | Q-3 / Q-5 / Q-23 / Q-29 |
 | 鉴权与权限（JWT/RBAC/Policy） | [auth.md](auth.md) | Q-2 / Q-31 |
 | 全局中间件（CORS / 限流 / 健康检查 / 装配顺序） | [middleware.md](middleware.md) | — |
 | 数据访问（gorm 二次封装/多数据源/redis/迁移） | [database.md](database.md) | Q-24 / Q-25 |
@@ -520,7 +520,7 @@ trust_proxy = true
 |---|---|---|---|
 | Q-1 | 模块定位 | 脚手架生成器（框架库 + `axon new` 模板生成） | [scaffold.md](scaffold.md) |
 | Q-2 | 权限来源 | 可插拔 Authorizer：JWT 只放身份，权限码请求时查缓存/DB | [auth.md](auth.md) |
-| Q-3 | DI 风格 | 容器泛型 Resolve + Provider 手动装配（务实混合） | [core-architecture.md](core-architecture.md) |
+| Q-3 | DI 风格 | 扁平装配：Application 具体字段 + Options 注入 + 顺序构造 | [core-architecture.md](core-architecture.md) |
 | Q-4 | WebSocket 库 | gorilla/websocket | [websocket.md](websocket.md) |
 | Q-5 | CLI 范围 | 全上：new / serve / migrate / routes:list / key:generate | [core-architecture.md](core-architecture.md) |
 | Q-6 | 配置格式 | TOML（服务器 vim 编辑 YAML 易缩进/格式出错；viper 原生支持 toml） | 本节 §6 |
@@ -533,8 +533,8 @@ trust_proxy = true
 | Q-13 | 定时任务 | robfig/cron/v3 + Redis 分布式锁防重复执行 | [cron.md](cron.md) |
 | Q-14 | 通用工具 | 引入 lancet/v2 直接引用不封装 | 本节 §5 |
 | Q-15 | 验证码 | 双模式 image + behavior，存储复用 gocache | [captcha.md](captcha.md) |
-| Q-16 | 短信 | `Sender` 接口 + 驱动注册表（阿里/腾讯/华为/log） | [sms.md](sms.md) |
-| Q-17 | 邮件 | `Mailer` 接口 + 驱动注册表（SMTP/阿里/腾讯/SendCloud/log） | [mail.md](mail.md) |
+| Q-16 | 短信 | `Sender` 接口 + 驱动接口注入（阿里/腾讯/华为/log） | [sms.md](sms.md) |
+| Q-17 | 邮件 | `Mailer` 接口 + 驱动接口注入（SMTP/阿里/腾讯/SendCloud/log） | [mail.md](mail.md) |
 | Q-18 | 表单验证 | validator/v10 + i18n 错误消息 + `Context.BindAndValidate` | [validate.md](validate.md) |
 | Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存 gocache） | [session.md](session.md) |
 | Q-20 | CSRF | 自研同步令牌，token 存 session，恒定时间比较 | [session.md](session.md) |
@@ -562,9 +562,6 @@ axon/
 │   └── templates/{layout,make}/  # layout=new 项目骨架；make=单文件模板
 ├── bootstrap/
 │   └── bootstrap.go          # Run() 生命周期
-├── container/
-│   ├── container.go          # 绑定/解析/循环依赖检测
-│   └── provider.go           # Provider 接口
 ├── router/
 │   ├── router.go             # Router + buildChain + Routes() + 鉴权钩子
 │   ├── route.go              # Route / HandlerFunc / MiddlewareFunc / AuthMode
@@ -636,7 +633,7 @@ axon/
 │   ├── image.go              # base64Captcha 图片模式
 │   └── behavior.go           # go-captcha 行为式（滑动/点选/旋转）
 ├── sms/
-│   ├── sms.go                # Sender 接口 + SendRequest/SendResult + 驱动注册表
+│   ├── sms.go                # Sender 接口 + SendRequest/SendResult + 驱动接口注入
 │   ├── aliyun.go             # 阿里云短信
 │   ├── tencent.go            # 腾讯云短信
 │   ├── huawei.go             # 华为云短信
@@ -644,7 +641,7 @@ axon/
 ├── notification/
 │   └── notification.go       # Notifier + 多通道分发
 ├── mail/
-│   ├── mail.go               # Mailer 接口 + Message/Attachment + 驱动注册表
+│   ├── mail.go               # Mailer 接口 + Message/Attachment + 驱动接口注入
 │   ├── smtp.go               # SMTP 驱动（go-mail）
 │   ├── aliyun.go             # 阿里云 DirectMail
 │   ├── tencent.go            # 腾讯云 SES

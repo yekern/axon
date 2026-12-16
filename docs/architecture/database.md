@@ -9,7 +9,7 @@
 
 - **DSN 由框架按 driver 生成**：每个连接只配 `host/port/database/username/password`（sqlite 只填 `database`=文件路径），**不手写 DSN**；`params` 提供驱动专属参数覆盖（mysql 默认 `charset=utf8mb4&parseTime=True&loc=Local`，postgres 默认 `sslmode=disable`）。`parseTime=True` + `loc=Local` 尊重 [framework-overview.md](framework-overview.md) §6 的 `app.timezone`。
 - **命名策略**：`NamingStrategy{SingularTable: true, TablePrefix: ""}`——表名单数（`User` → `user`）；表前缀默认空，确需前缀在装配期代码设置 `TablePrefix`（不进配置文件）。
-- **多数据源 Manager**：`[database]` 支持多个命名连接（`default` + `connections.*`），`database.Manager` 持有全部连接、懒实例化、`Boot` 校验并预热全部连接：
+- **多数据源 Manager**：`[database]` 支持多个命名连接（`default` + `connections.*`），`database.Manager` 持有全部连接、懒实例化、`Validate` 校验并预热全部连接：
 
 ```go
 // database/manager.go
@@ -23,7 +23,7 @@ func (m *Manager) Names() []string
 func (m *Manager) Close() error               // 优雅关闭全部连接
 ```
 
-- **装配**：`database` Provider 读 `[database]`，为每个连接按 driver 拼 DSN、建 gorm 实例（连接池 `max_open_conns`/`max_idle_conns`/`conn_max_lifetime`），日志桥接 zap（`log_level`，见 [logger.md](logger.md)）；`Singleton("database", manager)` 进容器——`Application.DB(name ...string)` 取默认/命名连接，`Application.Database()` 取 Manager。
+- **装配**：`database` Provider 读 `[database]`，为每个连接按 driver 拼 DSN、建 gorm 实例（连接池 `max_open_conns`/`max_idle_conns`/`conn_max_lifetime`），日志桥接 zap（`log_level`，见 [logger.md](logger.md)）；直接构造 `database.NewManager` 并 `app.SetDatabase`——`Application.DB(name ...string)` 取默认/命名连接，`Application.Database()` 取 Manager。
 - **读写分离（扩展，首版后置）**：单连接可挂 `replicas`，用 gorm `dbresolver` 插件把读路由到副本；不在首版范围。
 - **SQL 安全**：业务一律参数化查询（`Where("x = ?", v)`）；确需原生 SQL 走 `db.Raw` 且参数化，禁止字符串拼接。慢查询经 gorm 适配器 Warn。
 - **查询超时**：所有 DB 操作经 `WithContext(ctx)`，请求/任务取消时中断。
@@ -91,7 +91,7 @@ func (r *Repository[T]) Delete(ctx context.Context, v *T) error          // 软�
 func (r *Repository[T]) Restore(ctx context.Context, id any) error       // 恢复软删
 func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error   // 硬删除
 func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], error)
-func (r *Repository[T]) Tx(ctx context.Context, fn func(tx *Repository[T]) error) error
+func (r *Repository[T]) Transaction(ctx context.Context, fn func(ctx context.Context) error) error
 func (r *Repository[T]) DB() *gorm.DB   // 逃逸口：复杂查询回退裸 gorm
 
 type Query struct {
@@ -113,7 +113,7 @@ type ListResult[T any] struct {
 
 - **定位**：Repository 只收高频样板（CRUD/分页/软删/事务），**不做 gorm DSL 的重写**——join/group/子查询/复杂 where 用 `DB()` 逃逸回裸 gorm。避免把 gorm 再包一层不完整的查询语言。
 - **分页与 HTTP 层联动**：`List` 的 `Page/PageSize` 与 [core-architecture.md](core-architecture.md) §5.1 的 `Context.Paginate` 对应。
-- **事务**：`Tx` 复用 Repository；跨表事务用 `db.Transaction`（裸 gorm）。
+- **事务**：`Transaction(ctx, fn)` 把事务绑到 `fn` 的 ctx，`fn` 内调用同一 Repository 的任意方法自动走事务（事务传播，Laravel-for-Go 模型）；跨表事务同理，方法内 `resolveDB(ctx, …)` 取事务连接；`From(ctx)`/`DB()` 逃逸回裸 gorm。
 - **路由参数绑模型**（借鉴 Laravel Go `model.FromRoute`）：
 
 ```go
@@ -126,7 +126,7 @@ func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *
 
 ## 3. redis
 
-- **装配**：`redis` Provider 读 `[redis]`，建 go-redis 单例（`pool_size`），`Singleton("redis", …)`。
+- **装配**：`redis` Provider 读 `[redis]`，建 go-redis 单例（`pool_size`），直接构造 `redis.New` 并 `app.SetRedis`。
 - **用途**：作为 cache / queue / cron 锁 / session / ws-bus 的共享后端（各能力复用同一连接），不对外暴露裸 client，经各能力接口使用。
 
 ## 4. 迁移
@@ -146,4 +146,4 @@ func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *
 
 - T3 gorm / redis / gocache Provider（连接池、单例、预热、命名策略）
 - T30 多数据源 Manager（default + connections.*，懒实例化、Boot 校验、DB(name)/Database()）
-- T29 gorm 二次封装：`Model` 基类（雪花 ID + 软删）+ 泛型 `Repository` + `Query/ListResult` + ID 策略可配；验收 `go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTx|TestSnowflake'`
+- T29 gorm 二次封装：`Model` 基类（雪花 ID + 软删）+ 泛型 `Repository` + `Query/ListResult` + ID 策略可配；验收 `go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTransaction|TestSnowflake'`

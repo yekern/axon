@@ -33,7 +33,7 @@ func (d *Dispatcher) EmitAsync(ctx context.Context, e Event)   // 异步：投 w
 - **队列桥接**：`EmitQueue(ctx, e)` 把事件序列化后 `queue.Publish` 到约定 topic，消费端 `Consume` 回来再 `Emit`——复用 [queue.md](queue.md) 的重试/死信。
 - **序列化契约**：事件注册表 `Register(name string, ctor func() Event)` 建立「事件名 ↔ 类型」映射；`EmitQueue` 编码为 JSON（消息体含 `type` 字段 + payload），消费端按 `type` 反序列化还原具体 `Event` 再 `Emit`。未知 `type` 记日志并进死信，不丢不崩。
 - **幂等**：topic 约定 `<app>.events`；`queue.Message.ID` 作为幂等键，at-least-once 重试下由消费端按 ID 去重（业务自行判重，框架不强制）。
-- **解耦装配**：Provider 在 `Boot` 里 `On(...)` 注册 handler，业务不直接持有 Dispatcher。
+- **解耦装配**：Provider func 里 `On(...)` 注册 handler，业务不直接持有 Dispatcher。
 
 ## 3. 配置
 

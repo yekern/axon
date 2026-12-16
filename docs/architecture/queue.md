@@ -44,7 +44,7 @@ type Handler func(ctx context.Context, msg *Message) error
 - **panic 恢复**：消费循环外包 `recover`，Handler panic 转为 error 走重试/死信并记录堆栈，不击穿消费 goroutine。
 - **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别、RabbitMQ 用 TTL+DLX、Redis 用 sorted set 延迟队列；NSQ 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
 - **驱动差异收敛**：`PublishOption`（`WithTag`→RocketMQ tags、`WithRoutingKey`→RabbitMQ routing key、`WithDelay`）与 `ConsumeOption`（`WithConcurrency`）统一成函数式选项；不同驱动忽略或报错未知选项。
-- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `Singleton("queue", …)`。
+- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `app.SetQueue`。
 - **幂等**：`Message.ID` 支持业务侧去重（消费端按 ID 判重），框架不强制，避免与业务事务边界冲突。
 
 ## 3. 配置

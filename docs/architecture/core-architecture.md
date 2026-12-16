@@ -1,11 +1,11 @@
 # 核心骨架
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`app.go`、`support/`、`container/`、`bootstrap/`、`router/`、`http/`、`cmd/`
+> 关联代码：`app.go`、`support/`、`bootstrap/`、`router/`、`http/`、`cmd/`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
-框架的贯穿性骨架：包分层、组合根、容器、生命周期、Context/路由封装、统一响应与 CLI。鉴权见 [auth.md](auth.md)，全局中间件见 [middleware.md](middleware.md)。
+框架的贯穿性骨架：包分层、组合根、扁平装配、生命周期、Context/路由封装、统一响应与 CLI。鉴权见 [auth.md](auth.md)，全局中间件见 [middleware.md](middleware.md)。
 
 ## 0. 包分层（依赖方向，防 import cycle）
 
@@ -20,7 +20,7 @@ router/                 Context + Route + Router + HandlerFunc/MiddlewareFunc + 
    ↑
 middleware/             全部中间件（import router + 需要的叶子包，构造函数注入依赖）
    ↑
-bootstrap/ cmd/ app.go(根包 axon)   组合根（import 全部，r.Use(...) 装配固定顺序、注册内置 Provider）
+bootstrap/ cmd/ app.go(根包 axon)   组合根（import 全部，r.Use(...) 装配固定顺序、顺序装配内置单例）
 ```
 
 三条关键推论（对应历次审查的 P0）：
@@ -36,140 +36,121 @@ bootstrap/ cmd/ app.go(根包 axon)   组合根（import 全部，r.Use(...) 装
 ```go
 // app.go（包 axon）
 type Application struct {
-    mu        sync.RWMutex
     name      string
     version   string
-    env       string              // 运行模式 = cfg.Env：local|dev|production（派生 gin mode/日志 preset，见 overview §6）
-    config    *viper.Viper
+    env       string              // 运行模式：local|dev|production
     cfg       *config.Config      // 强类型配置
     logger    *zap.Logger
-    container *container.Container
     router    *router.Router      // 封装后的路由
-    engine    *gin.Engine
-    db        *gorm.DB
-    cache     cache.CacheInterface
-    redis     *redis.Client
-    jwt       *auth.JWTManager
-    ws        *websocket.Manager
-    rootCmd   *cobra.Command
-    providers []container.Provider
+
+    db         *database.Manager          // 多数据源管理器
+    cache      cache.CacheInterface
+    redis      *redis.Client
+    jwt        *auth.GuardRegistry        // 多 guard JWT
+    authorizer auth.Authorizer
+    filesystem *filesystem.Filesystem
+
     commands  []CommandProvider  // cobra 命令注册（§6）
-    booted    bool
 }
 ```
 
-**公共访问器**（Provider/命令/业务代码通过窄接口取单例，字段本身不导出）：
+**公共访问器**（字段不导出；bootstrap 装配期用 `SetXxx` 写入，运行期只读、无锁）：
 
 ```go
 func (a *Application) Router() *router.Router
-func (a *Application) Container() *container.Container
 func (a *Application) Config() *config.Config
 func (a *Application) Logger() *zap.Logger
 func (a *Application) DB(name ...string) *gorm.DB  // 无参取默认连接，有参取命名连接
 func (a *Application) Database() *database.Manager // 多数据源管理器
 func (a *Application) Cache() cache.CacheInterface
 func (a *Application) Redis() *redis.Client
-func (a *Application) HTTPClient() *httpclient.Client
-func (a *Application) JWT() *auth.JWTManager
-func (a *Application) Resolve[T any](name string) (T, error)  // 容器解析快捷方式
+func (a *Application) JWT() *auth.GuardRegistry
+func (a *Application) Authorizer() auth.Authorizer
+func (a *Application) Filesystem() *filesystem.Filesystem
 ```
 
 边界约束（防上帝对象）：
 
-- **Provider / 组合阶段**：Provider 通过 `Register(app)` 拿到 `*Application`，把单例 `Bind` 进容器；`Boot(app)` 时 `Resolve` 出依赖手动装配。
+- **组合阶段**：bootstrap 按依赖顺序构造内置单例并 `SetXxx` 写入；业务 Provider（`func(app *Application) error`）在其后运行，可读访问器、可经 Setter 覆盖默认。
 - **服务层**：业务服务通过**构造函数注入**拿到依赖，不持有 `*Application`。
 - **请求层**：`*Context` 不持有 `*Application`（避免 `axon`↔`router` 成环）；请求态经 gin 的 KV store 注入（§4.1），便捷方法读 KV。
 
-## 2. Providers 容器（手动 DI，不用 Wire）
+## 2. 扁平装配（无容器、无两阶段）
+
+对齐 Laravel-for-Go：组合根用**具体字段 + 构造装配**，不用服务容器，不用 `Register/Boot` 两阶段，不用 `Resolve[T]` 泛型解析、别名、循环检测。
 
 ```go
-// container/provider.go
-type Provider interface {
-    Name() string
-    Register(app *Application) error   // 绑定工厂/单例到容器（不解析）
-    Boot(app *Application) error       // 全部注册完成后：解析 + 装配 + 预热
-}
+// axon 包 —— 业务装配函数
+type Provider func(app *Application) error
 ```
 
 ```go
-// container/container.go
-type Container struct {
-    mu        sync.RWMutex
-    bindings  map[string]Definition
-    instances map[string]any
-    resolving map[string]bool        // 循环依赖检测
-}
+// bootstrap/bootstrap.go —— 内置单例按依赖顺序直接构造，SetXxx 写入 App 字段
+func assemble(app *Application, cfg *config.Config, opts Options) error {
+    db, _ := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
+    db.Validate(ctx); app.SetDatabase(db)
 
-type Definition struct {
-    resolve func(*Container) (any, error)
-    shared  bool                     // true=单例 false=每次新建
-    aliases []string
-}
+    rc := redis.New(cfg.Redis); rc.Ping(ctx); app.SetRedis(rc)
 
-func (c *Container) Singleton(name string, factory any) error
-func (c *Container) Transient(name string, factory any) error
-func (c *Container) Instance(name string, v any) error
-func (c *Container) Alias(alias, target string)
-func Resolve[T any](c *Container, name string) (T, error)
+    c, _ := cache.New(cfg.Cache, rc, opts.CacheDrivers...); app.SetCache(c)
+
+    j, _ := auth.NewGuardRegistry(cfg.JWT, c); app.SetJWT(j)
+    app.SetAuthorizer(auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute))
+
+    fs, _ := filesystem.New(cfg.Storage, cfg.App.URL, opts.FilesystemDrivers...); app.SetFilesystem(fs)
+    return nil
+}
 ```
 
-装配方式（务实混合，见 Q-3）：
+**装配顺序（即拓扑序）**：内置单例由 `assemble` 按依赖顺序直接构造；业务 Provider 在其后运行。
 
-- Provider 在 `Register` 阶段 `Singleton("db", newDB)` / `Singleton("cache", newCache)`；
-- `Boot` 阶段用 `Resolve[*gorm.DB]` 取出 DB，注入依赖它的服务构造器，再 `Instance` 回容器；
-- 懒解析：单例在首次 `Resolve` 时才构建；`Boot` 末尾 `MustResolve` 预热关键单例（DB/Redis）以便启动即失败。
+| 顺序 | 能力 | 依赖 | 归属任务 |
+|---|---|---|---|
+| 1 | config | — | T2 |
+| 2 | logger | config | T12 |
+| 3 | database | config/logger | T3 |
+| 4 | redis | config | T3 |
+| 5 | cache | redis/config | T3 |
+| 6 | jwt + authorizer | config/cache | T5 |
+| 7 | filesystem | config | T10 |
+| 8 | crypt | config | T16 |
+| 9 | httpclient | config/logger | T31 |
+| 10 | queue | config/redis | T13 |
+| 11 | event | queue | T15 |
+| 12 | i18n | config | T17 |
+| 13 | validate | i18n | T24 |
+| 14 | captcha | cache | T19 |
+| 15 | sms | config/logger | T20 |
+| 16 | mail | config/logger | T22 |
+| 17 | session | cache/crypt | T25 |
+| 18 | csrf | session | T26 |
+| 19 | view | config/i18n/router/csrf | T33 |
+| 20 | cron | redis/logger | T18 |
+| 21 | websocket | config/auth/redis | T7 |
+| 22 | notification | mail/sms/ws/queue/database | T38 |
 
-**内置 Provider 归属**：每个能力包暴露 `Provider()` 返回自己的 `container.Provider`；`bootstrap/builtins.go` 按固定顺序 import 并注册它们（见下表）。该文件由各能力任务**增量追加**（T8 建文件 + 注册阶段 0–2 的 provider，阶段 4 各能力任务追加自己的行）。固定顺序（顺序即拓扑，靠懒解析兜底）：
-
-| 顺序 | Provider | 容器 key | 依赖 | 归属任务 |
-|---|---|---|---|---|
-| 1 | config | — | — | T2 |
-| 2 | logger | `logger` | config | T12 |
-| 3 | tracing | `tracer` | config/logger | T39 |
-| 4 | database | `database` | config/logger（tracing 可选） | T3 |
-| 5 | redis | `redis` | config | T3 |
-| 6 | cache | `cache` | redis/config | T3 |
-| 7 | crypt | `crypt` | config | T16 |
-| 8 | jwt | `jwt` | config/cache | T5 |
-| 9 | authorizer | `authorizer` | cache/database | T5 |
-| 10 | http | `router` | config/logger | T6 |
-| 11 | httpclient | `httpclient` | config/logger（tracing 可选） | T31 |
-| 12 | storage | `filesystem` | config | T10 |
-| 13 | queue | `queue` | config/redis（tracing 可选） | T13 |
-| 14 | event | `dispatcher` | queue | T15 |
-| 15 | i18n | `i18n` | config | T17 |
-| 16 | validate | `validator` | i18n | T24 |
-| 17 | captcha | `captcha` | cache | T19 |
-| 18 | sms | `sms` | config/logger | T20 |
-| 19 | mail | `mail` | config/logger | T22 |
-| 20 | session | `session` | cache/crypt | T25 |
-| 21 | csrf | `csrf` | session | T26 |
-| 22 | view | `view` | config/i18n/router/csrf | T33 |
-| 23 | cron | `scheduler` | redis/logger | T18 |
-| 24 | websocket | `ws` | config/auth/redis | T7 |
-| 25 | notification | `notifier` | mail/sms/ws/queue/database | T38 |
-
-- **注入规则**：`bootstrap.Run(name, version, providers, cmds)` 的 `providers` 只放业务 Provider；框架按上表顺序**前置注入**内置 Provider，用户不重复注册。
-- **能力可选**：内置 Provider 由 `builtins.go` 显式注册；对应配置段未启用（如 `[cron] enabled=false`）时 Provider 的 `Boot` 直接返回 nil（no-op），不解析、不连接。
-- **两阶段**：全部 Provider 先按序 `Register`（绑定），再按序 `Boot`（解析+装配+预热）。
+- **注入规则**：内置单例由 `assemble` 按顺序构造；业务 Provider（`func(app *Application) error`）经 `Options.Providers` 注入，在其后运行。
+- **能力可选**：对应配置段未启用时 `assemble` 跳过构造（字段保持 nil），不解析、不连接。
+- **驱动可扩展**：storage/cache 驱动用接口注入（`Driver` 接口 + `Options.FilesystemDrivers`/`Options.CacheDrivers`）；数据库驱动用 gorm dialector 开放接口。
 
 ## 3. Bootstrap 生命周期
 
 ```go
 // bootstrap/bootstrap.go
-func Run(name, version string, providers []container.Provider, cmds []CommandProvider) error
+func Run(opts Options) error
 ```
 
 流程固定、可预测：
 
 1. `NewApplication(name, version)` 建立组合根；
 2. 加载配置（viper：默认值 → `config.toml` → 环境变量覆盖 → 反序列化到 `config.Config`）；配置格式固定 TOML（服务器上 vim 编辑 YAML 易缩进/格式出错），`--config` 仅指定配置文件路径；按 `app.timezone` 设 `time.Local`，按 `server.trusted_proxies` 设 `gin.SetTrustedProxies`；
-3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；
-4. 依次 `Register` 所有内置 Provider（`builtins.go` 固定顺序）＋业务 Provider；
-5. 依次 `Boot` 所有 Provider（容器解析 + 装配 + 预热）；
-6. 构建路由：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件 + 注入鉴权钩子（§4.3）；业务 Provider 在 Boot 里挂业务路由；
-7. 构建 cobra 命令树（内置 `serve`/`migrate`/`routes:list`/`key:generate` + `cmds` 注入的业务命令）；
-8. `rootCmd.Execute()`。
+3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`）；
+4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→CORS→BodyLimit）；
+5. `assemble` 按依赖顺序直接构造内置单例（DB→Redis→Cache→JWT/Authorizer→Filesystem），每建一个资源即注册其 close hook；
+6. 运行业务 Provider（`func(app *Application) error`）挂业务路由、覆盖默认；
+7. `finalizeRouter` 注入鉴权钩子（§4.3）、限流、WebSocket hub、健康检查，并校验路由；
+8. 构建 cobra 命令树（内置 `serve`/`migrate`/`routes:list`/`key:generate` + `cmds` 注入的业务命令）；
+9. `rootCmd.Execute()`。
 
 失败在启动期即返回错误（缺配置、DB 连不上、Redis 不通、缺 `app.key`），不进入半启动状态。
 
@@ -182,7 +163,7 @@ func Run(name, version string, providers []container.Provider, cmds []CommandPro
 3. 关闭长连接——WebSocket 发关闭帧；
 4. `logger.Sync()` flush 日志。
 
-关闭 hook 与 readiness probe 是**通用注册接口**（`bootstrap.OnClose(fn)`、`bootstrap.RegisterProbe(name, fn)`），由各能力 Provider 在 `Boot` 里注册，bootstrap 只负责触发。这样 T8 不硬依赖 queue/cron（P1-5），DB/Redis 探针在 T8 内建，queue/cron 探针由 T13/T18 各自注册。
+关闭 hook 与 readiness probe 是**通用注册接口**（`bootstrap.OnClose(fn)`、`bootstrap.RegisterProbe(name, fn)`），由各能力在 assemble/Provider func 里用 `bootstrap.OnClose` 注册，bootstrap 只负责触发。这样 T8 不硬依赖 queue/cron（P1-5），DB/Redis 探针在 T8 内建，queue/cron 探针由 T13/T18 各自注册。
 
 ## 4. Context 与路由二次封装（权限管理核心）
 
@@ -433,23 +414,23 @@ type CommandProvider interface {
 | `make` | T9b | 文件生成（八类） |
 | `seed` | T28 | 数据填充（factory/seeder） |
 
-根命令 `axon` 由 T8 建（`cmd/root.go` + 上面四个内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。
+根命令 `axon` 由 T8 建（`cmd/` 包 + 四个内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。
 
 ## 7. 决策
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-3 | DI 风格 | 容器泛型 Resolve + Provider 手动装配（务实混合） |
+| Q-3 | DI 风格 | 扁平装配：App 具体字段 + Options 注入 + 构造装配 |
 | Q-5 | CLI 范围 | 内置 serve/migrate/routes:list/key:generate；new/make/seed 归脚手架/工厂 |
 | Q-23 | 包分层 | 单向 DAG：support → 叶子 → router → middleware → bootstrap；Context 方法集中在 router 增量添加 |
 | Q-29 | 路由增强 | 借鉴 Laravel Go：Resource 路由（7 CRUD）+ Fallback + MethodOverride + FromRoute 绑模型 |
 
 ## 8. 任务
 
-- T1 组合根 + 容器 + Provider 接口（`Application` + 访问器 + `Container`）
+- T1 组合根 + 扁平装配（Application 字段 + 访问器 + Provider func）
 - T4 Context + Router 封装（buildChain、链首 Context、Route 元数据、鉴权钩子、Routes()、URL）
 - T6 统一响应 + 错误码 + 分页 + Recovery（含 `router/context_response.go`）
-- T8 cobra 命令树 + bootstrap.Run + builtins.go + 优雅关闭 + 启动校验
+- T8 cobra 命令树 + bootstrap.Run + assemble 装配 + 优雅关闭 + 启动校验
 - T30 多数据源（`Application.DB(name)/Database()` 访问器）
 - T31 HTTP 客户端（`Application.HTTPClient()` 访问器）
 - T34 路由增强（Resource/Fallback/MethodOverride/FromRoute）

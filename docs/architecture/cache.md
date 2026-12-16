@@ -26,7 +26,7 @@ type CacheInterface interface {
 ```
 
 - `GetAndDelete` 提供原子「取出即删」原语，供验证码 `Verify`（[captcha.md](captcha.md)）、一次性 token 等场景防并发重复使用。
-- Provider `cache` 读 `[cache]`，实例化后 `Singleton("cache", …)` 进容器；
+- Provider `cache` 读 `[cache]`，实例化后 `app.SetCache`；
 - 验证码、会话、权限查询都消费同一接口，`[cache] driver` 一处切换全局生效。
 
 ## 3. 配置

@@ -7,7 +7,7 @@
 
 ## 1. 需求
 
-统一 `Mailer` 接口 + 驱动注册表：SMTP + 国内厂商原生 API + `log` 开发驱动。
+统一 `Mailer` 接口 + 驱动接口注入：SMTP + 国内厂商原生 API + `log` 开发驱动。
 
 ## 2. 设计
 
@@ -39,10 +39,12 @@ type Attachment struct {
     Inline      bool // 内嵌图片（cid）
 }
 
-// 驱动注册表：自定义 = 实现 Mailer + Register("xxx", ...)
-type Driver func(cfg *config.MailConfig) (Mailer, error)
-func Register(name string, d Driver)
-func New(cfg *config.MailConfig) (Mailer, error)
+// 驱动接口注入：自定义 = 实现 Driver 接口（Name() + Open），经 Options.MailDrivers 注入
+type Driver interface {
+    Name() string
+    Open(cfg *config.MailConfig) (Mailer, error)
+}
+func New(cfg *config.MailConfig, drivers ...Driver) (Mailer, error)
 ```
 
 | driver | 后端 | SDK |
@@ -115,9 +117,9 @@ ssl = true
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-17 | 邮件 | 自有 `Mailer` 接口 + 驱动注册表：SMTP / 阿里云 DirectMail / 腾讯云 SES / SendCloud / log |
+| Q-17 | 邮件 | 自有 `Mailer` 接口 + 驱动接口注入：SMTP / 阿里云 DirectMail / 腾讯云 SES / SendCloud / log |
 
 ## 5. 任务
 
-- T22 邮件：`Mailer` 接口 + 驱动注册表 + smtp/go-mail + log 驱动，验收 `go test ./mail -run 'TestSMTP|TestLog|TestRegistry'`
+- T22 邮件：`Mailer` 接口 + 驱动接口注入 + smtp/go-mail + log 驱动，验收 `go test ./mail -run 'TestSMTP|TestLog|TestRegistry'`
 - T23 邮件云驱动：aliyun/tencent/sendcloud 三驱动，验收各自单测 mock 走接口（有 AK 则真发一封）

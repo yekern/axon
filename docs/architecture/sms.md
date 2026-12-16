@@ -7,7 +7,7 @@
 
 ## 1. 需求
 
-统一 `Sender` 接口 + 驱动注册表，内置国内三家 + `log` 驱动；自定义厂商只需实现接口并 `Register` 即可接入。
+统一 `Sender` 接口 + 驱动接口注入，内置国内三家 + `log` 驱动；自定义厂商只需实现接口并 `Register` 即可接入。
 
 ## 2. 设计
 
@@ -32,10 +32,12 @@ type SendResult struct {
     Fail      int
 }
 
-// 驱动注册表：自定义厂商 = 实现 Sender + Register("xxx", ...)
-type Driver func(cfg *config.SmsConfig) (Sender, error)
-func Register(name string, d Driver)
-func New(cfg *config.SmsConfig) (Sender, error) // 按 [sms] driver 实例化
+// 驱动接口注入：自定义厂商 = 实现 Driver 接口（Name() + Open），经 Options.SmsDrivers 注入
+type Driver interface {
+    Name() string
+    Open(cfg *config.SmsConfig) (Sender, error)
+}
+func New(cfg *config.SmsConfig, drivers ...Driver) (Sender, error) // 按 [sms] driver 实例化
 ```
 
 | driver | 厂商 | SDK |
@@ -101,9 +103,9 @@ sign_name = "某某"
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-16 | 短信 | 自有 `Sender` 接口 + 驱动注册表：阿里云 / 腾讯云 / 华为云 / log，自定义厂商 `Register` 接入 |
+| Q-16 | 短信 | 自有 `Sender` 接口 + 驱动接口注入：阿里云 / 腾讯云 / 华为云 / log，自定义厂商 `Register` 接入 |
 
 ## 5. 任务
 
-- T20 短信：`Sender` 接口 + 驱动注册表 + log 驱动，验收 `go test ./sms -run 'TestLog|TestRegistry'`
+- T20 短信：`Sender` 接口 + 驱动接口注入 + log 驱动，验收 `go test ./sms -run 'TestLog|TestRegistry'`
 - T21 短信云驱动：aliyun/tencent/huawei 三驱动，验收各自单测 mock 走接口（有 AK 则真发一条）

@@ -18,7 +18,7 @@
 ```
 <project>/
 ├── go.mod              # module = 用户传入路径
-├── main.go             # bootstrap.Run(name, version, providers, cmds)
+├── main.go             # bootstrap.Run(bootstrap.Options{...})
 ├── config.toml
 ├── .env.example
 ├── app/
@@ -49,7 +49,7 @@
 | `axon make model <Name> --fields "name:string age:int"` | `internal/models/<name>.go` | gorm 结构体 + `gorm`/`json` tag |
 | `axon make handler <Name>` | `internal/handlers/<name>.go` | 处理器骨架（含 `BindAndValidate` 入口） |
 | `axon make service <Name>` | `internal/services/<name>.go` | 服务骨架（构造函数注入） |
-| `axon make provider <Name>` | `app/providers/<name>.go` | Provider 骨架（Register/Boot） |
+| `axon make provider <Name>` | `app/providers/<name>.go` | Provider 装配函数骨架（`func(app *Application) error`） |
 | `axon make migration <Name>` | `migrations/<ts>_<name>.up.sql`/`.down.sql` | 版本化迁移 |
 | `axon make middleware <Name>` | `app/middleware/<name>.go` | 中间件骨架 |
 | `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（Define 骨架 + gofakeit 填充） |

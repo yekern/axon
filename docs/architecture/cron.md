@@ -25,7 +25,7 @@ func (s *Scheduler) Start()
 func (s *Scheduler) Stop()
 ```
 
-- **注册**：Provider 在 `Boot` 里 `Add` 任务（spec + 名称 + 函数），任务本质是代码，不写在配置文件里。
+- **注册**：Provider func 里 `Add` 任务（spec + 名称 + 函数），任务本质是代码，不写在配置文件里。
 - **分布式锁**：`lock_ttl > 0` 时启用——用 [lock.md](lock.md) 的 `lock.Lock`（后端跟随 gocache），执行前 `Acquire` 抢锁（owner token），多实例只跑一份；续期/释放/崩溃恢复由 `lock.Lock` 提供。`lock_ttl > 0` 但 `[cache] driver=memory` → 启动期告警（单机才可靠）。
 - **健壮性**：任务 panic 恢复记日志；执行开始/结束/耗时/错误统一走 [logger.md](logger.md)；`Stop()` 挂 bootstrap defer 优雅退出。
 - **启停**：随 `serve` 命令启动（与 HTTP/队列消费者同进程），`[cron] enabled=false` 关闭；后续可拆独立 `cron:run` 命令。
