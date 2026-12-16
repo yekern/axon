@@ -33,6 +33,7 @@ import (
 	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
+	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -364,6 +365,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetI18n(m)
 
+	// validator (struct-tag validation with i18n-backed messages).
+	app.SetValidator(validate.New(m))
+
 	// captcha (image mode; answers live in the configured cache backend).
 	captchaSvc, err := captcha.New(cfg.Captcha, c)
 	if err != nil {
@@ -452,6 +456,8 @@ func finalizeRouter(app *axon.Application) error {
 
 	// Localization manager for Context.T and Fail MsgID lookup.
 	r.SetI18n(app.I18n())
+	// Struct validator for Context.BindAndValidate.
+	r.SetValidator(app.Validator())
 
 	// Per-request service injection (core-architecture §4.1): bootstrap provides
 	// the injector that stores resolved singletons into the request KV.

@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yekern/axon/i18n"
+	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -32,9 +33,10 @@ type Router struct {
 
 	services func(*Context) // per-request service injector (bootstrap)
 
-	ws    *websocket.Manager // websocket hub (set via SetWebSocket)
-	i18n  *i18n.Manager      // localization (set via SetI18n)
-	pool  sync.Pool
+	ws        *websocket.Manager  // websocket hub (set via SetWebSocket)
+	i18n      *i18n.Manager       // localization (set via SetI18n)
+	validator *validate.Validator // struct validation (set via SetValidator)
+	pool      sync.Pool
 	built bool
 }
 
@@ -90,6 +92,11 @@ func (r *Router) SetWebSocket(m *websocket.Manager) {
 // SetI18n wires the localization manager for Context.T and Fail MsgID lookup.
 func (r *Router) SetI18n(m *i18n.Manager) {
 	r.i18n = m
+}
+
+// SetValidator wires the struct validator for Context.BindAndValidate.
+func (r *Router) SetValidator(v *validate.Validator) {
+	r.validator = v
 }
 
 // SetTrustedProxies configures the gin engine's trusted proxy list (for

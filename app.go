@@ -19,6 +19,7 @@ import (
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
+	"github.com/yekern/axon/validate"
 )
 
 // Application is the composition root and the single entry point providers and
@@ -50,6 +51,7 @@ type Application struct {
 	captcha    captcha.Captcha
 	sms        sms.Sender
 	mailer     mail.Mailer
+	validator  *validate.Validator
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability
