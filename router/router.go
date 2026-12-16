@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/yekern/axon/websocket"
 )
 
 // contextInstanceKey stores the *Context in the gin KV store so the wrap
@@ -27,6 +29,7 @@ type Router struct {
 
 	services func(*Context) // per-request service injector (bootstrap)
 
+	ws    *websocket.Manager // websocket hub (set via SetWebSocket)
 	pool  sync.Pool
 	built bool
 }
@@ -67,6 +70,11 @@ func (r *Router) SetServices(fn func(*Context)) {
 	r.services = fn
 }
 
+// SetWebSocket wires the websocket hub for Upgrade routes.
+func (r *Router) SetWebSocket(m *websocket.Manager) {
+	r.ws = m
+}
+
 // Routes returns the registered route metadata, in registration order.
 func (r *Router) Routes() []RouteInfo {
 	out := make([]RouteInfo, len(r.routes))
@@ -105,6 +113,25 @@ func (r *Router) OPTIONS(path string, h HandlerFunc) *Route {
 	return r.add(http.MethodOptions, path, h, nil)
 }
 func (r *Router) HEAD(path string, h HandlerFunc) *Route { return r.add(http.MethodHead, path, h, nil) }
+
+// Upgrade registers a WebSocket route at path (GET handshake). The connection
+// is upgraded after the auth/permission chain runs (JWT goes in the header or
+// subprotocol, never the query); onConnect is invoked with the established
+// connection, then the read/write pumps run until the connection closes.
+func (r *Router) Upgrade(path string, onConnect func(*Context, *websocket.Connection)) *Route {
+	return r.add(http.MethodGet, path, func(c *Context) {
+		if r.ws == nil {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		conn, err := r.ws.Upgrade(c.Writer, c.Request, c.Identity())
+		if err != nil {
+			return // upgrade failed (e.g. not a WebSocket handshake)
+		}
+		onConnect(c, conn)
+		r.ws.Run(conn) // blocks until the connection closes
+	}, nil)
+}
 
 func (r *Router) add(method, path string, h HandlerFunc, groupMW []MiddlewareFunc) *Route {
 	rt := &Route{

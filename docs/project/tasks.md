@@ -108,7 +108,7 @@
 - **文件**：`websocket/{manager.go,connection.go}`、`router/router.go`（Upgrade 扩展）
 - **依赖**：T4、T5、T3（Redis pub/sub）
 - **验收线**：`go test ./websocket -run 'TestHub|TestRoom|TestAuthUpgrade|TestPubSub|TestRoutes'` 全绿；用 `httptest` 起测试 server 验 `/ws`：无 token 被拒、带 token 广播收发正常；`Routes()` 能看到 WS 路由
-- **状态**：未开始
+- **状态**：已实现
 
 ### T27 CORS + 限流 + body 上限
 
