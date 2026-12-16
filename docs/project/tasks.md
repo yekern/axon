@@ -92,7 +92,7 @@
 - **文件**：`http/{response.go,errors.go}`、`router/context_response.go`、`middleware/recovery.go`
 - **依赖**：T4、T12
 - **验收线**：`go test ./http -run 'TestResponse|TestErrorCode'` 与 `go test ./router -run 'TestContextResponse|TestPaginate'` 全绿；手工构造 panic 路由，响应 500 信封、日志含堆栈、响应体无堆栈
-- **状态**：未开始
+- **状态**：已实现
 
 ### T5 鉴权（JWT）+ 权限中间件
 
