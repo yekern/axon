@@ -116,7 +116,7 @@
 - **文件**：`middleware/{cors.go,ratelimit.go,body_limit.go}`
 - **依赖**：T4、T6、T3（redis 后端）
 - **验收线**：`go test ./middleware -run 'TestCORS|TestRateLimit|TestTrustProxy|TestKeyBy|TestBodyLimit'` 全绿；跨域预检 204 + 正确 CORS 头；限流超限 429 + `Retry-After`；超 `max_body_bytes` 返回 413
-- **状态**：未开始
+- **状态**：已实现
 
 ## 阶段 3 · 串联
 

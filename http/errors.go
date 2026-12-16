@@ -64,6 +64,8 @@ func (e *Error) HTTPStatus() int {
 		return 429
 	case 10006:
 		return 409
+	case 10007:
+		return 413
 	default:
 		if e.Code >= 20000 {
 			return 200
@@ -74,13 +76,14 @@ func (e *Error) HTTPStatus() int {
 
 // Predefined framework errors.
 var (
-	ErrInternal     = &Error{Code: 10000, HTTP: 500, Message: "internal server error"}
-	ErrBadRequest   = &Error{Code: 10001, HTTP: 422, Message: "bad request"}
-	ErrUnauthorized = &Error{Code: 10002, HTTP: 401, Message: "unauthorized"}
-	ErrForbidden    = &Error{Code: 10003, HTTP: 403, Message: "forbidden"}
-	ErrNotFound     = &Error{Code: 10004, HTTP: 404, Message: "not found"}
-	ErrRateLimit    = &Error{Code: 10005, HTTP: 429, Message: "too many requests"}
-	ErrConflict     = &Error{Code: 10006, HTTP: 409, Message: "conflict"}
+	ErrInternal        = &Error{Code: 10000, HTTP: 500, Message: "internal server error"}
+	ErrBadRequest      = &Error{Code: 10001, HTTP: 422, Message: "bad request"}
+	ErrUnauthorized    = &Error{Code: 10002, HTTP: 401, Message: "unauthorized"}
+	ErrForbidden       = &Error{Code: 10003, HTTP: 403, Message: "forbidden"}
+	ErrNotFound        = &Error{Code: 10004, HTTP: 404, Message: "not found"}
+	ErrRateLimit       = &Error{Code: 10005, HTTP: 429, Message: "too many requests"}
+	ErrConflict        = &Error{Code: 10006, HTTP: 409, Message: "conflict"}
+	ErrPayloadTooLarge = &Error{Code: 10007, HTTP: 413, Message: "request body too large"}
 )
 
 // ErrorEnvelope builds the failure envelope for err. Message i18n (MsgID →

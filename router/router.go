@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -98,9 +99,52 @@ func (r *Router) Build() {
 		return
 	}
 	r.built = true
+	hasOptions := make(map[string]bool)
+	for _, rt := range r.routes {
+		if rt.method == http.MethodOptions {
+			hasOptions[normalizePattern(rt.path)] = true
+		}
+	}
 	for _, rt := range r.routes {
 		r.engine.Handle(rt.method, rt.path, r.buildChain(*rt)...)
 	}
+	// Auto-register OPTIONS (204) for paths lacking an explicit OPTIONS route so
+	// a CORS preflight reaches the middleware chain — gin 404s unmatched methods.
+	// Keys use normalizePattern: gin keeps a separate radix tree per method, so
+	// GET /users/:id and POST /users/:name may coexist — but registering both as
+	// OPTIONS would collide on the wildcard name and panic.
+	for _, rt := range r.routes {
+		norm := normalizePattern(rt.path)
+		if hasOptions[norm] {
+			continue
+		}
+		hasOptions[norm] = true
+		route := Route{
+			method:  http.MethodOptions,
+			path:    norm,
+			handler: func(c *Context) { c.Status(http.StatusNoContent) },
+		}
+		r.engine.Handle(http.MethodOptions, norm, r.buildChain(route)...)
+	}
+}
+
+// normalizePattern collapses :name/*name parameters to a canonical "_" so paths
+// differing only in parameter names share one structure (and one OPTIONS entry).
+func normalizePattern(path string) string {
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		if path[i] != ':' && path[i] != '*' {
+			b.WriteByte(path[i])
+			continue
+		}
+		b.WriteByte(path[i])
+		for i+1 < len(path) && path[i+1] != '/' {
+			i++
+		}
+		b.WriteByte('_')
+	}
+	return b.String()
 }
 
 // HTTP verb registration. Each returns the Route for fluent chaining.

@@ -238,6 +238,25 @@ func TestScope(t *testing.T) {
 	}
 }
 
+func TestBuildParamNameCollision(t *testing.T) {
+	r := newTestRouter(t)
+	r.GET("/users/:id", func(c *Context) { c.String(http.StatusOK, "get") })
+	r.POST("/users/:name", func(c *Context) { c.String(http.StatusOK, "post") })
+
+	// Build must not panic: distinct param names across methods normalize to one
+	// OPTIONS entry (gin keeps a separate tree per method).
+	w := doRequest(t, r, "OPTIONS", "/users/123")
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("OPTIONS status = %d, want 204", w.Code)
+	}
+	if w := doRequest(t, r, "GET", "/users/123"); w.Code != http.StatusOK {
+		t.Fatalf("GET status = %d", w.Code)
+	}
+	if w := doRequest(t, r, "POST", "/users/123"); w.Code != http.StatusOK {
+		t.Fatalf("POST status = %d", w.Code)
+	}
+}
+
 func TestIdentity(t *testing.T) {
 	r := newTestRouter(t)
 	r.Use(func(c *Context) {
