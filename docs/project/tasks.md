@@ -149,7 +149,7 @@
 ### T10 文件存储：接口 + 多盘 + local/s3
 
 - **行为**：`Storage` 接口（`Put/Get/Delete/Exists/Stat/List/Copy/Move/URL/SignedURL/UploadURL` + `ErrUnsupported`）+ `Filesystem` 多盘（未配置盘懒实例化）+ local 驱动（`path.Clean` 防越界、固定 `./storage`）+ s3 驱动（`use_ssl`）；Provider 暴露 `Provider()` 并追加 builtins.go（顺序见 core §2 表）。
-- **文件**：`storage/{storage.go,filesystem.go,local.go,s3.go}`、`bootstrap/builtins.go`（追加）
+- **文件**：`filesystem/{storage.go,filesystem.go,local.go,s3.go}`、`bootstrap/builtins.go`（追加）
 - **依赖**：T3、T8（builtins.go 机制）
 - **验收线**：`go test ./storage -run 'TestLocal|TestS3|TestPathTraversal|TestDiskSwitch|TestURL|TestSignedURL|TestUnsupported|TestCopyMove'` 全绿
 - **状态**：未开始
@@ -157,10 +157,10 @@
 ### T11 云存储驱动 oss/cos/obs/kodo
 
 - **行为**：四云驱动，统一 `PutOption`；`domain` 自定义绑定域名；无 AK 时 mock。
-- **文件**：`storage/{oss.go,cos.go,obs.go,kodo.go}`
+- **文件**：`filesystem/{oss.go,cos.go,obs.go,kodo.go}`
 - **依赖**：T10
 - **验收线**：`go test ./storage -run 'TestOSS|TestCOS|TestOBS|TestKodo'`（mock）全绿；有 AK 对真实桶 Put/Get/Delete 往返一次
-- **状态**：未开始
+- **状态**：已实现
 
 ### T13 消息队列：接口 + 重试/死信 + redis
 

@@ -650,7 +650,7 @@ axon/
 │   ├── tencent.go            # 腾讯云 SES
 │   ├── sendcloud.go          # SendCloud
 │   └── log.go                # log 开发驱动（不真发）
-├── storage/
+├── filesystem/
 │   ├── storage.go            # Storage 接口 + FileInfo + PutOption
 │   ├── filesystem.go         # 多盘管理器 Filesystem
 │   ├── local.go              # 本地驱动
