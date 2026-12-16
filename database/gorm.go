@@ -4,7 +4,6 @@
 package database
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"sort"
@@ -19,7 +18,6 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/logger"
 )
 
@@ -137,39 +135,3 @@ func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	return db, nil
 }
 
-// Provider binds the default gorm connection as the "database" singleton and
-// preheats it (Ping) at Boot so misconfiguration fails startup, not later.
-func Provider() container.Provider { return &provider{} }
-
-type provider struct{}
-
-func (p *provider) Name() string { return "database" }
-
-func (p *provider) Register(app container.Application) error {
-	cfg := app.Config()
-	name := cfg.Database.Default
-	if name == "" {
-		name = "main"
-	}
-	conn, ok := cfg.Database.Connections[name]
-	if !ok {
-		return fmt.Errorf("database: connection %q not configured", name)
-	}
-	slowSQL := cfg.Log.SlowSQL
-	app.Container().Singleton("database", func() (*gorm.DB, error) {
-		return NewGorm(conn, slowSQL)
-	})
-	return nil
-}
-
-func (p *provider) Boot(app container.Application) error {
-	db, err := container.Resolve[*gorm.DB](app.Container(), "database")
-	if err != nil {
-		return err
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return err
-	}
-	return sqlDB.PingContext(context.Background())
-}

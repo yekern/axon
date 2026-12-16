@@ -3,10 +3,7 @@ package database_test
 import (
 	"testing"
 
-	"gorm.io/gorm"
-
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/container"
 	"github.com/yekern/axon/database"
 )
 
@@ -124,54 +121,3 @@ func TestMigrate(t *testing.T) {
 	}
 }
 
-type mockApp struct {
-	c   *container.Container
-	cfg *config.Config
-}
-
-func (m *mockApp) Container() *container.Container { return m.c }
-func (m *mockApp) Config() *config.Config          { return m.cfg }
-
-func TestDatabaseProvider(t *testing.T) {
-	app := &mockApp{
-		c: container.New(),
-		cfg: &config.Config{
-			Database: config.DatabaseConfig{
-				Default: "main",
-				Connections: map[string]config.DatabaseConnection{
-					"main": {Driver: "sqlite", Database: ":memory:"},
-				},
-			},
-		},
-	}
-
-	p := database.Provider()
-	if p.Name() != "database" {
-		t.Fatalf("name = %q", p.Name())
-	}
-	if err := p.Register(app); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if err := p.Boot(app); err != nil {
-		t.Fatalf("Boot: %v", err)
-	}
-
-	db, err := container.Resolve[*gorm.DB](app.c, "database")
-	if err != nil || db == nil {
-		t.Fatalf("resolve database = %v, %v", db, err)
-	}
-	// sqlite in-memory still reachable after Boot ping
-	if err := db.Exec("SELECT 1").Error; err != nil {
-		t.Fatalf("SELECT 1: %v", err)
-	}
-}
-
-func TestDatabaseProviderMissingConnection(t *testing.T) {
-	app := &mockApp{
-		c:   container.New(),
-		cfg: &config.Config{Database: config.DatabaseConfig{Default: "nope"}},
-	}
-	if err := database.Provider().Register(app); err == nil {
-		t.Fatal("expected error for missing connection")
-	}
-}
