@@ -44,7 +44,7 @@ func New(cfg *config.SmsConfig, drivers ...Driver) (Sender, error) // 按 [sms] 
 |---|---|---|
 | `aliyun` | 阿里云短信 | `github.com/alibabacloud-go/dysmsapi-20170525/v4` |
 | `tencent` | 腾讯云短信 | `github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms/v20210111` |
-| `huawei` | 华为云短信 | `github.com/huaweicloud/huaweicloud-sdk-go-v3/services/sms/v3` |
+| `huawei` | 华为云短信 | `github.com/huaweicloud/huaweicloud-sdk-go-v3/services/smsapi/v1`（注：`services/sms` 是 Server Migration Service，非短信） |
 | `log` | 本地开发 | 不真发，短信内容写统一日志（生产环境 `app.env=production` 拒绝启动） |
 
 - **签名/模板归一**：三家字段（阿里 sign+templateCode、腾讯 sdkAppId+templateId+signName、华为 signId+sender+templateId）统一收敛到 `SendRequest`，驱动内部映射；默认签名可配 `[sms] default_sign` 或各厂商段。

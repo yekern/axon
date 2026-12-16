@@ -226,21 +226,21 @@
 - **验收线**：`go test ./captcha -run 'TestBehaviorSlide|TestBehaviorDrag|TestBehaviorClick|TestBehaviorRotate|TestBehaviorVerify'` 全绿
 - **状态**：已实现
 
-### T20 短信：接口 + 注册表 + log
+### T20 短信：接口 + 驱动接口注入 + log
 
-- **行为**：`Sender` 接口 + 驱动注册表 + log 驱动（生产 `app.env=production` 拒绝启动）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`sms/{sms.go,log.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Sender` 接口 + `SendRequest`/`SendResult` + `Driver` 接口注入（`Options.SmsDrivers`）+ log 驱动（写入统一日志，生产 `app.env=production` 拒绝启动，`CheckProduction`）；assemble 装配。
+- **文件**：`sms/{sms.go,log.go,sms_test.go}`、`app_sms.go`、`bootstrap/{bootstrap.go,options.go}`（追加）
 - **依赖**：T3、T12
 - **验收线**：`go test ./sms -run 'TestLog|TestRegistry|TestProdRejectLog'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T21 短信云驱动 aliyun/tencent/huawei
 
-- **行为**：三驱动，字段归一（`SendRequest` 的 Params/ParamsMap）。
-- **文件**：`sms/{aliyun.go,tencent.go,huawei.go}`
+- **行为**：三驱动（阿里云 dysmsapi v4 / 腾讯云 SMS / 华为云 smsapi v1），字段归一（`SendRequest` 的 Params/ParamsMap、Sign 优先级、回执统计）；驱动 Open 校验必需凭证；阿里云命名模板变量要求 `ParamsMap`（顺序 `Params` 报错），华为签名取 `request.Sign`/`[sms] default_sign`（`sign_id` 非签名内容不参与）。
+- **文件**：`sms/{aliyun.go,tencent.go,huawei.go,cloud_test.go}`、`sms/sms.go`（默认驱动 + 归一 helper）
 - **依赖**：T20
 - **验收线**：`go test ./sms -run 'TestAliyun|TestTencent|TestHuawei'`（mock）全绿；有 AK 真发一条
-- **状态**：未开始
+- **状态**：已实现（mock 全绿；无 AK 真发未执行——本机无厂商凭证）
 
 ### T22 邮件：接口 + 注册表 + smtp/log
 
