@@ -294,3 +294,52 @@ func TestProductionLogPreset(t *testing.T) {
 		t.Fatalf("dev restore = %q/%q, want console/stdout", cfg3.Log.Format, cfg3.Log.Output)
 	}
 }
+
+func TestLoadDotEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("AXON_APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[app]\nname = \"fromtoml\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Unsetenv("AXON_APP_KEY") })
+
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Key == "" {
+		t.Fatal("app.key not loaded from .env")
+	}
+	if cfg.App.Name != "fromtoml" {
+		t.Fatalf("name = %q, want fromtoml (TOML must still load)", cfg.App.Name)
+	}
+}
+
+func TestExpandEnv(t *testing.T) {
+	t.Setenv("AXON_APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[app]\nkey = \"${AXON_APP_KEY}\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Key != "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" {
+		t.Fatalf("key = %q, want env value from ${AXON_APP_KEY} placeholder", cfg.App.Key)
+	}
+}
+
+func TestEnv(t *testing.T) {
+	t.Setenv("AXON_TEST_KEY", "hello")
+	if got := config.Env("AXON_TEST_KEY", "def"); got != "hello" {
+		t.Fatalf("Env = %q, want hello", got)
+	}
+	if got := config.Env("AXON_MISSING", "def"); got != "def" {
+		t.Fatalf("Env default = %q, want def", got)
+	}
+}

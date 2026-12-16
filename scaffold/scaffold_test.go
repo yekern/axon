@@ -54,8 +54,8 @@ func TestGenerate(t *testing.T) {
 	// secrets live in the gitignored .env, not the tracked config.toml
 	b, _ = os.ReadFile(filepath.Join(dir, "config.toml"))
 	cfg := string(b)
-	if !strings.Contains(cfg, `key = ""`) || !strings.Contains(cfg, `secret = ""`) {
-		t.Errorf("config.toml must keep app key / jwt secret empty:\n%s", cfg)
+	if !strings.Contains(cfg, `key = "${AXON_APP_KEY}"`) || !strings.Contains(cfg, `secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"`) {
+		t.Errorf("config.toml must reference secrets via env placeholders:\n%s", cfg)
 	}
 	env, err := os.ReadFile(filepath.Join(dir, ".env"))
 	if err != nil {

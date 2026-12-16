@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
 )
 
@@ -56,6 +57,12 @@ type Config struct {
 // If path is empty it reads "./config.toml" and tolerates its absence
 // (defaults + env still apply). A non-empty path must exist and parse.
 func Load(path string) (*Config, error) {
+	// Load a local .env (if present) into the process environment first, so
+	// AXON_* overrides written there flow through AutomaticEnv. Existing
+	// process env vars win (godotenv does not overwrite), and TOML still loads
+	// normally — the chain is defaults → TOML → .env/process env.
+	_ = godotenv.Load()
+
 	v := viper.New()
 	defaults(v)
 	v.SetEnvPrefix("axon")
@@ -80,7 +87,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	if err := v.Unmarshal(&cfg, viper.DecodeHook(decodeHooks())); err != nil {
 		return nil, fmt.Errorf("config: decode: %w", err)
 	}
 
