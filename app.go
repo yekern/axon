@@ -9,6 +9,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
@@ -36,6 +37,7 @@ type Application struct {
 	authorizer auth.Authorizer
 	filesystem *filesystem.Filesystem
 	queue      queue.Queue
+	events     *event.Dispatcher
 
 }
 

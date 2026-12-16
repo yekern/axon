@@ -180,11 +180,11 @@
 
 ### T15 事件系统
 
-- **行为**：`Dispatcher` `On/Emit/EmitAsync` + worker pool + panic 恢复 + `EmitQueue` 桥接；`Register(name, ctor)` 事件注册表 + JSON `type` 序列化 + 未知 type 进死信；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`event/{event.go,dispatcher.go,queue_bridge.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Dispatcher` `On/Emit/EmitAsync` + 有界 worker pool + panic 恢复 + `EmitQueue` 桥接；`Register(name, ctor)` 事件注册表 + JSON `type` 序列化 + 未知 type 进死信；assemble 装配（`WithQueue` 桥接 `<app>.events`）。
+- **文件**：`event/{event.go,dispatcher.go,workerpool.go,queue_bridge.go}`、`app_event.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T13
 - **验收线**：`go test ./event -run 'TestEmit|TestEmitAsync|TestPanicRecover|TestQueueBridge|TestRegistry|TestUnknownType'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T16 加解密
 

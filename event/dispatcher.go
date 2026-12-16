@@ -1,0 +1,137 @@
+package event
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"runtime/debug"
+	"sync"
+
+	"github.com/yekern/axon/queue"
+)
+
+// DefaultPoolSize is the worker count when WithPoolSize is not given.
+const DefaultPoolSize = 100
+
+// Dispatcher routes named events to registered handlers. Handlers run inline
+// on Emit and on a bounded pool on EmitAsync; every handler is wrapped in a
+// recovery middleware so a panic becomes an error instead of crashing.
+type Dispatcher struct {
+	mu       sync.RWMutex
+	handlers map[string][]Handler
+	pool     *WorkerPool
+	mw       []Middleware
+	registry map[string]func() Event
+
+	q       queue.Queue // optional queue bridge
+	topic   string
+	onError func(error)
+}
+
+// Option configures a Dispatcher.
+type Option func(*Dispatcher)
+
+// WithPoolSize sets the worker count (default DefaultPoolSize).
+func WithPoolSize(n int) Option {
+	return func(d *Dispatcher) { d.pool = newWorkerPool(n) }
+}
+
+// WithMiddleware prepends middleware (innermost first; recovery is always
+// outermost).
+func WithMiddleware(mw ...Middleware) Option {
+	return func(d *Dispatcher) { d.mw = append(d.mw, mw...) }
+}
+
+// WithQueue enables the queue bridge: EmitQueue publishes to topic and
+// Consume replays it locally.
+func WithQueue(q queue.Queue, topic string) Option {
+	return func(d *Dispatcher) { d.q = q; d.topic = topic }
+}
+
+// WithErrorHandler replaces the default async error logger.
+func WithErrorHandler(fn func(error)) Option {
+	return func(d *Dispatcher) { d.onError = fn }
+}
+
+// NewDispatcher builds a dispatcher with recovery always applied first.
+func NewDispatcher(opts ...Option) *Dispatcher {
+	d := &Dispatcher{
+		handlers: make(map[string][]Handler),
+		pool:     newWorkerPool(DefaultPoolSize),
+		registry: make(map[string]func() Event),
+		onError:  func(err error) { log.Printf("event: async handler error: %v", err) },
+	}
+	for _, o := range opts {
+		o(d)
+	}
+	return d
+}
+
+// On registers a handler for name. Handlers run in registration order.
+func (d *Dispatcher) On(name string, h Handler) {
+	d.mu.Lock()
+	d.handlers[name] = append(d.handlers[name], h)
+	d.mu.Unlock()
+}
+
+// Register maps an event name to a constructor used to deserialize bridged
+// events (queue bridge). Unknown types at consume time are dead-lettered.
+func (d *Dispatcher) Register(name string, ctor func() Event) {
+	d.mu.Lock()
+	d.registry[name] = ctor
+	d.mu.Unlock()
+}
+
+// Emit runs handlers synchronously in order, returning the first error.
+func (d *Dispatcher) Emit(ctx context.Context, e Event) error {
+	hs := d.handlersFor(e.Name())
+	for _, h := range hs {
+		if err := d.chain(h)(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EmitAsync dispatches on the worker pool; a handler error is logged, not
+// returned (fire-and-forget).
+func (d *Dispatcher) EmitAsync(ctx context.Context, e Event) {
+	d.pool.Submit(func() {
+		if err := d.Emit(ctx, e); err != nil {
+			d.onError(err)
+		}
+	})
+}
+
+// Close stops the worker pool, draining buffered async jobs first.
+func (d *Dispatcher) Close() {
+	d.pool.Close()
+}
+
+func (d *Dispatcher) handlersFor(name string) []Handler {
+	d.mu.RLock()
+	hs := append([]Handler(nil), d.handlers[name]...)
+	d.mu.RUnlock()
+	return hs
+}
+
+// chain applies middleware innermost-first; recovery is always the outermost.
+func (d *Dispatcher) chain(h Handler) Handler {
+	chained := h
+	for i := len(d.mw) - 1; i >= 0; i-- {
+		chained = d.mw[i](chained)
+	}
+	return recoveryMiddleware(chained)
+}
+
+// recoveryMiddleware turns a handler panic into an error with a stack trace.
+func recoveryMiddleware(h Handler) Handler {
+	return func(ctx context.Context, e Event) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("event: handler panic on %q: %v\n%s", e.Name(), r, debug.Stack())
+			}
+		}()
+		return h(ctx, e)
+	}
+}

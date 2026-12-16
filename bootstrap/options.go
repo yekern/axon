@@ -5,6 +5,7 @@ import (
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/queue"
 )
@@ -35,6 +36,9 @@ type Options struct {
 	Authorizer auth.Authorizer
 	// QueueDrivers extend or override the built-in queue backends.
 	QueueDrivers []queue.Driver
+	// EventDispatcher overrides the default dispatcher (assembled with a queue
+	// bridge to `<app>.events`).
+	EventDispatcher *event.Dispatcher
 	// Configure runs after TOML + env load and before the built-ins are
 	// constructed, allowing code-level config that a flat TOML cannot express —
 	// notably the dynamic disk/connection maps (e.g. cfg.Storage.Disks["x"] = …).

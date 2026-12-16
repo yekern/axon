@@ -314,6 +314,14 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	app.SetQueue(q)
 	OnClose(func() { _ = q.Close() })
 
+	// event dispatcher (bridged to <app>.events via the queue).
+	dispatcher := opts.EventDispatcher
+	if dispatcher == nil {
+		dispatcher = event.NewDispatcher(event.WithQueue(q, cfg.App.Name+".events"))
+	}
+	app.SetEventDispatcher(dispatcher)
+	OnClose(dispatcher.Close)
+
 	return nil
 }
 
