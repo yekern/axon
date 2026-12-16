@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yekern/axon/bootstrap"
+	"github.com/yekern/axon/config"
 )
 
 func testConfig(t *testing.T, redisAddr string) string {
@@ -48,12 +49,40 @@ secret = "0123456789abcdef0123456789abcdef"
 	return path
 }
 
+func TestConfigure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name:       "test",
+		Version:    "0.0.0",
+		ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.Storage.Disks["documents"] = config.StorageDisk{Driver: "local", Path: "/documents"}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	fs := app.Filesystem()
+	if fs == nil {
+		t.Fatal("Filesystem is nil")
+	}
+	if _, err := fs.Disk("documents"); err != nil {
+		t.Fatalf("documents disk not configured by Configure: %v", err)
+	}
+}
+
 func TestBootstrapHealthAndReady(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
 
-	app, err := bootstrap.Bootstrap("test", "0.0.0", cfgPath, nil, nil)
+	app, err := bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: cfgPath})
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -103,7 +132,7 @@ secret = "0123456789abcdef0123456789abcdef"
 	}
 
 	// no database configured → the database provider Boot must fail
-	if _, err := bootstrap.Bootstrap("test", "0.0.0", path, nil, nil); err == nil {
+	if _, err := bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: path}); err == nil {
 		t.Fatal("expected error for missing database connection")
 	}
 }

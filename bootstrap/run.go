@@ -6,14 +6,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
-	"github.com/yekern/axon/container"
 )
 
 // Run builds the command tree (built-in serve/migrate/routes:list/key:generate
 // plus injected business commands) and executes it. This is the entrypoint a
 // generated project's main.go calls (core-architecture §3 step 8).
-func Run(name, version string, providers []container.Provider, cmds []axon.CommandProvider) error {
-	root, err := NewRootCommand(name, version, providers, cmds)
+func Run(opts Options) error {
+	root, err := NewRootCommand(opts)
 	if err != nil {
 		return err
 	}
@@ -24,9 +23,9 @@ func Run(name, version string, providers []container.Provider, cmds []axon.Comma
 // need the composition root call boot() inside their RunE (after cobra parses
 // --config). key:generate and business commands that never call boot() stay
 // standalone. The app is booted at most once (sync.Once).
-func NewRootCommand(name, version string, providers []container.Provider, cmds []axon.CommandProvider) (*cobra.Command, error) {
+func NewRootCommand(opts Options) (*cobra.Command, error) {
 	root := &cobra.Command{
-		Use:           name,
+		Use:           opts.Name,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -39,7 +38,9 @@ func NewRootCommand(name, version string, providers []container.Provider, cmds [
 	var bootErr error
 	boot := func() (*axon.Application, error) {
 		once.Do(func() {
-			app, bootErr = Bootstrap(name, version, configPath, providers, cmds)
+			bootOpts := opts
+			bootOpts.ConfigPath = configPath
+			app, bootErr = Bootstrap(bootOpts)
 		})
 		return app, bootErr
 	}
@@ -53,7 +54,7 @@ func NewRootCommand(name, version string, providers []container.Provider, cmds [
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).
-	for _, cp := range cmds {
+	for _, cp := range opts.Commands {
 		if err := cp.Register(root, boot); err != nil {
 			return nil, err
 		}

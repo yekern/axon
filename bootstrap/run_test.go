@@ -24,7 +24,7 @@ func TestGenerateKeys(t *testing.T) {
 }
 
 func TestNewRootCommandSubcommands(t *testing.T) {
-	root, err := NewRootCommand("test", "0.0.0", nil, nil)
+	root, err := NewRootCommand(Options{Name: "test", Version: "0.0.0"})
 	if err != nil {
 		t.Fatalf("NewRootCommand: %v", err)
 	}

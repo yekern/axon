@@ -41,7 +41,7 @@ port = %d
 	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Bootstrap("test", "0.0.0", cfgPath, nil, nil)
+	app, err := Bootstrap(Options{Name: "test", Version: "0.0.0", ConfigPath: cfgPath})
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}

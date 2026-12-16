@@ -10,7 +10,7 @@ import (
 var version = "0.1.0"
 
 func main() {
-	root, err := bootstrap.NewRootCommand("axon", version, nil, nil)
+	root, err := bootstrap.NewRootCommand(bootstrap.Options{Name: "axon", Version: version})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

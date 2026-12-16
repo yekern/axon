@@ -88,14 +88,21 @@ func reset() {
 // validate. On any failure after resources are opened, it tears down whatever
 // was started (close hooks + logger.Sync) so a failed boot never leaks pools,
 // goroutines, or file handles.
-func Bootstrap(name, version, configPath string, providers []container.Provider, cmds []axon.CommandProvider) (*axon.Application, error) {
+func Bootstrap(opts Options) (*axon.Application, error) {
 	reset()
-	app := axon.NewApplication(name, version)
+	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
-	cfg, err := config.Load(configPath)
+	cfg, err := config.Load(opts.ConfigPath)
 	if err != nil {
 		return nil, err
+	}
+	// Code-level config runs after the file/env so it takes precedence, and
+	// before the safety checks so its changes are validated too.
+	if opts.Configure != nil {
+		if err := opts.Configure(cfg); err != nil {
+			return nil, fmt.Errorf("bootstrap: configure: %w", err)
+		}
 	}
 	app.SetConfig(cfg)
 	app.SetEnv(cfg.App.Env)
@@ -122,7 +129,7 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 	}
 
 	// Steps 4–5: register then boot all providers (builtins + business).
-	all := append(builtins(), providers...)
+	all := append(builtins(), opts.Providers...)
 	for _, p := range all {
 		if err := p.Register(app); err != nil {
 			return nil, fmt.Errorf("bootstrap: register %s: %w", p.Name(), err)
@@ -157,7 +164,7 @@ func Bootstrap(name, version, configPath string, providers []container.Provider,
 		return nil, err
 	}
 
-	app.SetCommands(cmds)
+	app.SetCommands(opts.Commands)
 	success = true
 	return app, nil
 }

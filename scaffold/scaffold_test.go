@@ -24,7 +24,7 @@ func TestGenerate(t *testing.T) {
 
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore",
-		"app/providers.go", "app/routes.go", "app/middleware.go",
+		"app/providers.go", "app/routes.go", "app/middleware.go", "app/configure.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models",
 		"migrations", "views",

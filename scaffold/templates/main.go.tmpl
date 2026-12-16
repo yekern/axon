@@ -10,7 +10,14 @@ import (
 )
 
 func main() {
-	if err := bootstrap.Run("{{.AppName}}", "0.1.0", app.Providers, app.Commands); err != nil {
+	opts := bootstrap.Options{
+		Name:      "{{.AppName}}",
+		Version:   "0.1.0",
+		Providers: app.Providers,
+		Commands:  app.Commands,
+		Configure: app.Configure,
+	}
+	if err := bootstrap.Run(opts); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
