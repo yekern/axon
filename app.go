@@ -15,6 +15,7 @@ import (
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/i18n"
+	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
@@ -48,6 +49,7 @@ type Application struct {
 	cron       *cron.Scheduler
 	captcha    captcha.Captcha
 	sms        sms.Sender
+	mailer     mail.Mailer
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

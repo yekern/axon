@@ -27,6 +27,7 @@ import (
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/redis"
@@ -378,6 +379,14 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetSMS(smsSender)
 
+	// mail (log driver for local development; smtp and cloud vendors are
+	// injected via Options.MailDrivers).
+	mailer, err := mail.New(&cfg.Mail, opts.MailDrivers...)
+	if err != nil {
+		return fmt.Errorf("bootstrap: mail: %w", err)
+	}
+	app.SetMailer(mailer)
+
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
@@ -496,6 +505,9 @@ func validateConfig(cfg *config.Config) error {
 		return errors.New("bootstrap: cron distributed lock requires cache.driver=redis in production")
 	}
 	if err := sms.CheckProduction(&cfg.Sms, cfg.App.Env); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
+	}
+	if err := mail.CheckProduction(&cfg.Mail, cfg.App.Env); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 	return nil

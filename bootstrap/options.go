@@ -7,6 +7,7 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/sms"
 )
@@ -40,6 +41,9 @@ type Options struct {
 	// SmsDrivers extend or override the built-in SMS vendors (aliyun/tencent/
 	// huawei arrive in T21; log is built in).
 	SmsDrivers []sms.Driver
+	// MailDrivers extend or override the built-in mail drivers (smtp, aliyun,
+	// tencent, sendcloud, log).
+	MailDrivers []mail.Driver
 	// EventDispatcher overrides the default dispatcher (assembled with a queue
 	// bridge to `<app>.events`).
 	EventDispatcher *event.Dispatcher

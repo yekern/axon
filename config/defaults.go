@@ -136,7 +136,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("mail.driver", "log")
 	v.SetDefault("mail.from", "")
 	v.SetDefault("mail.smtp.host", "")
-	v.SetDefault("mail.smtp.port", 25)
+	v.SetDefault("mail.smtp.port", 0) // 0 = derive from ssl (465 implicit TLS / 587 STARTTLS)
 	v.SetDefault("mail.smtp.username", "")
 	v.SetDefault("mail.smtp.password", "")
 	v.SetDefault("mail.smtp.ssl", false)
