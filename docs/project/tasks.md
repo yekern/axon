@@ -196,11 +196,11 @@
 
 ### T17 本地化
 
-- **行为**：i18n Manager（`T`/`TLang` 非 HTTP 渠道）+ `middleware/lang.go` 语言解析（`?lang=` → `Accept-Language` → 默认）+ `Context.T/Lang/SetLang`（`router/context_i18n.go`）+ 错误码 `MsgID` 本地化 + 缺语言文件启动失败；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`i18n/i18n.go`、`router/context_i18n.go`、`middleware/lang.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：i18n Manager（`T`/`TLang` 非 HTTP 渠道 + 复数 Count 约定）+ `middleware/lang.go` 语言解析（`?lang=` → `Accept-Language` → 默认）+ `Context.T/Lang/SetLang`（`router/context_i18n.go`）+ 错误码 `MsgID` 本地化（`c.Fail`）+ 缺语言文件启动失败；assemble 装配 + `Router.SetI18n`。
+- **文件**：`i18n/i18n.go`、`router/{context_i18n.go,context_response.go,router.go}`、`middleware/lang.go`、`app_i18n.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T4、T6
 - **验收线**：`go test ./i18n -run 'TestT|TestPlural|TestLangResolve|TestTLang|TestMissingLocale'` 与 `go test ./router -run 'TestContextI18n'` 全绿；请求带 `Accept-Language: en` 返回英文文案；`c.Fail` 按 `MsgID` 本地化
-- **状态**：未开始
+- **状态**：已实现
 
 ### T18 定时任务
 
