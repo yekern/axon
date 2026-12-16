@@ -212,19 +212,19 @@
 
 ### T19 验证码 image 模式
 
-- **行为**：`Captcha` 接口 + image 模式（base64Captcha）+ gocache Store；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`captcha/{captcha.go,image.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Captcha` 接口 + image 模式（base64Captcha，digit/char/math/audio）+ gocache Store（`cache.CacheInterface` 适配 `base64Captcha.Store`）+ 一次性原子消费（`GetAndDelete`）；assemble 装配。
+- **文件**：`captcha/{captcha.go,image.go}`、`app_captcha.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T3
 - **验收线**：`go test ./captcha -run 'TestImage|TestVerify|TestOneTime|TestAtomic'` 全绿（`GetAndDelete` 原子消费）
-- **状态**：未开始
+- **状态**：已实现
 
 ### T19b 行为验证码 behavior 模式
 
-- **行为**：behavior 模式（slide/drag/click/rotate）+ 偏移容差校验。
-- **文件**：`captcha/behavior.go`
+- **行为**：behavior 模式（go-captcha v2：slide/drag/click/rotate）+ 偏移容差校验（`tolerance`）+ 一次性原子消费（`GetAndDelete`）；内嵌 go-captcha-assets 资源；答案格式：slide `x`/`x,y`、drag `x,y`、click `x0,y0,...`、rotate 角度。
+- **文件**：`captcha/{behavior.go,behavior_test.go}`、`captcha/captcha.go`（New 分派）
 - **依赖**：T19
 - **验收线**：`go test ./captcha -run 'TestBehaviorSlide|TestBehaviorDrag|TestBehaviorClick|TestBehaviorRotate|TestBehaviorVerify'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T20 短信：接口 + 注册表 + log
 
