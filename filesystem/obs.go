@@ -23,8 +23,10 @@ type obsDriver struct {
 }
 
 func newOBS(d config.StorageDisk) (Storage, error) {
-	if m, ok := mockIfNoAK(d); ok {
+	if m, ok, err := mockIfNoAK(d); ok {
 		return m, nil
+	} else if err != nil {
+		return nil, err
 	}
 	if d.Endpoint == "" || d.Bucket == "" {
 		return nil, errors.New("obs: endpoint and bucket are required")
@@ -36,14 +38,19 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 	return &obsDriver{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
-func (o *obsDriver) Put(ctx context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {
+func (o *obsDriver) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
-	_, err := o.client.PutObject(&obs.PutObjectInput{
-		Bucket:      o.bucket,
-		Key:         key,
-		Body:        r,
-		ContentType: p.ContentType,
-	})
+	input := &obs.PutObjectInput{
+		Bucket:        o.bucket,
+		Key:           key,
+		Body:          r,
+		ContentType:   p.ContentType,
+		ContentLength: size,
+	}
+	if p.ACL != "" {
+		input.ACL = obs.AclType(p.ACL)
+	}
+	_, err := o.client.PutObject(input)
 	return normalizeOBSErr(err)
 }
 
@@ -121,12 +128,15 @@ func (o *obsDriver) Move(ctx context.Context, src, dst string) error {
 
 func (o *obsDriver) URL(_ context.Context, key string) string {
 	if o.domain != "" {
-		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + key
+		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
 	}
-	return "https://" + o.bucket + "." + o.endpoint + "/" + key
+	return "https://" + o.bucket + "." + o.endpoint + "/" + escapeKey(key)
 }
 
 func (o *obsDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	out, err := o.client.CreateSignedUrl(&obs.CreateSignedUrlInput{
 		Method:  obs.HttpMethodGet,
 		Bucket:  o.bucket,
@@ -140,6 +150,9 @@ func (o *obsDriver) SignedURL(_ context.Context, key string, ttl time.Duration) 
 }
 
 func (o *obsDriver) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	out, err := o.client.CreateSignedUrl(&obs.CreateSignedUrlInput{
 		Method:  obs.HttpMethodPut,
 		Bucket:  o.bucket,

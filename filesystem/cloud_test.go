@@ -3,12 +3,18 @@ package filesystem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yekern/axon/config"
 )
+
+// testDriverSeq makes each TestRegisterDriver run use a unique name, since the
+// registry is process-global and duplicate registration panics.
+var testDriverSeq atomic.Int64
 
 // TestOSS: no AK → memory mock walks the interface; with AK → real client
 // constructs (lazily, no connection) and URL generation is correct.
@@ -124,7 +130,7 @@ func TestKodo(t *testing.T) {
 // TestRegisterDriver verifies a framework user can inject a custom disk
 // driver and reach it through config (the registry lookup in newDisk).
 func TestRegisterDriver(t *testing.T) {
-	const name = "custom-mem"
+	name := fmt.Sprintf("custom-mem-%d", testDriverSeq.Add(1))
 	RegisterDriver(name, func(d config.StorageDisk, _ string) (Storage, error) {
 		return newMemory(d.Domain), nil
 	})
@@ -166,8 +172,14 @@ func roundTrip(t *testing.T, s Storage) {
 	if string(got) != "hello" {
 		t.Fatalf("Get = %q", got)
 	}
+	if fi, err := s.Stat(ctx, "a/b.txt"); err != nil || fi.Size != 5 {
+		t.Fatalf("Stat = %+v, %v; want size 5", fi, err)
+	}
 	if ok, err := s.Exists(ctx, "a/b.txt"); err != nil || !ok {
 		t.Fatalf("Exists = %v, %v", ok, err)
+	}
+	if u := s.URL(ctx, "a/b.txt"); u == "" {
+		t.Fatal("URL returned empty")
 	}
 	if err := s.Copy(ctx, "a/b.txt", "a/c.txt"); err != nil {
 		t.Fatalf("Copy: %v", err)

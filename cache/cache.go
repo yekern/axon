@@ -1,11 +1,12 @@
 // Package cache is the unified cache abstraction with swappable backends:
 // memory, redis (sharing the go-redis client), and ristretto (cache.md).
 // Each backend lives in its own file (memory.go / redis.go / ristretto.go),
-// mirroring the per-driver layout used by storage/queue/sms/mail.
+// mirroring the per-driver layout used by filesystem/queue/sms/mail.
 package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -52,7 +53,11 @@ func (p *provider) Register(app container.Application) error {
 	app.Container().Singleton("cache", func(c *container.Container) (CacheInterface, error) {
 		// Resolve the shared redis client (nil when redis is not configured);
 		// only backends that need it dereference it, and reject nil themselves.
-		client, _ := container.Resolve[*goredis.Client](c, "redis")
+		// A real resolution failure (not absence) must not be swallowed.
+		client, err := container.Resolve[*goredis.Client](c, "redis")
+		if err != nil && !errors.Is(err, container.ErrNotFound) {
+			return nil, fmt.Errorf("cache: resolve redis client: %w", err)
+		}
 		return New(cfg.Cache, client)
 	})
 	return nil

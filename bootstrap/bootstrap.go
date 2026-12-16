@@ -103,6 +103,9 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		if err := opts.Configure(cfg); err != nil {
 			return nil, fmt.Errorf("bootstrap: configure: %w", err)
 		}
+		// Configure may have changed app.env; re-derive the production logging
+		// preset (explicit format/output are never overwritten).
+		cfg.ApplyProductionLogPreset()
 	}
 	app.SetConfig(cfg)
 	app.SetEnv(cfg.App.Env)

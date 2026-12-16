@@ -1,6 +1,6 @@
-// Package storage provides a unified object-storage interface with pluggable
-// backends (local filesystem, S3, and the cloud drivers added by later tasks),
-// organized into named "disks" (storage.md §2).
+// Package filesystem provides a unified object-storage interface with pluggable
+// backends (local filesystem, S3, OSS, COS, OBS, Kodo), organized into named
+// "disks" (storage.md §2).
 package filesystem
 
 import (

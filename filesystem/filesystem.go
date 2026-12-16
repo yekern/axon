@@ -80,6 +80,17 @@ func (p *provider) Name() string { return "storage" }
 
 func (p *provider) Register(app container.Application) error {
 	cfg := app.Config()
+	// Production must never silently fall back to an in-memory mock for a
+	// cloud disk missing credentials — that loses data on restart.
+	if cfg.App.Env == "production" {
+		for name, d := range cfg.Storage.Disks {
+			if isCloudDriver(d.Driver) {
+				if ak, sk := diskCredentials(d); ak == "" || sk == "" {
+					return fmt.Errorf("filesystem: cloud disk %q (%s) has no credentials; production requires real credentials", name, d.Driver)
+				}
+			}
+		}
+	}
 	fs, err := New(cfg.Storage, cfg.App.URL)
 	if err != nil {
 		return err

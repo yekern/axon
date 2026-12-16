@@ -1,21 +1,51 @@
 package filesystem
 
 import (
+	"fmt"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yekern/axon/config"
 )
 
-// mockIfNoAK returns a memory fallback when a cloud disk has no credentials,
-// so local development and unit tests run without a live cloud account
-// (tasks.md T11 "无 AK 时 mock"). The second result is false when credentials
-// are present and a real driver must be constructed.
-func mockIfNoAK(d config.StorageDisk) (Storage, bool) {
-	if d.AccessKey == "" || d.SecretKey == "" {
-		return newMemory(d.Domain), true
+// isCloudDriver reports whether a driver needs cloud credentials (as opposed to
+// local/s3, whose s3 client is lazily constructed without a validity check).
+func isCloudDriver(driver string) bool {
+	switch driver {
+	case "oss", "cos", "obs", "kodo":
+		return true
 	}
-	return nil, false
+	return false
+}
+
+// diskCredentials normalizes a disk's access credentials. COS documents
+// secret_id/secret_key; everything else uses access_key/secret_key. COS falls
+// back to access_key when secret_id is empty.
+func diskCredentials(d config.StorageDisk) (ak, sk string) {
+	ak = d.AccessKey
+	if d.Driver == "cos" && ak == "" {
+		ak = d.SecretID
+	}
+	return ak, d.SecretKey
+}
+
+// mockIfNoAK returns a process-local memory fallback for a cloud disk with no
+// credentials at all (tasks.md T11 "无 AK 时 mock"), so local development and
+// unit tests run without a live cloud account. A partially configured disk
+// (exactly one credential) is a configuration error, not a mock. Production is
+// guarded separately in the storage provider.
+func mockIfNoAK(d config.StorageDisk) (Storage, bool, error) {
+	ak, sk := diskCredentials(d)
+	switch {
+	case ak == "" && sk == "":
+		return newMemory(d.Domain), true, nil
+	case ak == "" || sk == "":
+		return nil, false, fmt.Errorf("filesystem: %s requires both access_key and secret_key", d.Driver)
+	default:
+		return nil, false, nil
+	}
 }
 
 // parseIntHeader parses a Content-Length-style header value, returning 0 on
@@ -36,10 +66,39 @@ func parseLastModified(v string) time.Time {
 }
 
 // headerVal returns the first value of a map[string][]string header map (OBS
-// BaseModel.ResponseHeaders).
+// BaseModel.ResponseHeaders). The lookup is case-insensitive because OBS
+// lowercases its header keys.
 func headerVal(h map[string][]string, key string) string {
 	if v := h[key]; len(v) > 0 {
 		return v[0]
 	}
+	for k, v := range h {
+		if strings.EqualFold(k, key) && len(v) > 0 {
+			return v[0]
+		}
+	}
 	return ""
+}
+
+// escapeKey path-escapes each segment of a key while preserving "/" separators,
+// so a key containing "?", "#", "%", or spaces cannot inject a query string or
+// fragment into a generated public URL.
+func escapeKey(key string) string {
+	parts := strings.Split(key, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
+// maxSignedTTL bounds presigned URL lifetimes to at most 7 days.
+const maxSignedTTL = 7 * 24 * time.Hour
+
+// validateTTL rejects non-positive or overly long presign TTLs before any SDK
+// signer converts them (avoiding truncation/overflow and unlimited lifetimes).
+func validateTTL(ttl time.Duration) error {
+	if ttl <= 0 || ttl > maxSignedTTL {
+		return fmt.Errorf("filesystem: presign ttl must be within (0, 7 days], got %s", ttl)
+	}
+	return nil
 }

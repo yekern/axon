@@ -14,7 +14,7 @@ Go 的 import 是单向 DAG，本文所有设计都遵守这条依赖链（上�
 ```
 support/                共享值类型：Identity、ContextKey 常量（零依赖）
    ↑
-config/ logger/ database/ redis/ cache/ crypt/ auth/ i18n/ session/ validate/ http/ httpclient/ storage/ queue/ event/ sms/ mail/ notification/ captcha/ cron/ websocket/ view/ vite/ tracing/ lock/ factory/ seed/   叶子能力包（import support + 三方库；不 import router）
+config/ logger/ database/ redis/ cache/ crypt/ auth/ i18n/ session/ validate/ http/ httpclient/ filesystem/ queue/ event/ sms/ mail/ notification/ captcha/ cron/ websocket/ view/ vite/ tracing/ lock/ factory/ seed/   叶子能力包（import support + 三方库；不 import router）
    ↑
 router/                 Context + Route + Router + HandlerFunc/MiddlewareFunc + URLGenerator（import gin + support + 部分叶子包）
    ↑

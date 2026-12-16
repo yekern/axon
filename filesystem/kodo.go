@@ -27,8 +27,10 @@ type kodoDriver struct {
 }
 
 func newKodo(d config.StorageDisk) (Storage, error) {
-	if m, ok := mockIfNoAK(d); ok {
+	if m, ok, err := mockIfNoAK(d); ok {
 		return m, nil
+	} else if err != nil {
+		return nil, err
 	}
 	if d.Bucket == "" {
 		return nil, errors.New("kodo: bucket is required")
@@ -41,7 +43,7 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 		manager:  storage.NewBucketManager(mac, cfg),
 		uploader: storage.NewFormUploader(cfg),
 		bucket:   d.Bucket,
-		domain:   d.Domain,
+		domain:   normalizeDomain(d.Domain),
 	}, nil
 }
 
@@ -111,19 +113,33 @@ func (k *kodoDriver) Stat(_ context.Context, key string) (FileInfo, error) {
 }
 
 func (k *kodoDriver) List(_ context.Context, prefix string, limit int) ([]FileInfo, error) {
-	entries, _, _, _, err := k.manager.ListFiles(k.bucket, prefix, "", "", limit)
-	if err != nil {
-		return nil, err
+	var out []FileInfo
+	marker := ""
+	for {
+		pageLimit := 1000 // Kodo caps a page at [1,1000]
+		if limit > 0 && limit < pageLimit {
+			pageLimit = limit
+		}
+		entries, _, nextMarker, hasNext, err := k.manager.ListFiles(k.bucket, prefix, "", marker, pageLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			out = append(out, FileInfo{
+				Key:          e.Key,
+				ETag:         e.Hash,
+				ContentType:  e.MimeType,
+				Size:         e.Fsize,
+				LastModified: kodoTime(e.PutTime),
+			})
+		}
+		if !hasNext || nextMarker == "" || (limit > 0 && len(out) >= limit) {
+			break
+		}
+		marker = nextMarker
 	}
-	out := make([]FileInfo, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, FileInfo{
-			Key:          e.Key,
-			ETag:         e.Hash,
-			ContentType:  e.MimeType,
-			Size:         e.Fsize,
-			LastModified: kodoTime(e.PutTime),
-		})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -140,10 +156,13 @@ func (k *kodoDriver) URL(_ context.Context, key string) string {
 	if k.domain == "" {
 		return ""
 	}
-	return "https://" + strings.TrimSuffix(k.domain, "/") + "/" + key
+	return "https://" + k.domain + "/" + escapeKey(key)
 }
 
 func (k *kodoDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	if k.domain == "" {
 		return "", errors.New("kodo: domain is required to sign URLs")
 	}
@@ -155,11 +174,16 @@ func (k *kodoDriver) UploadURL(context.Context, string, time.Duration) (string, 
 	return "", ErrUnsupported
 }
 
-// kodoTime converts Kodo's PutTime (100ns units; the low 7 bits are dropped to
-// get a Unix second) to a time.Time.
+// normalizeDomain strips any scheme and trailing slash so URL/Get/SignedURL
+// prepend https:// exactly once (Kodo's MakePrivateURL wants a bare domain).
+func normalizeDomain(domain string) string {
+	domain = strings.TrimSuffix(domain, "/")
+	domain = strings.TrimPrefix(domain, "https://")
+	domain = strings.TrimPrefix(domain, "http://")
+	return domain
+}
+
+// kodoTime converts Kodo's PutTime (100ns units) to a time.Time via the SDK.
 func kodoTime(putTime int64) time.Time {
-	if putTime == 0 {
-		return time.Time{}
-	}
-	return time.Unix(putTime>>7, 0)
+	return storage.ParsePutTime(putTime)
 }

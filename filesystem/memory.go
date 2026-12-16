@@ -122,7 +122,7 @@ func (m *memory) URL(_ context.Context, key string) string {
 	if m.domain == "" {
 		return ""
 	}
-	return "https://" + strings.TrimSuffix(m.domain, "/") + "/" + key
+	return "https://" + strings.TrimSuffix(m.domain, "/") + "/" + escapeKey(key)
 }
 
 func (m *memory) SignedURL(context.Context, string, time.Duration) (string, error) {

@@ -24,8 +24,10 @@ type cosDriver struct {
 }
 
 func newCOS(d config.StorageDisk) (Storage, error) {
-	if m, ok := mockIfNoAK(d); ok {
+	if m, ok, err := mockIfNoAK(d); ok {
 		return m, nil
+	} else if err != nil {
+		return nil, err
 	}
 	if d.Bucket == "" || d.Region == "" {
 		return nil, errors.New("cos: bucket and region are required")
@@ -36,20 +38,25 @@ func newCOS(d config.StorageDisk) (Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cos: %w", err)
 	}
+	ak, sk := diskCredentials(d) // secret_id with access_key fallback
 	client := cos.NewClient(&cos.BaseURL{BucketURL: u}, &http.Client{
 		Transport: &cos.AuthorizationTransport{
-			SecretID:  d.AccessKey,
-			SecretKey: d.SecretKey,
+			SecretID:  ak,
+			SecretKey: sk,
 		},
 	})
-	return &cosDriver{client: client, bucketURL: host, ak: d.AccessKey, sk: d.SecretKey, domain: d.Domain}, nil
+	return &cosDriver{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain}, nil
 }
 
-func (c *cosDriver) Put(ctx context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {
+func (c *cosDriver) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
-	var o *cos.ObjectPutOptions
-	if p.ContentType != "" {
-		o = &cos.ObjectPutOptions{ObjectPutHeaderOptions: &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}}
+	h := &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}
+	if size >= 0 {
+		h.ContentLength = size
+	}
+	o := &cos.ObjectPutOptions{ObjectPutHeaderOptions: h}
+	if p.ACL != "" {
+		o.ACLHeaderOptions = &cos.ACLHeaderOptions{XCosACL: p.ACL}
 	}
 	_, err := c.client.Object.Put(ctx, key, r, o)
 	return normalizeCOSErr(err)
@@ -106,7 +113,7 @@ func (c *cosDriver) List(ctx context.Context, prefix string, limit int) ([]FileI
 }
 
 func (c *cosDriver) Copy(ctx context.Context, src, dst string) error {
-	srcURL := c.bucketURL + "/" + src
+	srcURL := c.bucketURL + "/" + escapeKey(src)
 	_, _, err := c.client.Object.Copy(ctx, dst, srcURL, nil)
 	return normalizeCOSErr(err)
 }
@@ -120,12 +127,15 @@ func (c *cosDriver) Move(ctx context.Context, src, dst string) error {
 
 func (c *cosDriver) URL(_ context.Context, key string) string {
 	if c.domain != "" {
-		return "https://" + strings.TrimSuffix(c.domain, "/") + "/" + key
+		return "https://" + strings.TrimSuffix(c.domain, "/") + "/" + escapeKey(key)
 	}
-	return "https://" + c.bucketURL + "/" + key
+	return "https://" + c.bucketURL + "/" + escapeKey(key)
 }
 
 func (c *cosDriver) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	u, err := c.client.Object.GetPresignedURL(ctx, http.MethodGet, key, c.ak, c.sk, ttl, nil)
 	if err != nil {
 		return "", err
@@ -134,6 +144,9 @@ func (c *cosDriver) SignedURL(ctx context.Context, key string, ttl time.Duration
 }
 
 func (c *cosDriver) UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	u, err := c.client.Object.GetPresignedURL(ctx, http.MethodPut, key, c.ak, c.sk, ttl, nil)
 	if err != nil {
 		return "", err

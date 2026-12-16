@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,6 +76,13 @@ func TestPathTraversal(t *testing.T) {
 	if err := l.Put(ctx, "ok.txt", strings.NewReader("x"), 1); err != nil {
 		t.Fatalf("Put(ok.txt): %v", err)
 	}
+
+	// List must reject traversal prefixes too (not just Put/Get).
+	for _, prefix := range []string{"../", "../../etc", ".."} {
+		if _, err := l.List(ctx, prefix, 0); err == nil {
+			t.Fatalf("List(%q) succeeded, want traversal error", prefix)
+		}
+	}
 }
 
 func TestDiskSwitch(t *testing.T) {
@@ -139,9 +147,9 @@ func TestURL(t *testing.T) {
 func TestSignedURL(t *testing.T) {
 	// PresignedGetObject issues one bucket-location lookup before computing the
 	// signature locally; mock only that call.
-	var locationCalled bool
+	var locationCalled atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		locationCalled = true
+		locationCalled.Store(true)
 		w.Header().Set("Content-Type", "application/xml")
 		w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></LocationConstraint>`))
 	}))
@@ -159,7 +167,7 @@ func TestSignedURL(t *testing.T) {
 	if !strings.Contains(u, "X-Amz-Signature") || !strings.Contains(u, "X-Amz-Credential") {
 		t.Fatalf("SignedURL = %q, missing signature params", u)
 	}
-	if !locationCalled {
+	if !locationCalled.Load() {
 		t.Fatal("expected a bucket-location lookup before signing")
 	}
 

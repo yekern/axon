@@ -55,7 +55,7 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 
 要点：
 
-- **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`Singleton("filesystem", …)` 进容器；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
+- **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`Instance("filesystem", fs)` 进容器；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
 - **路径安全**：`local` 驱动 `Put/Get` 前对 key 做 `path.Clean` 并校验结果仍落在固定目录 `./storage` 内，拒绝 `..` 越界与绝对路径逃逸。
 - **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；本地/S3 无法直传时返回 `ErrUnsupported`，由调用方降级为「服务端中转上传」。
 - **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。
@@ -90,7 +90,7 @@ default = "local"
 
 [storage.disks.local]
 driver = "local"
-path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage（serve 自动挂静态路由）
+path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage（URL 由 local 驱动生成，静态路由由业务自挂或反向代理提供）
 
 [storage.disks.s3]
 driver = "s3"
@@ -112,5 +112,5 @@ domain = ""                     # 可选：自定义绑定域名/CDN
 
 ## 5. 任务
 
-- T10 文件存储：`Storage` 接口 + `Filesystem` 多盘 + local/s3 驱动，验收 `go test ./storage -run 'TestLocal|TestS3'`
+- T10 文件存储：`Storage` 接口 + `Filesystem` 多盘 + local/s3 驱动，验收 `go test ./filesystem -run 'TestLocal|TestS3'`
 - T11 云存储驱动：oss/cos/obs/kodo 四驱动，验收各驱动用对应云 AK 做一次 Put/Get/Delete 往返（无 AK 则单测 mock 走接口）

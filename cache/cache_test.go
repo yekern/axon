@@ -3,6 +3,8 @@ package cache_test
 import (
 	"context"
 	"encoding/gob"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,9 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 )
+
+// testCacheSeq makes each TestRegisterCache run use a unique backend name.
+var testCacheSeq atomic.Int64
 
 // payload is the roundtrip fixture; registered for gob (redis backend).
 type payload struct {
@@ -70,7 +75,7 @@ func TestUnsupportedDriver(t *testing.T) {
 // TestRegisterCache verifies a framework user can inject a custom backend and
 // reach it through config (the registry lookup in New).
 func TestRegisterCache(t *testing.T) {
-	const name = "custom-mem"
+	name := fmt.Sprintf("custom-mem-%d", testCacheSeq.Add(1))
 	cache.RegisterCache(name, func(cfg config.CacheConfig, _ *goredis.Client) (cache.CacheInterface, error) {
 		return cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: cfg.DefaultTTL}, nil)
 	})

@@ -42,6 +42,12 @@ type Config struct {
 	Csrf       CsrfConfig       `mapstructure:"csrf"`
 	Cors       CorsConfig       `mapstructure:"cors"`
 	RateLimit  RateLimitConfig  `mapstructure:"ratelimit"`
+
+	// unexported: whether log.format/output were set explicitly in the file or
+	// env, recorded at Load so bootstrap can re-apply the production preset
+	// after Options.Configure may have changed app.env.
+	logFormatExplicit bool
+	logOutputExplicit bool
 }
 
 // Load builds the configuration from code defaults → a TOML file → AXON_*
@@ -78,15 +84,30 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: decode: %w", err)
 	}
 
-	// Production logging preset (logger.md): json → file with rotation, unless
-	// the operator explicitly set format/output in the config file or env.
-	if cfg.App.Env == "production" {
-		if !v.InConfig("log.format") && os.Getenv("AXON_LOG_FORMAT") == "" {
-			cfg.Log.Format = "json"
-		}
-		if !v.InConfig("log.output") && os.Getenv("AXON_LOG_OUTPUT") == "" {
-			cfg.Log.Output = "file"
-		}
-	}
+	// Record whether log.format/output were explicit, so the production preset
+	// can be re-applied (without clobbering explicit values) after a later
+	// Options.Configure might change app.env.
+	cfg.logFormatExplicit = v.InConfig("log.format") || os.Getenv("AXON_LOG_FORMAT") != ""
+	cfg.logOutputExplicit = v.InConfig("log.output") || os.Getenv("AXON_LOG_OUTPUT") != ""
+	cfg.applyProductionLogPreset()
 	return &cfg, nil
+}
+
+// ApplyProductionLogPreset re-derives the production logging preset (logger.md:
+// json → file with rotation) after Options.Configure may have changed app.env.
+// Explicitly set format/output are never overwritten.
+func (c *Config) ApplyProductionLogPreset() {
+	c.applyProductionLogPreset()
+}
+
+func (c *Config) applyProductionLogPreset() {
+	if c.App.Env != "production" {
+		return
+	}
+	if !c.logFormatExplicit {
+		c.Log.Format = "json"
+	}
+	if !c.logOutputExplicit {
+		c.Log.Output = "file"
+	}
 }

@@ -123,24 +123,18 @@ func (l *local) Stat(_ context.Context, key string) (FileInfo, error) {
 }
 
 func (l *local) List(_ context.Context, prefix string, limit int) ([]FileInfo, error) {
+	// Reject a prefix that would escape the root (same rules as resolve, but
+	// a prefix may be empty and need not name an existing object).
+	if prefix != "" {
+		clean := filepath.Clean(prefix)
+		if clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("storage: path traversal in prefix %q", prefix)
+		}
+	}
 	var out []FileInfo
-	root := filepath.Join(l.dir, prefix)
-	info, err := os.Stat(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	if !info.IsDir() {
-		// A prefix pointing at a single file: return it alone.
-		fi, err := l.Stat(context.Background(), prefix)
-		if err != nil {
-			return nil, err
-		}
-		return []FileInfo{fi}, nil
-	}
-	err = filepath.Walk(root, func(p string, fi os.FileInfo, werr error) error {
+	// Walk the whole root and filter by string prefix (matching every other
+	// driver's semantics), not by treating prefix as a directory path.
+	err := filepath.Walk(l.dir, func(p string, fi os.FileInfo, werr error) error {
 		if werr != nil {
 			return werr
 		}
@@ -151,13 +145,20 @@ func (l *local) List(_ context.Context, prefix string, limit int) ([]FileInfo, e
 		if err != nil {
 			return err
 		}
-		out = append(out, FileInfo{Key: filepath.ToSlash(rel), Size: fi.Size(), LastModified: fi.ModTime()})
+		key := filepath.ToSlash(rel)
+		if !strings.HasPrefix(key, prefix) {
+			return nil
+		}
+		out = append(out, FileInfo{Key: key, Size: fi.Size(), LastModified: fi.ModTime()})
 		if limit > 0 && len(out) >= limit {
 			return filepath.SkipAll
 		}
 		return nil
 	})
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
@@ -175,6 +176,9 @@ func (l *local) Copy(ctx context.Context, src, dst string) error {
 	d, err := l.resolve(dst)
 	if err != nil {
 		return err
+	}
+	if s == d {
+		return nil // copying an object onto itself is a no-op
 	}
 	if err := os.MkdirAll(filepath.Dir(d), 0o755); err != nil {
 		return err
@@ -221,7 +225,7 @@ func (l *local) Move(_ context.Context, src, dst string) error {
 }
 
 func (l *local) URL(_ context.Context, key string) string {
-	return l.baseURL + l.path + "/" + key
+	return l.baseURL + l.path + "/" + escapeKey(key)
 }
 
 func (l *local) SignedURL(context.Context, string, time.Duration) (string, error) {

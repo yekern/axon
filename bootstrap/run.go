@@ -30,8 +30,10 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 		SilenceErrors: true,
 	}
 
-	var configPath string
-	root.PersistentFlags().StringVar(&configPath, "config", "", "config file path (default ./config.toml)")
+	// Seed the flag from Options.ConfigPath so the documented default is
+	// preserved when --config is omitted; the flag still wins when supplied.
+	configPath := opts.ConfigPath
+	root.PersistentFlags().StringVar(&configPath, "config", configPath, "config file path (default ./config.toml)")
 
 	var once sync.Once
 	var app *axon.Application

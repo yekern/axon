@@ -22,8 +22,10 @@ type ossDriver struct {
 }
 
 func newOSS(d config.StorageDisk) (Storage, error) {
-	if m, ok := mockIfNoAK(d); ok {
+	if m, ok, err := mockIfNoAK(d); ok {
 		return m, nil
+	} else if err != nil {
+		return nil, err
 	}
 	if d.Endpoint == "" || d.Bucket == "" {
 		return nil, errors.New("oss: endpoint and bucket are required")
@@ -39,11 +41,17 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	return &ossDriver{bucket: b, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
 }
 
-func (o *ossDriver) Put(_ context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {
+func (o *ossDriver) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
 	var oo []oss.Option
 	if p.ContentType != "" {
 		oo = append(oo, oss.ContentType(p.ContentType))
+	}
+	if p.ACL != "" {
+		oo = append(oo, oss.ObjectACL(oss.ACLType(p.ACL)))
+	}
+	if size >= 0 {
+		oo = append(oo, oss.ContentLength(size))
 	}
 	return o.bucket.PutObject(key, r, oo...)
 }
@@ -57,7 +65,7 @@ func (o *ossDriver) Get(_ context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (o *ossDriver) Delete(_ context.Context, key string) error {
-	return o.bucket.DeleteObject(key)
+	return normalizeOSSNotFound(o.bucket.DeleteObject(key))
 }
 
 func (o *ossDriver) Exists(ctx context.Context, key string) (bool, error) {
@@ -84,20 +92,38 @@ func (o *ossDriver) Stat(_ context.Context, key string) (FileInfo, error) {
 }
 
 func (o *ossDriver) List(_ context.Context, prefix string, limit int) ([]FileInfo, error) {
-	res, err := o.bucket.ListObjects(oss.Prefix(prefix), oss.MaxKeys(limit))
-	if err != nil {
-		return nil, err
+	var out []FileInfo
+	marker := ""
+	for {
+		var opts []oss.Option
+		opts = append(opts, oss.Prefix(prefix))
+		if limit > 0 {
+			opts = append(opts, oss.MaxKeys(limit))
+		}
+		if marker != "" {
+			opts = append(opts, oss.Marker(marker))
+		}
+		res, err := o.bucket.ListObjects(opts...)
+		if err != nil {
+			return nil, normalizeOSSNotFound(err)
+		}
+		for _, obj := range res.Objects {
+			out = append(out, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: obj.LastModified})
+		}
+		if !res.IsTruncated || res.NextMarker == "" || (limit > 0 && len(out) >= limit) {
+			break
+		}
+		marker = res.NextMarker
 	}
-	out := make([]FileInfo, 0, len(res.Objects))
-	for _, obj := range res.Objects {
-		out = append(out, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: obj.LastModified})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
 
 func (o *ossDriver) Copy(_ context.Context, src, dst string) error {
 	_, err := o.bucket.CopyObject(src, dst)
-	return err
+	return normalizeOSSNotFound(err)
 }
 
 func (o *ossDriver) Move(ctx context.Context, src, dst string) error {
@@ -109,16 +135,22 @@ func (o *ossDriver) Move(ctx context.Context, src, dst string) error {
 
 func (o *ossDriver) URL(_ context.Context, key string) string {
 	if o.domain != "" {
-		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + key
+		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
 	}
-	return "https://" + o.bucket.BucketName + "." + o.endpoint + "/" + key
+	return "https://" + o.bucket.BucketName + "." + o.endpoint + "/" + escapeKey(key)
 }
 
 func (o *ossDriver) SignedURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	return o.bucket.SignURL(key, oss.HTTPGet, int64(ttl.Seconds()))
 }
 
 func (o *ossDriver) UploadURL(_ context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	return o.bucket.SignURL(key, oss.HTTPPut, int64(ttl.Seconds()))
 }
 

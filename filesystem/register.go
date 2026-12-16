@@ -25,7 +25,7 @@ func RegisterDriver(name string, f DriverFactory) {
 	driverRegistry.Lock()
 	defer driverRegistry.Unlock()
 	if _, dup := driverRegistry.m[name]; dup {
-		panic("storage: driver " + name + " already registered")
+		panic("filesystem: driver " + name + " already registered")
 	}
 	driverRegistry.m[name] = f
 }

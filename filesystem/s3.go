@@ -34,6 +34,7 @@ func newS3(d config.StorageDisk) (*s3, error) {
 	client, err := minio.New(d.Endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(d.AccessKey, d.SecretKey, ""),
 		Secure: d.UseSSL,
+		Region: d.Region,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
@@ -55,6 +56,12 @@ func (s *s3) Put(ctx context.Context, key string, r io.Reader, size int64, opts 
 func (s *s3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
+		return nil, normalizeS3Err(err)
+	}
+	// GetObject is lazy — the request fires on first read. Stat first so a
+	// missing key surfaces as ErrNotFound here, not a deferred read error.
+	if _, err := obj.Stat(); err != nil {
+		obj.Close()
 		return nil, normalizeS3Err(err)
 	}
 	return obj, nil
@@ -90,8 +97,13 @@ func (s *s3) Stat(ctx context.Context, key string) (FileInfo, error) {
 }
 
 func (s *s3) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
+	// Cancelable child context: an early break (limit reached) must stop the
+	// producer goroutine instead of leaving it blocked on a send.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var out []FileInfo
-	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix}) {
+	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
 		if obj.Err != nil {
 			return nil, normalizeS3Err(obj.Err)
 		}
@@ -126,14 +138,14 @@ func (s *s3) Move(ctx context.Context, src, dst string) error {
 
 func (s *s3) URL(_ context.Context, key string) string {
 	if s.domain != "" {
-		return "https://" + strings.TrimSuffix(s.domain, "/") + "/" + key
+		return "https://" + strings.TrimSuffix(s.domain, "/") + "/" + escapeKey(key)
 	}
 	// Path-style default (MinIO). AWS users should set `domain` for the
 	// virtual-hosted/CDN form.
 	client := s.client
 	endpoint := client.EndpointURL()
 	scheme := endpoint.Scheme
-	return fmt.Sprintf("%s://%s/%s/%s", scheme, endpoint.Host, s.bucket, key)
+	return fmt.Sprintf("%s://%s/%s/%s", scheme, endpoint.Host, s.bucket, escapeKey(key))
 }
 
 func (s *s3) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
