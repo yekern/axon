@@ -23,12 +23,12 @@ import (
 // bootstrap constructs them in dependency order and calls the matching setter.
 // This is the Laravel-for-Go model — flat assembly, no service container.
 type Application struct {
-	name      string
-	version   string
-	env       string
-	cfg       *config.Config
-	logger    *zap.Logger
-	router    *router.Router
+	name    string
+	version string
+	env     string
+	cfg     *config.Config
+	logger  *zap.Logger
+	router  *router.Router
 
 	db         *database.Manager
 	cache      cache.CacheInterface
@@ -38,7 +38,6 @@ type Application struct {
 	filesystem *filesystem.Filesystem
 	queue      queue.Queue
 	events     *event.Dispatcher
-
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability
