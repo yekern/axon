@@ -142,7 +142,7 @@
 - **文件**：`scaffold/templates/make/`、`cmd/make.go`
 - **依赖**：T9
 - **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
-- **状态**：未开始
+- **状态**：已实现
 
 ## 阶段 4 · 能力模块（各自 Provider 追加 builtins.go）
 

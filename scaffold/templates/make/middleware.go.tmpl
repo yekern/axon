@@ -1,0 +1,12 @@
+package middleware
+
+import (
+	"github.com/yekern/axon/router"
+)
+
+// {{.TypeName}} 是业务中间件。
+func {{.TypeName}}() router.MiddlewareFunc {
+	return func(c *router.Context) {
+		c.Next()
+	}
+}

@@ -1,0 +1,17 @@
+package providers
+
+import (
+	"github.com/yekern/axon/container"
+)
+
+// {{.TypeName}}Provider 是业务 Provider（两阶段 Register/Boot）。
+type {{.TypeName}}Provider struct{}
+
+// Name 返回 Provider 名称。
+func ({{.TypeName}}Provider) Name() string { return "{{.FileName}}" }
+
+// Register 绑定服务（不解析）。
+func ({{.TypeName}}Provider) Register(app container.Application) error { return nil }
+
+// Boot 解析并装配依赖。
+func ({{.TypeName}}Provider) Boot(app container.Application) error { return nil }

@@ -1,0 +1,20 @@
+package handlers
+
+import (
+	"github.com/yekern/axon/router"
+)
+
+// {{.TypeName}}Handler 处理 {{.TypeName}} 相关请求。
+type {{.TypeName}}Handler struct {
+	// TODO: 注入 service
+}
+
+// New{{.TypeName}}Handler 构造 {{.TypeName}}Handler。
+func New{{.TypeName}}Handler() *{{.TypeName}}Handler {
+	return &{{.TypeName}}Handler{}
+}
+
+// Index 示例处理器。
+func (h *{{.TypeName}}Handler) Index(c *router.Context) {
+	c.Success(nil)
+}

@@ -7,6 +7,7 @@ package scaffold
 import (
 	"embed"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"os"
 	"path"
@@ -74,6 +75,9 @@ func Generate(dir, module, appName string) error {
 			return err
 		}
 		if d.IsDir() {
+			if p == "templates/make" {
+				return fs.SkipDir // make templates are consumed by Make, not Generate
+			}
 			return nil
 		}
 		rel := strings.TrimPrefix(p, "templates/")
@@ -88,7 +92,7 @@ func Generate(dir, module, appName string) error {
 	})
 }
 
-func render(src, dst string, data templateData) error {
+func render(src, dst string, data any) error {
 	b, err := templatesFS.ReadFile(src)
 	if err != nil {
 		return err
@@ -104,9 +108,28 @@ func render(src, dst string, data templateData) error {
 	if createErr != nil {
 		return createErr
 	}
-	defer f.Close()
 	if err := tmpl.Execute(f, data); err != nil {
+		f.Close()
 		return fmt.Errorf("scaffold: render %s: %w", src, err)
 	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(dst, ".go") {
+		return gofmtFile(dst)
+	}
 	return nil
+}
+
+// gofmtFile formats a generated .go file in place.
+func gofmtFile(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	out, err := format.Source(b)
+	if err != nil {
+		return fmt.Errorf("scaffold: gofmt %s: %w", path, err)
+	}
+	return os.WriteFile(path, out, 0o644)
 }
