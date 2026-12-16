@@ -1,0 +1,149 @@
+package database
+
+import (
+	"context"
+
+	"gorm.io/gorm"
+)
+
+// Repository is the generic CRUD base over a gorm connection. It wraps only
+// high-frequency boilerplate (CRUD, pagination, soft delete, transactions);
+// it is deliberately NOT a re-implementation of the gorm DSL — join/group/
+// subquery/advanced where fall back to DB() (database.md §2.3).
+type Repository[T any] struct {
+	db *gorm.DB
+}
+
+// NewRepository wraps a gorm connection.
+func NewRepository[T any](db *gorm.DB) *Repository[T] {
+	return &Repository[T]{db: db}
+}
+
+// Create inserts v (hooks run, ID/timestamps populated).
+func (r *Repository[T]) Create(ctx context.Context, v *T) error {
+	return r.db.WithContext(ctx).Create(v).Error
+}
+
+// First loads the first matching record into dest. conds follow gorm
+// semantics: (query, args…), a map, or a primary-key value.
+func (r *Repository[T]) First(ctx context.Context, dest *T, conds ...any) error {
+	return r.db.WithContext(ctx).First(dest, conds...).Error
+}
+
+// FirstByID loads the record with primary key id into dest.
+func (r *Repository[T]) FirstByID(ctx context.Context, id any, dest *T) error {
+	return r.db.WithContext(ctx).First(dest, id).Error
+}
+
+// Find loads all matching records into dest (dest is a *[]T).
+func (r *Repository[T]) Find(ctx context.Context, dest *[]T, conds ...any) error {
+	return r.db.WithContext(ctx).Find(dest, conds...).Error
+}
+
+// Count returns the number of records matching conds.
+func (r *Repository[T]) Count(ctx context.Context, conds ...any) (int64, error) {
+	var n int64
+	db := r.db.WithContext(ctx).Model(new(T))
+	if len(conds) > 0 {
+		// gorm.Where has a required query arg; split the slice so the first
+		// element is guaranteed present.
+		db = db.Where(conds[0], conds[1:]...)
+	}
+	return n, db.Count(&n).Error
+}
+
+// Update saves all fields of v by primary key.
+func (r *Repository[T]) Update(ctx context.Context, v *T) error {
+	return r.db.WithContext(ctx).Save(v).Error
+}
+
+// Delete soft-deletes v (sets DeletedAt). Use ForceDelete for a hard delete.
+func (r *Repository[T]) Delete(ctx context.Context, v *T) error {
+	return r.db.WithContext(ctx).Delete(v).Error
+}
+
+// Restore clears the soft-delete marker on the record with primary key id.
+func (r *Repository[T]) Restore(ctx context.Context, id any) error {
+	return r.db.WithContext(ctx).Unscoped().
+		Model(new(T)).Where("id = ?", id).
+		UpdateColumn("deleted_at", gorm.DeletedAt{}).Error
+}
+
+// ForceDelete hard-deletes the record with primary key id, bypassing soft delete.
+func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error {
+	return r.db.WithContext(ctx).Unscoped().Delete(new(T), id).Error
+}
+
+// Query filters a List call. Where is equal-filter (AND); Like is LIKE
+// '%v%' (AND). WithTrashed includes soft-deleted records.
+type Query struct {
+	Page        int
+	PageSize    int
+	Where       map[string]any
+	Like        map[string]string
+	Order       string
+	Preload     []string
+	WithTrashed bool
+}
+
+// ListResult is a page of records plus the total count.
+type ListResult[T any] struct {
+	Items    []T
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// List applies q's filters and returns a page. Page defaults to 1, PageSize to
+// 20 (aligned with core-architecture §5.1). Items is a non-nil empty slice.
+func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], error) {
+	page, size := q.Page, q.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+
+	db := r.db.WithContext(ctx).Model(new(T))
+	if q.WithTrashed {
+		db = db.Unscoped()
+	}
+	for col, v := range q.Where {
+		db = db.Where(col+" = ?", v)
+	}
+	for col, v := range q.Like {
+		db = db.Where(col+" LIKE ?", "%"+v+"%")
+	}
+	if q.Order != "" {
+		db = db.Order(q.Order)
+	}
+	for _, p := range q.Preload {
+		db = db.Preload(p)
+	}
+
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	items := make([]T, 0)
+	if err := db.Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return &ListResult[T]{Items: items, Total: total, Page: page, PageSize: size}, nil
+}
+
+// Tx runs fn inside a transaction; fn receives a Repository bound to the tx.
+// Returning an error rolls back; nil commits.
+func (r *Repository[T]) Tx(ctx context.Context, fn func(tx *Repository[T]) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&Repository[T]{db: tx})
+	})
+}
+
+// DB returns the underlying gorm connection (escape hatch for joins, groups,
+// subqueries and other queries Repository does not wrap).
+func (r *Repository[T]) DB() *gorm.DB {
+	return r.db
+}

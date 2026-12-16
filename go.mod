@@ -4,8 +4,10 @@ go 1.27.3
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
+	github.com/bwmarrin/snowflake v0.3.0
 	github.com/dgraph-io/ristretto v0.2.0
 	github.com/gin-gonic/gin v1.12.0
+	github.com/google/uuid v1.6.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/viper v1.21.0
 	go.uber.org/zap v1.28.0

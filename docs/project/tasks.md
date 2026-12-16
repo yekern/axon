@@ -66,7 +66,7 @@
 - **文件**：`database/manager.go`
 - **依赖**：T3
 - **验收线**：`go test ./database -run 'TestManager|TestMultiConn'` 全绿；两个命名连接各自建连、`DB("reporting")` 命中对应库、`Names()` 返回全部连接名
-- **状态**：未开始
+- **状态**：已实现
 
 ### T29 gorm 二次封装（Model + Repository）
 
@@ -74,7 +74,7 @@
 - **文件**：`database/{model.go,repository.go}`
 - **依赖**：T3
 - **验收线**：`go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTx|TestSnowflake|TestAuto|TestUUIDModel'` 全绿；软删后 `Find` 查不到、`Unscoped` 查得到、`Restore` 恢复
-- **状态**：未开始
+- **状态**：已实现
 
 ## 阶段 2 · HTTP 骨架
 
