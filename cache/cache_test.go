@@ -202,3 +202,97 @@ func exerciseCache(t *testing.T, c cache.CacheInterface) {
 		t.Fatal("expected keys gone after Clear")
 	}
 }
+
+func TestAtomicLockStore(t *testing.T) {
+	type backend struct {
+		cache   cache.CacheInterface
+		advance func(time.Duration) // miniredis TTL uses a virtual clock
+	}
+	backends := map[string]func(t *testing.T, defaultTTL time.Duration) backend{
+		"memory": func(t *testing.T, defaultTTL time.Duration) backend {
+			c, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: defaultTTL}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return backend{cache: c, advance: time.Sleep}
+		},
+		"redis": func(t *testing.T, defaultTTL time.Duration) backend {
+			mr := miniredis.RunT(t)
+			client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { client.Close() })
+			c, err := cache.New(config.CacheConfig{Driver: "redis", DefaultTTL: defaultTTL}, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return backend{cache: c, advance: mr.FastForward}
+		},
+		"ristretto": func(t *testing.T, defaultTTL time.Duration) backend {
+			c, err := cache.New(config.CacheConfig{Driver: "ristretto", DefaultTTL: defaultTTL}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return backend{cache: c, advance: time.Sleep}
+		},
+	}
+	for name, mk := range backends {
+		t.Run(name, func(t *testing.T) {
+			b := mk(t, time.Minute)
+			ls, ok := b.cache.(cache.AtomicLockStore)
+			if !ok {
+				t.Fatal("built-in backend must implement AtomicLockStore")
+			}
+			ctx := context.Background()
+			if acquired, err := ls.SetNX(ctx, "lock", "a", time.Minute); err != nil || !acquired {
+				t.Fatalf("SetNX = %v, %v", acquired, err)
+			}
+			if acquired, err := ls.SetNX(ctx, "lock", "b", time.Minute); err != nil || acquired {
+				t.Fatalf("SetNX while held = %v, %v; want false", acquired, err)
+			}
+			if renewed, err := ls.CompareAndRenew(ctx, "lock", "b", time.Minute); err != nil || renewed {
+				t.Fatalf("wrong owner renew = %v, %v; want false", renewed, err)
+			}
+			if deleted, err := ls.CompareAndDelete(ctx, "lock", "b"); err != nil || deleted {
+				t.Fatalf("wrong owner delete = %v, %v; want false", deleted, err)
+			}
+			if renewed, err := ls.CompareAndRenew(ctx, "lock", "a", time.Minute); err != nil || !renewed {
+				t.Fatalf("owner renew = %v, %v", renewed, err)
+			}
+			if deleted, err := ls.CompareAndDelete(ctx, "lock", "a"); err != nil || !deleted {
+				t.Fatalf("owner delete = %v, %v", deleted, err)
+			}
+			if acquired, err := ls.SetNX(ctx, "lock", "c", time.Minute); err != nil || !acquired {
+				t.Fatalf("SetNX after release = %v, %v", acquired, err)
+			}
+
+			// TTL expiry and renewal extension.
+			if acquired, err := ls.SetNX(ctx, "ttl", "owner", 200*time.Millisecond); err != nil || !acquired {
+				t.Fatalf("SetNX(ttl) = %v, %v", acquired, err)
+			}
+			b.advance(80 * time.Millisecond)
+			if acquired, err := ls.SetNX(ctx, "ttl", "intruder", 200*time.Millisecond); err != nil || acquired {
+				t.Fatalf("SetNX before expiry = %v, %v; want false", acquired, err)
+			}
+			if renewed, err := ls.CompareAndRenew(ctx, "ttl", "owner", 200*time.Millisecond); err != nil || !renewed {
+				t.Fatalf("renew = %v, %v", renewed, err)
+			}
+			b.advance(150 * time.Millisecond) // 230ms > original 200ms, < renewed 280ms
+			if acquired, err := ls.SetNX(ctx, "ttl", "intruder", 200*time.Millisecond); err != nil || acquired {
+				t.Fatalf("lock lost within renewed window = %v, %v", acquired, err)
+			}
+			b.advance(100 * time.Millisecond) // 330ms > renewed 280ms
+			if acquired, err := ls.SetNX(ctx, "ttl", "next", 200*time.Millisecond); err != nil || !acquired {
+				t.Fatalf("lock did not expire = %v, %v", acquired, err)
+			}
+
+			// No-TTL lock (no default TTL): SetNX and renew with ttl 0 must agree.
+			b0 := mk(t, 0)
+			ls0 := b0.cache.(cache.AtomicLockStore)
+			if acquired, err := ls0.SetNX(ctx, "no-ttl", "owner", 0); err != nil || !acquired {
+				t.Fatalf("SetNX(no ttl) = %v, %v", acquired, err)
+			}
+			if renewed, err := ls0.CompareAndRenew(ctx, "no-ttl", "owner", 0); err != nil || !renewed {
+				t.Fatalf("renew(no ttl) = %v, %v; want true", renewed, err)
+			}
+		})
+	}
+}

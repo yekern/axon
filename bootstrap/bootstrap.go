@@ -13,11 +13,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
@@ -218,6 +220,19 @@ func registerProbes(app *axon.Application) {
 		}
 		return rc.Ping(context.Background()).Err()
 	})
+	RegisterProbe("cron", func() error {
+		s := app.Cron()
+		if s == nil {
+			return nil
+		}
+		if cfg := app.Config(); cfg != nil && !cfg.Cron.Enabled {
+			return nil
+		}
+		if !s.Running() {
+			return errors.New("cron scheduler not running")
+		}
+		return nil
+	})
 }
 
 // createRouter builds the router (fixed middleware) before business providers
@@ -346,6 +361,17 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetI18n(m)
 
+	// cron scheduler (started by the serve command; lock uses the cache
+	// backend). Stays constructible when disabled so providers can register
+	// jobs regardless of the enabled flag.
+	scheduler := cron.New(cfg.Cron, app.Logger(), c)
+	app.SetCron(scheduler)
+	OnClose(scheduler.Stop)
+	if cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 && cfg.Cache.Driver != "redis" {
+		app.Logger().Warn("cron: distributed lock requires cache driver redis; memory/ristretto is single-instance only",
+			zap.String("cache.driver", cfg.Cache.Driver))
+	}
+
 	return nil
 }
 
@@ -443,6 +469,14 @@ func validateConfig(cfg *config.Config) error {
 	}
 	if cfg.App.Env == "production" && cfg.App.Key == "" {
 		return errors.New("bootstrap: app.key is required in production")
+	}
+	if cfg.Cron.Timezone != "" {
+		if _, err := time.LoadLocation(cfg.Cron.Timezone); err != nil {
+			return fmt.Errorf("bootstrap: invalid cron.timezone %q: %w", cfg.Cron.Timezone, err)
+		}
+	}
+	if cfg.App.Env == "production" && cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 && cfg.Cache.Driver != "redis" {
+		return errors.New("bootstrap: cron distributed lock requires cache.driver=redis in production")
 	}
 	return nil
 }

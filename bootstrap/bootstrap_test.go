@@ -59,6 +59,9 @@ addr = %q
 [cache]
 driver = "memory"
 
+[cron]
+enabled = false
+
 [jwt]
 default = "default"
 

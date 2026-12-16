@@ -35,6 +35,11 @@ func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 
 func serve(app *axon.Application) error {
 	cfg := app.Config()
+	// Start scheduled jobs with the server; Stop is a close hook registered in
+	// assemble and runs during cleanup below.
+	if c := app.Cron(); c != nil {
+		c.Start()
+	}
 	publicDir := cfg.Vite.PublicDir
 	if publicDir == "" {
 		publicDir = "public"

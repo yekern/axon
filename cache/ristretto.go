@@ -89,6 +89,85 @@ func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool)
 	return v, ok
 }
 
+// --- atomic lock capability (AtomicLockStore) ------------------------------
+
+// normalizeTTL applies the backend default and clamps negative durations to 0
+// (no expiry) so all backends agree on the meaning of non-positive TTLs.
+func (c *ristrettoCache) normalizeTTL(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		ttl = c.ttl
+	}
+	if ttl < 0 {
+		return 0
+	}
+	return ttl
+}
+
+// setStringChecked writes a string and verifies it is retrievable: ristretto's
+// admission policy can silently drop a new key even when SetWithTTL returns
+// true, so a lock must not report success without checking.
+func (c *ristrettoCache) setStringChecked(key, value string, ttl time.Duration) error {
+	if !c.client.SetWithTTL(key, value, 1, ttl) {
+		return fmt.Errorf("cache: ristretto rejected set for %q", key)
+	}
+	c.client.Wait()
+	v, ok := c.client.Get(key)
+	if !ok {
+		return fmt.Errorf("cache: ristretto rejected set for %q", key)
+	}
+	if s, ok := v.(string); !ok || s != value {
+		return fmt.Errorf("cache: ristretto value mismatch for %q", key)
+	}
+	c.keys[key] = struct{}{}
+	return nil
+}
+
+func (c *ristrettoCache) SetNX(_ context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.client.Get(key); ok {
+		return false, nil
+	}
+	if err := c.setStringChecked(key, value, ttl); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (c *ristrettoCache) CompareAndDelete(_ context.Context, key, value string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.client.Get(key)
+	if !ok {
+		return false, nil
+	}
+	if s, ok := v.(string); !ok || s != value {
+		return false, nil
+	}
+	c.client.Del(key)
+	c.client.Wait()
+	delete(c.keys, key)
+	return true, nil
+}
+
+func (c *ristrettoCache) CompareAndRenew(_ context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.client.Get(key)
+	if !ok {
+		return false, nil
+	}
+	if s, ok := v.(string); !ok || s != value {
+		return false, nil
+	}
+	if err := c.setStringChecked(key, value, ttl); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (c *ristrettoCache) DeleteByPrefix(_ context.Context, prefix string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

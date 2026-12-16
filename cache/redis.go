@@ -98,6 +98,71 @@ func (c *redisCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
 	return v, true
 }
 
+// --- atomic lock capability (AtomicLockStore) ------------------------------
+
+// normalizeTTL applies the backend default and clamps negative durations to 0
+// (no expiry) so all backends agree on the meaning of non-positive TTLs.
+func (c *redisCache) normalizeTTL(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		ttl = c.ttl
+	}
+	if ttl < 0 {
+		return 0
+	}
+	return ttl
+}
+
+// compareAndDeleteScript removes the key only when it still holds the caller's
+// token, so an owner whose lock expired (and was taken over) cannot delete
+// another owner's lock.
+var compareAndDeleteScript = goredis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// compareAndRenewScript extends the key's TTL only when it still holds the
+// caller's token, so a stale owner cannot extend someone else's lock.
+var compareAndRenewScript = goredis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	if tonumber(ARGV[2]) > 0 then
+		return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+	end
+	-- PERSIST returns 0 when the key already has no TTL; that is still a
+	-- successful renew, so always report 1 after the owner check passes.
+	redis.call('PERSIST', KEYS[1])
+	return 1
+end
+return 0
+`)
+
+func (c *redisCache) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	return c.client.SetNX(ctx, c.key(key), value, ttl).Result()
+}
+
+func (c *redisCache) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	n, err := compareAndDeleteScript.Run(ctx, c.client, []string{c.key(key)}, value).Int()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (c *redisCache) CompareAndRenew(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	ms := ttl.Milliseconds()
+	if ttl > 0 && ms < 1 {
+		ms = 1
+	}
+	n, err := compareAndRenewScript.Run(ctx, c.client, []string{c.key(key)}, value, ms).Int()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (c *redisCache) DeleteByPrefix(ctx context.Context, prefix string) error {
 	// Escape glob metacharacters so the prefix is matched literally — the
 	// memory/ristretto backends use strings.HasPrefix, and an unescaped '*'

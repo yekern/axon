@@ -105,6 +105,79 @@ func (c *memoryCache) GetAndDelete(_ context.Context, key string) (any, bool) {
 	return it.value, true
 }
 
+// --- atomic lock capability (AtomicLockStore) ------------------------------
+
+// normalizeTTL applies the backend default and clamps negative durations to 0
+// (no expiry) so all backends agree on the meaning of non-positive TTLs.
+func (c *memoryCache) normalizeTTL(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		ttl = c.ttl
+	}
+	if ttl < 0 {
+		return 0
+	}
+	return ttl
+}
+
+func (c *memoryCache) SetNX(_ context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if it, ok := c.items[key]; ok {
+		if it.expire.IsZero() || !time.Now().After(it.expire) {
+			return false, nil
+		}
+	}
+	var expire time.Time
+	if ttl > 0 {
+		expire = time.Now().Add(ttl)
+	}
+	c.items[key] = memoryItem{value: value, expire: expire}
+	return true, nil
+}
+
+func (c *memoryCache) CompareAndDelete(_ context.Context, key, value string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	it, ok := c.items[key]
+	if !ok {
+		return false, nil
+	}
+	if !it.expire.IsZero() && time.Now().After(it.expire) {
+		delete(c.items, key)
+		return false, nil
+	}
+	if s, ok := it.value.(string); !ok || s != value {
+		return false, nil
+	}
+	delete(c.items, key)
+	return true, nil
+}
+
+func (c *memoryCache) CompareAndRenew(_ context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ttl = c.normalizeTTL(ttl)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	it, ok := c.items[key]
+	if !ok {
+		return false, nil
+	}
+	if !it.expire.IsZero() && time.Now().After(it.expire) {
+		delete(c.items, key)
+		return false, nil
+	}
+	if s, ok := it.value.(string); !ok || s != value {
+		return false, nil
+	}
+	if ttl > 0 {
+		it.expire = time.Now().Add(ttl)
+	} else {
+		it.expire = time.Time{}
+	}
+	c.items[key] = it
+	return true, nil
+}
+
 func (c *memoryCache) DeleteByPrefix(_ context.Context, prefix string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
