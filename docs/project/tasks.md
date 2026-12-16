@@ -242,21 +242,21 @@
 - **验收线**：`go test ./sms -run 'TestAliyun|TestTencent|TestHuawei'`（mock）全绿；有 AK 真发一条
 - **状态**：已实现（mock 全绿；无 AK 真发未执行——本机无厂商凭证）
 
-### T22 邮件：接口 + 注册表 + smtp/log
+### T22 邮件：接口 + 驱动接口注入 + smtp/log
 
-- **行为**：`Mailer` 接口 + 驱动注册表 + smtp（go-mail，SSL/STARTTLS）+ log（生产拒绝启动）；`Message` 归一（To/Cc/Bcc/Text/HTML/Attachments/Inline/Headers）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`mail/{mail.go,smtp.go,log.go}`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Mailer` 接口 + `Driver` 接口注入（`Options.MailDrivers`）+ smtp（go-mail，SSL/STARTTLS）+ log（写统一日志，生产 `CheckProduction` 拒绝启动）；`Message`/`Attachment` 归一（To/Cc/Bcc/Text/HTML/Attachments/Inline(cid 用 Filename)/ReplyTo/Headers）；assemble 装配。
+- **文件**：`mail/{mail.go,smtp.go,log.go,mail_test.go}`、`app_mail.go`、`bootstrap/{bootstrap.go,options.go}`（追加）
 - **依赖**：T3、T12
 - **验收线**：`go test ./mail -run 'TestSMTP|TestLog|TestRegistry|TestProdRejectLog|TestMessage'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T23 邮件云驱动 aliyun/tencent/sendcloud
 
-- **行为**：三驱动，`Message` 字段归一。
-- **文件**：`mail/{aliyun.go,tencent.go,sendcloud.go}`
+- **行为**：三驱动（阿里云 DirectMail / 腾讯云 SES / SendCloud HTTP API），`Message` 字段归一（From/To/Cc/Bcc/Text/HTML/Attachments/ReplyTo/Headers）；已知厂商限制：Aliyun SingleSendMail 不支持 Cc 与内联附件字节（显式报错），Tencent 走 `Simple` 直发正文，SendCloud 表单/multipart。
+- **文件**：`mail/{aliyun.go,tencent.go,sendcloud.go,cloud_test.go}`
 - **依赖**：T22
 - **验收线**：`go test ./mail -run 'TestAliyun|TestTencent|TestSendCloud'`（mock）全绿；有 AK 真发一封
-- **状态**：未开始
+- **状态**：已实现（mock 全绿；无 AK 真发未执行——本机无厂商凭证）
 
 ### T24 表单验证
 
