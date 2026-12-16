@@ -84,7 +84,7 @@
 - **文件**：`router/{router.go,route.go,context.go,group.go,url.go}`
 - **依赖**：T1、T2
 - **验收线**：`go test ./router -run 'TestBuildChain|TestContextShare|TestRoutes|TestFluentAPI|TestURL|TestQueryInt|TestInput|TestScope'` 全绿
-- **状态**：未开始
+- **状态**：已实现
 
 ### T6 统一响应 + 错误 + Recovery
 
