@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
 )
 
@@ -150,6 +151,7 @@ func TestCircular(t *testing.T) {
 type testApp struct{ c *container.Container }
 
 func (a *testApp) Container() *container.Container { return a.c }
+func (a *testApp) Config() *config.Config          { return nil }
 
 type recorder struct {
 	name               string

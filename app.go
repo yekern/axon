@@ -4,6 +4,7 @@ package axon
 import (
 	"sync"
 
+	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/container"
 )
 
@@ -17,6 +18,7 @@ type Application struct {
 	name      string
 	version   string
 	env       string
+	cfg       *config.Config
 	container *container.Container
 }
 
@@ -55,6 +57,22 @@ func (a *Application) Env() string {
 // Container returns the dependency-injection container.
 func (a *Application) Container() *container.Container {
 	return a.container
+}
+
+// Config returns the strongly typed configuration, or nil before it is loaded
+// (bootstrap step 2).
+func (a *Application) Config() *config.Config {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg
+}
+
+// SetConfig stores the loaded configuration. Called once by bootstrap before
+// providers Register/Boot.
+func (a *Application) SetConfig(cfg *config.Config) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg = cfg
 }
 
 // Resolve is the composition-root shortcut for typed container resolution.

@@ -58,7 +58,7 @@
 - **文件**：`database/{gorm.go,migrate.go}`、`cache/cache.go`、`redis/redis.go`
 - **依赖**：T1、T2、T12
 - **验收线**：`go test ./database -run 'TestNewGorm|TestMigrate|TestDSNBuild'` 与 `go test ./cache -run 'TestMemory|TestRedis'` 全绿；`database.NewGorm` 传错 DSN 立即返回错误（连接池报错不 panic）
-- **状态**：未开始
+- **状态**：已实现
 
 ### T30 多数据源 Manager
 
