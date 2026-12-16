@@ -75,6 +75,12 @@ func (r *Router) SetWebSocket(m *websocket.Manager) {
 	r.ws = m
 }
 
+// SetTrustedProxies configures the gin engine's trusted proxy list (for
+// correct ClientIP behind a reverse proxy). Must be called before Build.
+func (r *Router) SetTrustedProxies(proxies []string) error {
+	return r.engine.SetTrustedProxies(proxies)
+}
+
 // Routes returns the registered route metadata, in registration order.
 func (r *Router) Routes() []RouteInfo {
 	out := make([]RouteInfo, len(r.routes))

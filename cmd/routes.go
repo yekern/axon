@@ -1,0 +1,40 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/yekern/axon/router"
+)
+
+func newRoutesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "routes:list",
+		Short: "list registered routes with auth/permission metadata",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := boot(cmd, nil)
+			if err != nil {
+				return err
+			}
+			for _, rt := range app.Router().Routes() {
+				meta := ""
+				if rt.Name != "" {
+					meta += " name=" + rt.Name
+				}
+				switch rt.Auth {
+				case router.AuthRequired:
+					meta += " auth=required"
+				case router.AuthOptional:
+					meta += " auth=optional"
+				}
+				if len(rt.Permissions) > 0 {
+					meta += " perms=" + strings.Join(rt.Permissions, ",")
+				}
+				fmt.Printf("%-8s %-30s%s\n", rt.Method, rt.Path, meta)
+			}
+			return nil
+		},
+	}
+}

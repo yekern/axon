@@ -3,17 +3,18 @@ package middleware
 import (
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/router"
 )
 
 // AccessLog records method/path/status/latency/client-ip (with the request id
-// from context). It never logs Authorization/Cookie headers or the request
-// body; the query string is included with sensitive tokens masked.
-func AccessLog() gin.HandlerFunc {
-	return func(c *gin.Context) {
+// from context) via a defer so panics recovered upstream are still logged. It
+// never logs Authorization/Cookie headers or the request body; the query string
+// is included with sensitive tokens masked.
+func AccessLog() router.MiddlewareFunc {
+	return func(c *router.Context) {
 		start := time.Now()
 		defer func() {
 			logger.WithContext(c.Request.Context()).Info("access",

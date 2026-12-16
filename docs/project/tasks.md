@@ -126,7 +126,7 @@
 - **文件**：`bootstrap/{bootstrap.go,builtins.go}`、`cmd/{root.go,serve.go,migrate.go,routes.go,keygen.go}`
 - **依赖**：T1–T7
 - **验收线**：`go run ./cmd serve` 启动并监听、`routes:list` 打印含权限码路由表、`key:generate` 输出 `app.key` 与 `jwt.secret` 两个密钥、配置缺 DB 时 `serve` 立即报错退出、`Ctrl+C` 按序收尾（在途请求处理完、日志 flush、无 panic）、`GET /healthz` 200、DB 断连时 `GET /readyz` 503
-- **状态**：未开始
+- **状态**：已实现
 
 ### T9 脚手架生成器（new）
 

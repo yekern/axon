@@ -12,15 +12,16 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
+	"github.com/yekern/axon/router"
 )
 
 func TestRequestID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := gin.New()
+	r := router.NewRouter("")
 	r.Use(middleware.RequestID())
 
 	var ctxID string
-	r.GET("/x", func(c *gin.Context) {
+	r.GET("/x", func(c *router.Context) {
 		ctxID = logger.FromRequestID(c.Request.Context())
 		c.String(200, "ok")
 	})
@@ -28,7 +29,7 @@ func TestRequestID(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/x", nil)
 	req.Header.Set("X-Request-ID", "abc-123")
-	r.ServeHTTP(w, req)
+	r.Handler().ServeHTTP(w, req)
 
 	if ctxID != "abc-123" {
 		t.Fatalf("request context id = %q, want abc-123", ctxID)
@@ -40,12 +41,12 @@ func TestRequestID(t *testing.T) {
 
 func TestRequestIDGenerated(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := gin.New()
+	r := router.NewRouter("")
 	r.Use(middleware.RequestID())
-	r.GET("/x", func(c *gin.Context) { c.String(200, "ok") })
+	r.GET("/x", func(c *router.Context) { c.String(200, "ok") })
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("GET", "/x", nil))
+	r.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/x", nil))
 	if got := w.Header().Get("X-Request-ID"); got == "" {
 		t.Fatal("expected a generated X-Request-ID header")
 	}
@@ -64,11 +65,11 @@ func TestAccessLog(t *testing.T) {
 	}
 	defer logger.Sync()
 
-	r := gin.New()
+	r := router.NewRouter("")
 	r.Use(middleware.AccessLog())
-	r.GET("/hello", func(c *gin.Context) { c.String(200, "hi") })
+	r.GET("/hello", func(c *router.Context) { c.String(200, "hi") })
 
-	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/hello?token=secret123", nil))
+	r.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/hello?token=secret123", nil))
 	logger.Sync()
 
 	b, err := os.ReadFile(p)
