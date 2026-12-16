@@ -9,9 +9,9 @@
 
 框架中间件由 **bootstrap（组合根）** 按固定顺序 `r.Use(...)` 装配（`Router` 只提供 `Use/Group`，不 import middleware；见 [core-architecture.md](core-architecture.md) §0/§4.3）。顺序如下，业务中间件插在「用户全局」之后：
 
-1. `Recovery`（最外层，捕获一切 panic）
-2. `request-id`（注入 context，供日志关联）
-3. `AccessLog`（访问日志，带 request-id）
+1. `AccessLog`（最外层访问日志，带 request-id；在 Recovery 之外以便 panic 被恢复后仍记录到最终 5xx 状态）
+2. `Recovery`（捕获一切 panic）
+3. `request-id`（注入 context，供日志关联）
 4. `CORS`
 5. `body_limit`（`server.max_body_bytes` 413，请求体解析前）
 6. `i18n` 语言解析（`?lang=` → `Accept-Language` → 默认；用户偏好由业务在鉴权后 `c.SetLang()` 覆盖）

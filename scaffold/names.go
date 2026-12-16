@@ -11,7 +11,14 @@ func toSnake(s string) string {
 	for i, r := range runes {
 		if r >= 'A' && r <= 'Z' {
 			if i > 0 {
-				b.WriteByte('_')
+				prev := runes[i-1]
+				nextLower := i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
+				prevLower := prev >= 'a' && prev <= 'z'
+				prevUpper := prev >= 'A' && prev <= 'Z'
+				// "UserOrder"→user_order, "userID"→user_id, "HTTPServer"→http_server
+				if prevLower || (prevUpper && nextLower) {
+					b.WriteByte('_')
+				}
 			}
 			b.WriteRune(r - 'A' + 'a')
 		} else {

@@ -43,12 +43,15 @@ func serve(app *axon.Application) error {
 		IdleTimeout:       time.Duration(cfg.Server.IdleTimeout) * time.Second,
 	}
 
+	// Register signal handling before ListenAndServe so there is no window where
+	// SIGINT/SIGTERM uses the default (killing without graceful shutdown).
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sig)
+
 	done := make(chan struct{})
 	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
-
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
@@ -60,7 +63,10 @@ func serve(app *axon.Application) error {
 	}()
 
 	logger.Info("server listening", zap.String("addr", srv.Addr))
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err := srv.ListenAndServe()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		RunCloseHooks()
+		logger.Sync()
 		return err
 	}
 	<-done

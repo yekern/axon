@@ -414,9 +414,10 @@ var (
 ## 6. CLI（cobra）
 
 ```go
-// cmd/root.go
+// command.go（库包，供生成项目 import）
 type CommandProvider interface {
-    Register(root *cobra.Command, app *Application) error  // 业务命令挂到根命令
+    // boot 惰性解析组合根：只在命令真正运行时才加载配置/连接，key:generate/help 等无需 boot。
+    Register(root *cobra.Command, boot func() (*Application, error)) error
 }
 ```
 

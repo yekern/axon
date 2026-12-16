@@ -196,6 +196,14 @@ func createRouter(app *axon.Application) error {
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
 	}
+	// Fixed framework middleware (middleware.md §1), registered before provider
+	// Boot so business middleware registered in Boot runs after them. AccessLog
+	// is outermost so it observes the final status even after Recovery writes 5xx.
+	r.Use(middleware.AccessLog())
+	r.Use(middleware.Recovery())
+	r.Use(middleware.RequestID())
+	r.Use(middleware.CORS(cfg.Cors))
+	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
 	app.SetRouter(r)
 	return nil
 }
@@ -237,12 +245,15 @@ func finalizeRouter(app *axon.Application) error {
 	r.SetWebSocket(mgr)
 	OnClose(mgr.Close)
 
-	// Fixed middleware order (middleware.md §1), positions 1–5.
-	r.Use(middleware.Recovery())
-	r.Use(middleware.RequestID())
-	r.Use(middleware.AccessLog())
-	r.Use(middleware.CORS(cfg.Cors))
-	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
+	// Per-request service injection (core-architecture §4.1): bootstrap provides
+	// the injector that stores resolved singletons into the request KV.
+	r.SetServices(func(c *router.Context) {
+		c.Set("db", app.DB())
+		c.Set("cache", app.Cache())
+		c.Set("redis", app.Redis())
+		c.Set("logger", app.Logger())
+		c.Set("config", app.Config())
+	})
 
 	registerHealthRoutes(r)
 	return nil

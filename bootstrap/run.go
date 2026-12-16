@@ -1,8 +1,6 @@
 package bootstrap
 
 import (
-	"os"
-	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -24,7 +22,8 @@ func Run(name, version string, providers []container.Provider, cmds []axon.Comma
 
 // NewRootCommand builds the root command with a lazy-booted app: commands that
 // need the composition root call boot() inside their RunE (after cobra parses
-// --config). key:generate is standalone and never boots.
+// --config). key:generate and business commands that never call boot() stay
+// standalone. The app is booted at most once (sync.Once).
 func NewRootCommand(name, version string, providers []container.Provider, cmds []axon.CommandProvider) (*cobra.Command, error) {
 	root := &cobra.Command{
 		Use:           name,
@@ -32,10 +31,8 @@ func NewRootCommand(name, version string, providers []container.Provider, cmds [
 		SilenceErrors: true,
 	}
 
-	// Seed the default from os.Args so eager registration of business commands
-	// (below) uses the same value cobra later parses.
-	configPath := configFromArgs(os.Args[1:])
-	root.PersistentFlags().StringVar(&configPath, "config", configPath, "config file path (default ./config.toml)")
+	var configPath string
+	root.PersistentFlags().StringVar(&configPath, "config", "", "config file path (default ./config.toml)")
 
 	var once sync.Once
 	var app *axon.Application
@@ -50,37 +47,16 @@ func NewRootCommand(name, version string, providers []container.Provider, cmds [
 	root.AddCommand(
 		newServeCmd(boot),
 		newMigrateCmd(boot),
+		newMigrateRollbackCmd(boot),
 		newRoutesCmd(boot),
 		newKeygenCmd(),
 	)
 
-	// Business commands receive the concrete app at registration (core §6). Boot
-	// it once now; the app is built eagerly only when business commands exist.
-	if len(cmds) > 0 {
-		a, err := boot()
-		if err != nil {
+	// Business commands register against the lazy boot closure (no eager boot).
+	for _, cp := range cmds {
+		if err := cp.Register(root, boot); err != nil {
 			return nil, err
-		}
-		for _, cp := range cmds {
-			if err := cp.Register(root, a); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return root, nil
-}
-
-// configFromArgs scans os.Args for --config / --config= (a persistent flag may
-// appear before or after the subcommand name).
-func configFromArgs(args []string) string {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--config" && i+1 < len(args) {
-			return args[i+1]
-		}
-		if strings.HasPrefix(a, "--config=") {
-			return strings.TrimPrefix(a, "--config=")
-		}
-	}
-	return ""
 }

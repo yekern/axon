@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -11,7 +12,7 @@ import (
 
 func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 	var connection string
-	migrate := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "migrate",
 		Short: "apply pending versioned migrations (migrations/*.up.sql)",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -22,10 +23,13 @@ func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			return runMigrate(app, connection, false)
 		},
 	}
-	migrate.Flags().StringVar(&connection, "connection", "", "target connection name (default database.default)")
+	cmd.Flags().StringVar(&connection, "connection", "", "target connection name (default database.default)")
+	return cmd
+}
 
-	var rollbackConn string
-	rollback := &cobra.Command{
+func newMigrateRollbackCmd(boot func() (*axon.Application, error)) *cobra.Command {
+	var connection string
+	cmd := &cobra.Command{
 		Use:   "migrate:rollback",
 		Short: "roll back the latest migration",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -33,17 +37,19 @@ func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runMigrate(app, rollbackConn, true)
+			return runMigrate(app, connection, true)
 		},
 	}
-	rollback.Flags().StringVar(&rollbackConn, "connection", "", "target connection name")
-	migrate.AddCommand(rollback)
-	return migrate
+	cmd.Flags().StringVar(&connection, "connection", "", "target connection name")
+	return cmd
 }
 
 func runMigrate(app *axon.Application, connection string, rollback bool) error {
 	db := app.DB()
 	if connection != "" {
+		if !hasName(app.Database().Names(), connection) {
+			return fmt.Errorf("migrate: unknown connection %q", connection)
+		}
 		db = app.DB(connection)
 	}
 	if db == nil {
@@ -53,4 +59,13 @@ func runMigrate(app *axon.Application, connection string, rollback bool) error {
 		return database.RollbackMigration(db, "./migrations")
 	}
 	return database.RunMigrations(db, "./migrations")
+}
+
+func hasName(names []string, name string) bool {
+	for _, n := range names {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }

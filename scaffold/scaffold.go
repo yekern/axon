@@ -5,6 +5,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"go/format"
@@ -92,6 +93,9 @@ func Generate(dir, module, appName string) error {
 	})
 }
 
+// render renders a template in memory (and gofmt's .go output in memory), then
+// writes the result once — so a failed render/format never leaves a truncated
+// or partial file at dst.
 func render(src, dst string, data any) error {
 	b, err := templatesFS.ReadFile(src)
 	if err != nil {
@@ -101,35 +105,18 @@ func render(src, dst string, data any) error {
 	if err != nil {
 		return fmt.Errorf("scaffold: parse %s: %w", src, err)
 	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, data); err != nil {
+		return fmt.Errorf("scaffold: render %s: %w", src, err)
+	}
+	out := buf.Bytes()
+	if strings.HasSuffix(dst, ".go") {
+		if out, err = format.Source(out); err != nil {
+			return fmt.Errorf("scaffold: gofmt %s: %w", src, err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	f, createErr := os.Create(dst)
-	if createErr != nil {
-		return createErr
-	}
-	if err := tmpl.Execute(f, data); err != nil {
-		f.Close()
-		return fmt.Errorf("scaffold: render %s: %w", src, err)
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if strings.HasSuffix(dst, ".go") {
-		return gofmtFile(dst)
-	}
-	return nil
-}
-
-// gofmtFile formats a generated .go file in place.
-func gofmtFile(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	out, err := format.Source(b)
-	if err != nil {
-		return fmt.Errorf("scaffold: gofmt %s: %w", path, err)
-	}
-	return os.WriteFile(path, out, 0o644)
+	return os.WriteFile(dst, out, 0o644)
 }

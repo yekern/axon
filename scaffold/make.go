@@ -69,6 +69,12 @@ func DetectProject(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("scaffold: not a project directory (no go.mod at %s)", dir)
 	}
+	// scaffold layout markers (scaffold.md §2)
+	for _, d := range []string{"app", "internal"} {
+		if fi, err := os.Stat(filepath.Join(dir, d)); err != nil || !fi.IsDir() {
+			return "", fmt.Errorf("scaffold: not an axon project (missing %s/ directory)", d)
+		}
+	}
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "module ") {
@@ -95,7 +101,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 	}
 
 	if kind == "migration" {
-		ts := time.Now().Format("20060102150405")
+		ts := time.Now().Format("20060102150405.000000") // microsecond → unique version
 		for _, dirn := range []string{"up", "down"} {
 			src := "templates/make/migration." + dirn + ".sql.tmpl"
 			dst := filepath.Join(dir, "migrations", fmt.Sprintf("%s_%s.%s.sql", ts, data.FileName, dirn))

@@ -84,3 +84,38 @@ func TestAccessLog(t *testing.T) {
 		t.Fatalf("access log leaked query token: %q", got)
 	}
 }
+
+func TestAccessLogPanicStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := logger.Init(config.LogConfig{
+		Level:  "debug",
+		Format: "json",
+		Output: "file",
+		File:   config.LogFileConfig{Path: p},
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer logger.Sync()
+
+	// AccessLog outermost → it must observe the 500 written by Recovery.
+	r := router.NewRouter("")
+	r.Use(middleware.AccessLog())
+	r.Use(middleware.Recovery())
+	r.GET("/boom", func(c *router.Context) { panic("boom") })
+
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/boom", nil))
+	if w.Code != 500 {
+		t.Fatalf("status = %d, want 500", w.Code)
+	}
+	logger.Sync()
+
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"status":500`) {
+		t.Fatalf("access log should record 500 after recovery: %s", b)
+	}
+}

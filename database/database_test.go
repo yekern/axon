@@ -116,8 +116,12 @@ func TestMigrate(t *testing.T) {
 	if err := database.EnsureMigrationTable(db); err != nil {
 		t.Fatalf("EnsureMigrationTable: %v", err)
 	}
-	if !db.Migrator().HasTable("migration") {
-		t.Fatal("expected 'migration' bookkeeping table")
+	if !db.Migrator().HasTable("schema_migrations") {
+		t.Fatal("expected 'schema_migrations' bookkeeping table")
+	}
+	// idempotent: a second call must not error
+	if err := database.EnsureMigrationTable(db); err != nil {
+		t.Fatalf("EnsureMigrationTable (idempotent): %v", err)
 	}
 }
 

@@ -32,7 +32,7 @@ func TestNewRootCommandSubcommands(t *testing.T) {
 	for _, c := range root.Commands() {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"serve", "migrate", "routes:list", "key:generate"} {
+	for _, want := range []string{"serve", "migrate", "migrate:rollback", "routes:list", "key:generate"} {
 		if !names[want] {
 			t.Fatalf("missing subcommand %q", want)
 		}

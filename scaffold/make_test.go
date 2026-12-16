@@ -13,6 +13,8 @@ func TestNaming(t *testing.T) {
 		{"UserOrder", "user_order", "UserOrder"},
 		{"user_order", "user_order", "UserOrder"},
 		{"user", "user", "User"},
+		{"HTTPServer", "http_server", "HTTPServer"},
+		{"userID", "user_id", "UserID"},
 	}
 	for _, c := range cases {
 		if got := toSnake(c.in); got != c.snake {
@@ -29,6 +31,12 @@ func projectDir(t *testing.T) string {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/demo\n\ngo 1.27.3\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// scaffold layout markers (DetectProject checks app/ + internal/)
+	for _, d := range []string{"app", "internal"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return dir
 }

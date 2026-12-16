@@ -25,13 +25,21 @@ type Migration struct {
 	AppliedAt time.Time
 }
 
-// EnsureMigrationTable creates the version bookkeeping table.
+// TableName pins the bookkeeping table to schema_migrations (SingularTable
+// would otherwise derive "migration").
+func (Migration) TableName() string { return "schema_migrations" }
+
+// EnsureMigrationTable creates the version bookkeeping table if absent.
 func EnsureMigrationTable(db *gorm.DB) error {
+	if db.Migrator().HasTable(&Migration{}) {
+		return nil
+	}
 	return db.Migrator().CreateTable(&Migration{})
 }
 
 // RunMigrations applies pending versioned SQL migrations from dir (files named
 // <version>_<name>.up.sql), recording each applied version in schema_migrations.
+// Each SQL statement and its bookkeeping row commit in one transaction.
 func RunMigrations(db *gorm.DB, dir string) error {
 	if err := EnsureMigrationTable(db); err != nil {
 		return err
@@ -52,10 +60,13 @@ func RunMigrations(db *gorm.DB, dir string) error {
 		if err != nil {
 			return err
 		}
-		if err := db.Exec(string(sql)).Error; err != nil {
-			return fmt.Errorf("database: migrate %s: %w", f.version, err)
-		}
-		if err := db.Create(&Migration{Version: f.version, AppliedAt: time.Now()}).Error; err != nil {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(string(sql)).Error; err != nil {
+				return fmt.Errorf("database: migrate %s: %w", f.version, err)
+			}
+			return tx.Create(&Migration{Version: f.version, AppliedAt: time.Now()}).Error
+		})
+		if err != nil {
 			return err
 		}
 	}
@@ -63,7 +74,7 @@ func RunMigrations(db *gorm.DB, dir string) error {
 }
 
 // RollbackMigration rolls back the latest applied migration (applies its
-// .down.sql and removes the version).
+// .down.sql and removes the version), in one transaction.
 func RollbackMigration(db *gorm.DB, dir string) error {
 	if err := EnsureMigrationTable(db); err != nil {
 		return err
@@ -93,10 +104,12 @@ func RollbackMigration(db *gorm.DB, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := db.Exec(string(sql)).Error; err != nil {
-		return fmt.Errorf("database: rollback %s: %w", latest.Version, err)
-	}
-	return db.Delete(&Migration{}, "version = ?", latest.Version).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(string(sql)).Error; err != nil {
+			return fmt.Errorf("database: rollback %s: %w", latest.Version, err)
+		}
+		return tx.Delete(&Migration{}, "version = ?", latest.Version).Error
+	})
 }
 
 func migrationApplied(db *gorm.DB, version string) (bool, error) {
@@ -118,6 +131,7 @@ func migrationFiles(dir, suffix string) ([]migrationFile, error) {
 		return nil, err
 	}
 	var files []migrationFile
+	seen := map[string]string{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) {
 			continue
@@ -127,6 +141,10 @@ func migrationFiles(dir, suffix string) ([]migrationFile, error) {
 		if i := strings.IndexByte(base, '_'); i >= 0 {
 			version = base[:i]
 		}
+		if prev, dup := seen[version]; dup {
+			return nil, fmt.Errorf("database: duplicate migration version %q (%s and %s)", version, prev, e.Name())
+		}
+		seen[version] = e.Name()
 		files = append(files, migrationFile{version: version, path: filepath.Join(dir, e.Name())})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
