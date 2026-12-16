@@ -1,0 +1,22 @@
+package config
+
+// WSConfig holds the WebSocket settings.
+type WSConfig struct {
+	Path             string `mapstructure:"path"`
+	HandshakeTimeout int    `mapstructure:"handshake_timeout"`
+	Heartbeat        int    `mapstructure:"heartbeat"`
+	BusEnabled       bool   `mapstructure:"bus_enabled"`
+}
+
+// ViewConfig holds the template rendering settings.
+type ViewConfig struct {
+	Dir string `mapstructure:"dir"`
+}
+
+// ViteConfig holds the Vite asset-pipeline settings.
+type ViteConfig struct {
+	Enabled   bool   `mapstructure:"enabled"`
+	PublicDir string `mapstructure:"public_dir"`
+	BuildDir  string `mapstructure:"build_dir"`
+	HotFile   string `mapstructure:"hot_file"`
+}
