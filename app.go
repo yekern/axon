@@ -7,6 +7,7 @@ import (
 
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
+	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
@@ -44,6 +45,7 @@ type Application struct {
 	cipher     *crypt.Cipher
 	i18n       *i18n.Manager
 	cron       *cron.Scheduler
+	captcha    captcha.Captcha
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

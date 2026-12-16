@@ -18,6 +18,7 @@ import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
+	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
@@ -360,6 +361,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		return fmt.Errorf("bootstrap: i18n: %w", err)
 	}
 	app.SetI18n(m)
+
+	// captcha (image mode; answers live in the configured cache backend).
+	captchaSvc, err := captcha.New(cfg.Captcha, c)
+	if err != nil {
+		return fmt.Errorf("bootstrap: captcha: %w", err)
+	}
+	app.SetCaptcha(captchaSvc)
 
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
