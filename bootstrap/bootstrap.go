@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
@@ -391,6 +393,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetMailer(mailer)
 
+	// session (server-side, values stored in the configured cache backend).
+	sessionMgr := session.New(c, cfg.Session)
+	app.SetSession(sessionMgr)
+	if r := app.Router(); r != nil {
+		r.Use(middleware.Session(sessionMgr))
+	}
+
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
@@ -515,6 +524,15 @@ func validateConfig(cfg *config.Config) error {
 	}
 	if err := mail.CheckProduction(&cfg.Mail, cfg.App.Env); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Session.SameSite)) {
+	case "", "lax", "strict":
+	case "none":
+		if !cfg.Session.Secure {
+			return errors.New("bootstrap: session.same_site=none requires session.secure=true")
+		}
+	default:
+		return fmt.Errorf("bootstrap: invalid session.same_site %q", cfg.Session.SameSite)
 	}
 	return nil
 }

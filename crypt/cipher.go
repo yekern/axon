@@ -144,13 +144,19 @@ func (c *Cipher) VerifyHash(plain, hash string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
-// Random returns n random bytes base64url-encoded (tokens/ids).
-func (c *Cipher) Random(n int) (string, error) {
-	b, err := c.RandomBytes(n)
-	if err != nil {
+// Random returns n random bytes base64url-encoded (tokens/ids). It does not
+// depend on the app key, so session/CSRF id generation can call it directly.
+func Random(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// Random returns n random bytes base64url-encoded (tokens/ids).
+func (c *Cipher) Random(n int) (string, error) {
+	return Random(n)
 }
 
 // RandomBytes returns n cryptographically random bytes.
