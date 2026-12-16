@@ -268,11 +268,11 @@
 
 ### T25 会话
 
-- **行为**：`Session`（`Get/Set/Delete/Save/Destroy/Regenerate`）+ `Manager.From/Save` + `middleware/session.go` + `Context.Session`（`router/context_session.go`）+ gocache 后端 + TTL 滑动续期 + per-session 锁并发合并；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`session/{session.go,manager.go}`、`router/context_session.go`、`middleware/session.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Session`（`Get/Set/Delete/Save/Destroy/Regenerate`）+ `Manager.From/Save` + `middleware/session.go` + `Context.Session`（`router/context_session.go`）+ gocache 后端 + TTL 滑动续期 + per-session 锁（本地互斥 + `cache.AtomicLockStore` 跨实例锁）增量合并（Set/Delete 记录 delta，Save 按字段合并避免并发丢更新；失效会话不复活）+ cookie 在响应写出前绑定；assemble 装配并注册固定中间件。
+- **文件**：`session/{session.go,manager.go,session_test.go}`、`router/{context_session.go,context_session_test.go}`、`middleware/{session.go,session_test.go}`、`crypt/cipher.go`（包级 `Random`）、`app_session.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T3、T16（crypt.Random 生成 ID）
 - **验收线**：`go test ./session -run 'TestSetGet|TestDestroy|TestTTL|TestRegenerate|TestConcurrent'` 与 `go test ./router -run 'TestContextSession'` 全绿；两实例共享 redis 后端的会话互通
-- **状态**：未开始
+- **状态**：已实现
 
 ### T26 CSRF
 
