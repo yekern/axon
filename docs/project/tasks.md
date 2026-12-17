@@ -1,6 +1,6 @@
 # 开发计划
 
-> 状态：已确认｜日期：2026-12-16
+> 状态：已确认｜日期：2026-12-17
 > 关联代码：各能力设计文档（[架构索引](../README.md)）
 > 取代：无｜被取代：无
 
@@ -404,10 +404,346 @@
 
 ---
 
-## 收尾验收(全部切片完成后一次跑)
+## 阶段 5 · 两轮架构审查整改（T44–T68）
+
+> 整改纪律：不新增业务能力；每个任务一个提交；只修改任务「文件」清单；先补回归测试再改实现；必须修复项完成后再进入建议修复项。严禁把多个无关模块合入同一任务。
+>
+> 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
+
+### 任务分类总览
+
+| 任务 | 标记 | 依赖 | 来源问题 |
+|---|---|---|---|
+| T44 本地存储对象根隔离 | 必须修复 · P0 | — | F-01 / I-2 |
+| T45 生成项目独立构建与版本解析 | 必须修复 · P0 | — | I-1 / D-1 / F-29 |
+| T46 Bootstrap 启动校验与全局运行环境回滚 | 必须修复 · P1 | — | I-3 / F-03 / D-2 |
+| T47 Logger 并发初始化安全 | 必须修复 · P1 | — | I-5 / F-03 |
+| T48 生命周期 hooks/probes 归属与健壮性 | 必须修复 · P1 | T46、T47 | I-4 / F-02 / F-21 |
+| T49 默认 cipher 失败回滚 | 必须修复 · P1 | T48 | F-03 / D-2 |
+| T50 Router 安全契约与路由校验 | 必须修复 · P1 | T4、T8、T48 | I-6 / I-7 / F-06 / F-07 / F-19 / D-7 |
+| T51 Session 懒创建与持久化边界 | 必须修复 · P1 | T3、T25、T26 | I-9 / F-08 |
+| T52 MethodOverride 请求体保留与预路由边界 | 必须修复 · P1 | T8、T27 | I-8 / F-09 |
+| T53 限流预认证覆盖、键空间与故障策略 | 必须修复 · P1 | T27、T50 | F-10 |
+| T54 生产安全校验基线 | 必须修复 · P1 | T2、T8、T46 | I-13 / F-18 / D-3 |
+| T55 JWT Refresh 重放检测与并发撤销 | 必须修复 · P1 | T3、T5 | F-11 |
+| T56 Redis Streams 队列 inflight 与保留策略 | 必须修复 · P1 | T3、T13、T14 | F-12 / P-1 |
+| T57 Database queue lease 续租与失权取消 | 必须修复 · P1 | T3、T14 | F-13 / P-2 |
+| T58 RabbitMQ 连接/确认/延迟队列可靠性 | 必须修复 · P1 | T14 | F-14 / P-4 |
+| T59 Shutdown 期间 handler/WebSocket drain | 必须修复 · P1 | T8、T48 | F-15 / P-3 |
+| T60 SMS 部分失败契约与 Notification dedup | 必须修复 · P1 | T20、T21、T38 | F-16 |
+| T61 make policy 多词资源键一致性 | 必须修复 · P1 | T9b、T36 | I-10 / F-17 |
+| T62 配置嵌套键大小写与 Section env 发现 | 建议修复 · P2 | T2 | I-11 / F-20 |
+| T63 Cache 保留键空间、Clear 与后端值语义 | 建议修复 · P2 | T3、T25 | F-23 / P-7 |
+| T64 WebSocket Origin、连接生命周期与 bus 边界 | 建议修复 · P2 | T7、T48 | F-24 / P-8 |
+| T65 CLI 最小启动边界（migrate/seed/routes:list） | 建议修复 · P1 子项 | T8、T48 | I-12 / F-04 |
+| T66 文档、任务索引与测试示例同步 | 建议修复 · P2 | T45、T61（其余文档变更随各任务入库） | D-4 / D-6 / F-30 |
+| T67 Scaffold 生成事务与升级元数据 | 建议修复 · P2 | T9、T45 | F-29 / P-5 |
+| T68 Provider 覆盖契约守卫与 SetCache 去重保护 | 建议修复 · P2 | T48、T49 | F-05 / P-6 / D-5 |
+
+---
+
+### T44 本地存储对象根隔离（必须修复 · P0）
+
+- **来源**：F-01、I-2（本地对象目录与 SQLite/日志重叠）
+- **行为**：将 `local` 驱动默认对象根从 `./storage` 改为独立目录（如 `./storage/objects`），保证默认 SQLite `storage/app.db`、日志 `./storage/logs/app.log` 不在对象可覆盖/删除范围内；不改变 `Storage` 公开接口；更新文档说明目录布局。不新增对象安全策略功能，只做目录隔离修复。
+- **文件**：`filesystem/local.go`、`filesystem/regression_test.go`、`docs/manual/storage.md`、`docs/manual/database.md`、`scaffold/scaffold_test.go`
+- **依赖**：—
+- **验收线**：`go test ./filesystem ./config ./scaffold` 全绿；默认 local 对象根与生成项目数据库/日志路径不重叠；`Put/Delete("app.db")` 不会命中数据库文件路径。
+- **回归测试**：新增 `filesystem` 根目录隔离与相对路径测试；`scaffold` 断言生成配置中数据库/日志目录不在 local 对象根内。
+- **状态**：未开始
+
+### T45 生成项目独立构建与版本解析（必须修复 · P0）
+
+- **来源**：I-1、D-1、F-29（`FrameworkVersion = "v0.1.0"` 不可解析、无 `go.sum`）
+- **行为**：使生成项目的框架版本来自真实可发布的版本/构建注入，不再硬编码一个无法解析的版本；统一 CLI 输出、生成项目 README 与文档中的 `go mod tidy` 指引。未发布阶段必须给出与事实一致的本地 replace/模块代理指引；不新增框架业务功能。增加生成项目独立构建集成测试。
+- **文件**：`scaffold/scaffold.go`、`scaffold/templates/go.mod.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`（新增）、`docs/manual/getting-started.md`、`README.md`、`docs/architecture/scaffold.md`
+- **依赖**：—
+- **验收线**：发布版本/本地文件 GOPROXY 模式下，`axon new` 后 `go mod tidy && go build ./... && go test ./...` 通过；CLI 输出与 README 指引和实际可用版本一致；不再出现 `unknown revision github.com/yekern/axon v0.1.0`。
+- **回归测试**：新增临时目录端到端测试：`axon new → go mod tidy → go build ./... → go test ./...`；`go.mod` 版本与构建变量测试。
+- **状态**：未开始
+
+### T46 Bootstrap 启动校验与全局运行环境回滚（必须修复 · P1）
+
+- **来源**：I-3、F-03、D-2（`applyEnv` 修改 `time.Local`/Gin mode 后校验失败不恢复）
+- **行为**：将纯配置校验与全局运行环境应用分离；在任何 `time.Local`、Gin mode、数据库/日志全局修改之前建立失败清理或保存旧值；确保校验失败、`Configure` 失败和资源装配失败路径不改变原有全局状态；不重构整个全局服务容器。
+- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`docs/manual/bootstrap-config.md`
+- **依赖**：—
+- **验收线**：`go test ./bootstrap -run 'TestBootstrap|TestValidate'` 全绿；用无效 `session`/时区配置触发失败后，`time.Local`、`gin.Mode`、日志/数据库全局状态与调用前一致；失败时不打开 DB/Redis。
+- **回归测试**：在 `bootstrap/bootstrap_test.go` 增加启动前记录 `time.Local`/`gin.Mode`、失败后恢复断言；覆盖 `Configure` 失败和校验失败路径。
+- **状态**：未开始
+
+### T47 Logger 并发初始化安全（必须修复 · P1）
+
+- **来源**：I-5、F-03（`logger.Init` 修改全局 `global/skip/stopFn` 无同步）
+- **行为**：为 logger 全局状态添加同步或不可变快照替换，保证并发 `Init` 与 `L/Debug/Info/Warn/Error/With/Sync` 无数据竞争；保持现有日志格式、轮转、`Sync` 语义不变。
+- **文件**：`logger/logger.go`、`logger/logger_test.go`
+- **依赖**：—
+- **验收线**：`go test -race ./logger -count=1` 全绿；并发 `Init` 与日志输出测试不再触发 DATA RACE；现有 `TestInit/TestRotate/TestGormAdapter/TestGinAdapter/TestMask` 全绿。
+- **回归测试**：新增并发 `Init` + `Info` + `Sync` 的 `-race` 测试；重复初始化后 rotation 停止/重启测试。
+- **状态**：未开始
+
+### T48 生命周期 hooks/probes 归属与健壮性（必须修复 · P1）
+
+- **来源**：I-4、F-02、F-21、D-2（全局 hooks/probes 被 `reset` 清空；panic/nil 无隔离）
+- **行为**：将 close hooks 与 probes 归属到具体 `Application`/生命周期对象；`Bootstrap` 返回拥有独立的 hooks/probes 的应用；保留必要的包级兼容入口并明确其行为，禁止第二个 Bootstrap 静默清空存活应用的 hooks；拒绝 nil hook/probe，逐个 recover panic 并记录 stack，`/readyz` panic 返回失败/503 而非击穿连接；`logger.Sync` 独立执行；close hook LIFO 顺序保持不变。
+- **文件**：`app.go`、`app_lifecycle.go`（新增）、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/run.go`、`bootstrap/bootstrap_test.go`、`bootstrap/serve_test.go`、`bootstrap/run_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/bootstrap-config.md`
+- **依赖**：T46、T47
+- **验收线**：`go test ./bootstrap ./...` 中生命周期相关测试全绿；连续启动两个 Application 后，关闭其中一个不执行另一个的 hooks/probes；`OnClose(nil)`、hook panic、probe panic 均不影响剩余清理；`/readyz` 对 panic probe 返回 503 而非 panic。
+- **回归测试**：新增多 Application hooks/probes 隔离测试；hook/probe panic/nil 测试；`RunCloseHooks` LIFO 顺序测试；serve shutdown 后 hook 执行测试。
+- **状态**：未开始
+
+### T49 默认 cipher 失败回滚（必须修复 · P1）
+
+- **来源**：F-03、D-2（失败启动无条件 `crypt.SetDefault(nil)`）
+- **行为**：记录本次启动安装前的 cipher 默认值，仅在本次启动成功安装且未被后续覆盖时回滚；不破坏已有运行实例的 `Encrypted` 字段加解密；不改变 `crypt.Cipher` 公开接口之外的能力。
+- **文件**：`crypt/encrypted.go`、`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`crypt/regression_test.go`
+- **依赖**：T48
+- **验收线**：`go test ./crypt ./bootstrap` 全绿；先设置默认 cipher 后运行失败启动，原默认 cipher 仍可加解密；启动成功关闭时按所有权清理不误清其他实例 cipher。
+- **回归测试**：新增默认 cipher 安装/失败回滚/成功关闭测试；并发 `Encrypted.Value/Scan` 与默认值切换的 `-race` 测试。
+- **状态**：未开始
+
+### T50 Router 安全契约与路由校验（必须修复 · P1）
+
+- **来源**：I-6、I-7、F-06、F-07、F-19、D-7（`Raw` 静默绕过 Auth/Perm；Resource 重名；Build 惰性/panic）
+- **行为**：
+  1. 在 `Build`/`validateRoutes` 拒绝 `.Raw()` 与 `.Auth()/.Perm()/.Guard()`/route middleware 的组合，返回明确启动错误，不得静默丢弃安全元数据；
+  2. 修正 `Resource` Update 生成重复 `photos.update` 命名（PUT/PATCH 使用唯一名或规范规则），并处理不同前缀同末段资源的命名冲突；
+  3. 将路由构建变为 Bootstrap 明确的启动阶段：Gin 路由树冲突、缺 auth/perm 工厂返回 error，不在 serve 阶段 panic；`Handler()` 不再因提前调用冻结丢失 finalizeRouter 路由；
+  4. 保持公开路由与 URL 生成的兼容行为，不新增路由功能。
+- **文件**：`router/route.go`、`router/router.go`、`router/resource_test.go`、`router/router_test.go`、`router/regression_test.go`、`bootstrap/bootstrap.go`、`bootstrap/followup_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/http.md`
+- **依赖**：T4、T8、T48
+- **验收线**：`go test ./router ./bootstrap` 全绿；`Raw+Auth/Perm/Guard/Middleware` 启动报错；`Resource{Update}` 在真实 Bootstrap 中可启动且 PUT/PATCH 均可用；`/users/:id` 与 `/users/:name` 路由冲突在 `Bootstrap` 返回错误而非 serve panic。
+- **回归测试**：`router` 新增 Raw 安全组合/资源命名/路由冲突测试；`bootstrap` 新增 Resource Update 集成启动测试、重复名和路径冲突启动错误测试。
+- **状态**：未开始
+
+### T51 Session 懒创建与持久化边界（必须修复 · P1）
+
+- **来源**：I-9、F-08（每个非 Raw 请求都创建/保存 session，POST `/api/echo` 和 404 均下发 Set-Cookie）
+- **行为**：`Manager.From` 加载 session 时不写 cookie/不写存储；fresh 且未修改的 session 在 `Save` 时直接跳过；`Set/Delete/Regenerate/Destroy`、CSRF token 生成或显式 `Touch` 才标记 dirty 并持久化；保证同一请求内 `Session.Regenerate` 的 CSRF token 轮换与并发轮换保护不变。
+- **文件**：`middleware/session.go`、`session/manager.go`、`session/session.go`、`middleware/session_test.go`、`session/session_test.go`、`docs/architecture/session.md`
+- **依赖**：T3、T25、T26
+- **验收线**：`go test ./session ./middleware -count=1` 全绿；无 cookie 的 GET `/api/ping`、404、未修改 API 请求不产生 `Set-Cookie`、不写 session cache；设置 session 值、Destroy、Regenerate 和 CSRF 表单流程仍保存/轮换正确。
+- **回归测试**：新增“未触碰 session 不写缓存/不下发 cookie”“dirty 才保存”“并发轮换仍不覆盖新 cookie”测试；保留现有并发共享 Redis 测试。
+- **状态**：未开始
+
+### T52 MethodOverride 请求体保留与预路由边界（必须修复 · P1）
+
+- **来源**：I-8、F-09（全局预处理吞掉无 `_method` 的 form body，multipart 预认证解析）
+- **行为**：先检查 query 中的 `_method`；只有确认需要从 body 读取时才进行有界解析；解析前保存/解析后恢复 `req.Body` 与 `GetBody`，保证未改写请求的 handler 读到原始 body；避免在预路由阶段无条件调用 `ParseMultipartForm`（或改为显式 opt-in，默认不 spool）；保持 PUT/PATCH/DELETE 改写与 `BodyLimit` 行为。
+- **文件**：`middleware/method_override.go`、`middleware/method_override_test.go`、`bootstrap/bootstrap.go`（仅在注册边界确需调整时）
+- **依赖**：T8、T27
+- **验收线**：`go test ./middleware -run TestMethodOverride` 全绿；urlencoded POST（无 `_method`）handler 读到完整原 body；有 `_method` 时仍正确改写；multipart 大请求不会在鉴权/限流前无条件落盘；现有 CSRF/MethodOverride/BodyLimit 测试全绿。
+- **回归测试**：新增原始 body 保留测试、query 优先测试、multipart 预算/不 spool 测试、BodyLimit 组合测试。
+- **状态**：未开始
+
+### T53 限流预认证覆盖、键空间与故障策略（必须修复 · P1）
+
+- **来源**：F-10（`user/ip+user` pre-auth abort 绕过；后端错误 fail-open；key 缺 tenant/guard）
+- **行为**：所有限流模式都安装 pre-auth IP fallback；CSRF/413/权限拒绝路径计入 fallback 计数；认证成功后按 user 维度计数且避免重复计数；user/ip+user key 纳入 Guard/TenantID 并做不可碰撞编码；明确认证路径的后端故障 fail-closed 策略（或提供既有的安全默认策略，不新增无关功能）。不改变现有 CORS/CSRF 顺序。
+- **文件**：`middleware/ratelimit.go`、`bootstrap/bootstrap.go`、`middleware/ratelimit_internal_test.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`docs/manual/http.md`
+- **依赖**：T27、T50
+- **验收线**：`go test ./middleware ./bootstrap` 全绿；`key_by=user/ip+user` 下缺失 token、CSRF 403、413、权限 403 请求均计限流并返回 429（达阈值后）；同 UserID 不同 Tenant/Guard 不共享 bucket；Redis 故障时认证/保护路由按约定 fail-closed。
+- **回归测试**：扩展现有 `TestBootstrapUserRateLimit...`，新增 CSRF/body-limit/perm 失败路径、多租户 key 隔离、后端错误注入测试。
+- **状态**：未开始
+
+### T54 生产安全校验基线（必须修复 · P1）
+
+- **来源**：I-13、F-18、D-3（生产 Secure 未强制、trusted_proxies 过宽、`api_docs.enabled=true` 生产仅警告）
+- **行为**：在 production 启动校验中强制 `session.secure=true`、`cookie.secure=true`；校验 `server.trusted_proxies` 拒绝全网/通配宽范围（明确报错）；按既有“local/dev only”定位拒绝 production 暴露 `api_docs` 或要求显式安全配置（不新增无关功能）；检查错误文案与文档一致。保留 local/dev 默认行为。
+- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`bootstrap/apidocs.go`、`bootstrap/apidocs_test.go`、`docs/manual/bootstrap-config.md`、`docs/architecture/session.md`、`docs/manual/api-docs.md`
+- **依赖**：T2、T8、T46
+- **验收线**：`go test ./bootstrap` 全绿；production 下 `secure=false`、`trusted_proxies=["0.0.0.0/0"]`、`api_docs.enabled=true` 返回明确启动错误；local/dev 配置不回归；bootstrap 配置文档与代码一致。
+- **回归测试**：新增 production 配置矩阵测试（session/cookie/proxy/api_docs），以及合法 production 配置通过测试。
+- **状态**：未开始
+
+### T55 JWT Refresh 重放检测与并发撤销（必须修复 · P1）
+
+- **来源**：F-11（refresh 只消费不检测重用；RevokeAll 与 Sign 并发未串行化）
+- **行为**：为 refresh token 增加 token family/重用检测，检测旧 token 重放时撤销该用户/该 guard 的全族 refresh；`RevokeAll`、`Sign`、`Refresh` 共用 per-user 串行化锁并正确释放；明确 access token 短 TTL/撤销窗口并在文档中固定，不新增管理后台等业务功能。
+- **文件**：`auth/jwt.go`、`auth/auth_test.go`、`auth/regression_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
+- **依赖**：T3、T5
+- **验收线**：`go test ./auth -count=1` 全绿；旧 refresh 再次使用返回错误并撤销同族 token；并发 `Sign/Refresh/RevokeAll` 无竞态；错误 refresh/错 guard 不互相影响。
+- **回归测试**：新增 refresh 重用/族撤销/并发撤销/失败不签发测试；现有 JWT/Refresh/Revoke/RBAC 测试通过。
+- **状态**：未开始
+
+### T56 Redis Streams 队列 inflight 与保留策略（必须修复 · P1）
+
+- **来源**：F-12、P-1（批次未标记 inflight 被 XAUTOCLAIM 重复处理；stream 无 trim）
+- **行为**：`XReadGroup` 取出的整批 entry 在处理前统一标记 inflight 并由 heartbeat 续期；`reclaimPending` 跳过本地 inflight；为 stream 增加可配置/有界保留（MaxLen 近似或等价的清理策略），避免长期无限增长；保持 handler panic 恢复、重试、DLQ 语义和现有 `WithDelay` 行为。
+- **文件**：`queue/redis.go`、`queue/redis_test.go`、`queue/review_regression_test.go`、`docs/manual/queue.md`、`docs/architecture/queue.md`
+- **依赖**：T3、T13、T14
+- **验收线**：`go test ./queue -run 'TestRedis|TestAck|TestRetryDLQ|TestDelay'` 全绿；慢 handler + `WithConcurrency>1` 下无重复并发执行；stream 长度按配置/策略受控；现有 poison/DLQ/retry 测试通过。
+- **回归测试**：新增多 consumer 慢 handler/XAUTOCLAIM 复现（并发）、stream trim/XLEN 增长测试、consumer 实例名测试。
+- **状态**：未开始
+
+### T57 Database queue lease 续租与失权取消（必须修复 · P1）
+
+- **来源**：F-13、P-2（续租忽略错误、无超时、不检查 RowsAffected、不取消 handler）
+- **行为**：续租使用独立有 timeout 的 context；检查 DB error 与 `RowsAffected==0`，连续失败达到阈值时取消当前 job 的 handler context/标记 lost；lease 计算避免误用被取消的父 context；finish 保持 token 条件 ownership 校验；不改变队列公开接口。
+- **文件**：`queue/database.go`、`queue/database_test.go`、`queue/review_regression_test.go`、`docs/architecture/queue.md`
+- **依赖**：T3、T14
+- **验收线**：`go test ./queue -run 'TestDatabase|TestDatabaseConcurrent'` 全绿；模拟续租失败/RowsAffected=0 时 handler 收到取消且不会继续写入；正常长任务续租仍保持 lease；现有并发/DLQ 测试通过。
+- **回归测试**：新增续租 SQL 失败、被抢占、时钟偏移、context 取消测试。
+- **状态**：未开始
+
+### T58 RabbitMQ 连接/确认/延迟队列可靠性（必须修复 · P1）
+
+- **来源**：F-14、P-4（无重连、无 publisher confirm、按毫秒创建无界 durable delay 队列）
+- **行为**：RabbitMQ 驱动增加连接/channel 监控重建；启用 publisher confirm/mandatory 并传播发布失败；延迟队列使用有界/可回收策略（限制 TTL 类别、队列清理/上限），保持 `WithDelay` 语义；不新增新 broker 能力接口。
+- **文件**：`queue/rabbitmq.go`、`queue/rabbitmq_test.go`（新增或扩展现有 `queue/cloud_test.go`）、`docs/architecture/queue.md`
+- **依赖**：T14
+- **验收线**：`go test ./queue` 全绿；无 broker 时仍走 mock fallback；有 broker 集成测试时连接关闭后能恢复消费/发布，publish 确认失败返回错误，延迟队列数量受控/空闲可回收。
+- **回归测试**：使用可替换的 AMQP 接口/fake 或 CI RabbitMQ 容器测试：断线重连、confirm 失败、不同延迟 TTL、队列回收；无 broker 环境使用 build tag/集成测试跳过并明确报告。
+- **状态**：未开始
+
+### T59 Shutdown 期间 handler/WebSocket drain（必须修复 · P1）
+
+- **来源**：F-15、P-3（Shutdown 超时后 `srv.Close` 立即释放共享资源；hijacked WS 不等待）
+- **行为**：追踪活动 HTTP handler 与 hijacked WebSocket 连接；`shutdown_timeout` 到期后取消请求 context/关闭连接，并在有界等待后（或明确超时策略）才执行依赖资源 close hooks；`websocket.Manager.Close` 等待 connection pumps/Upgrade handler 退出；保证 Session post-handler Save 不在资源关闭后执行。
+- **文件**：`bootstrap/serve.go`、`router/router.go`、`websocket/manager.go`、`bootstrap/serve_test.go`、`bootstrap/shutdown_test.go`（新增）、`websocket/websocket_test.go`
+- **依赖**：T8、T48
+- **验收线**：`go test ./bootstrap ./websocket` 全绿；慢 handler 超过 `shutdown_timeout` 时 DB/Redis/cache close hooks 不在 handler 仍访问资源时执行；活动 WebSocket 连接在 SIGTERM 下有界退出，不再有资源关闭后写入；正常 shutdown 退出码 0。
+- **回归测试**：新增慢 handler + shutdown timeout、活动 WebSocket + SIGTERM、连接关闭期间 handler 访问 DB/cache 的集成测试。
+- **状态**：未开始
+
+### T60 SMS 部分失败契约与 Notification dedup（必须修复 · P1）
+
+- **来源**：F-16（腾讯/华为云发送部分号码失败仍返回 nil error；Notification 标记整通道成功）
+- **行为**：统一 SMS 驱动的结果/错误契约：全部失败返回 error，部分失败返回包含 Fail 信息的 typed error/结果；Notification 仅在通道完全成功时写 dedup marker，部分失败按失败通道重试/记录；不新增短信供应商。
+- **文件**：`sms/tencent.go`、`sms/huawei.go`、`sms/aliyun.go`、`sms/review_regression_test.go`（新增）、`notification/notification.go`、`notification/notification_test.go`、`docs/manual/sms.md`、`docs/architecture/notification.md`
+- **依赖**：T20、T21、T38
+- **验收线**：`go test ./sms ./notification` 全绿；模拟厂商响应中部分收件人失败时，Send 返回可识别部分失败错误，Notification 不把该通道标记为全部成功且会进入重试；全成功保持原行为。
+- **回归测试**：为腾讯/华为/阿里响应构造 fixture（全成功、全失败、部分失败），断言 SendResult 与 error；Notification 部分失败回调测试。
+- **状态**：未开始
+
+### T61 make policy 多词资源键一致性（必须修复 · P1）
+
+- **来源**：I-10、F-17（模板注册 `user_profile`，`auth.policyFor` 查找 `userprofile`，Policy 静默回退 RBAC）
+- **行为**：统一 `RegisterPolicy` 与 `policyFor` 的规范化契约；修改 `make policy` 模板使用与 `auth` 一致的 canonical 类型键；不改变资源授权语义；保留明确冲突/重复注册检查。
+- **文件**：`scaffold/templates/make/policy.go.tmpl`、`scaffold/make_test.go`、`auth/policy.go`、`auth/auth_test.go`（或新增 policy 测试）、`docs/architecture/auth.md`
+- **依赖**：T9b、T36
+- **验收线**：`go test ./scaffold ./auth` 全绿；`axon make policy UserProfile` 生成代码注册键能被 `auth.Can(..., &models.UserProfile{})` 命中；可注入 Authorizer 不会在策略存在时被静默 fallback；单字 `Post` 及重复注册测试通过。
+- **回归测试**：新增多词资源 Policy 命中/拒绝测试；生成模板输出与 `policyFor` 规范化单元测试。
+- **状态**：未开始
+
+### T62 配置嵌套键大小写与 Section env 发现（建议修复 · P2）
+
+- **来源**：I-11、F-20（Viper 递归小写化嵌套 map key；Section env 只遍历 defaults）
+- **行为**：修复/规范化配置合并，保证 connection/disk/guard/动态 map key 的大小写语义有确定行为（保留或明确报错，不静默改写）；为 Section 空 map/动态键提供可发现的 env 覆盖规则，或明确文档限制并加校验；不合并/重写整个 Viper/Section 双引擎。
+- **文件**：`config/config.go`、`config/section_loader.go`、`config/config_test.go`、`config/review_regression_test.go`、`config/section_test.go`、`docs/manual/configuration.md`、`docs/architecture/config-system.md`
+- **依赖**：T2
+- **验收线**：`go test ./config` 全绿；配置含大写 connection/disk/guard 名时按文档契约保留或返回明确错误，不静默小写化；Section 空 map env 行为有测试/文档。
+- **回归测试**：新增大小写 map key、默认 key 与嵌套 key 查找、Section 空 map `AXON_*` 测试；保留 `${VAR}`/duration/未知 section 测试。
+- **状态**：未开始
+
+### T63 Cache 保留键空间、Clear 与后端值语义（建议修复 · P2）
+
+- **来源**：F-23、P-7（`Clear` 可能删除锁键；组件前缀混杂；memory/ristretto 返回可变引用）
+- **行为**：定义并保护锁/session 等保留键前缀，`Clear` 不删除锁和运行期安全键；统一关键 key 命名空间常量；对 memory/ristretto 的 `Get` 返回值提供一致副本或明确不可变契约测试；不改变 CacheInterface 的公开签名（接口错误返回改造留未来版本）。
+- **文件**：`cache/cache.go`、`cache/redis.go`、`cache/memory.go`、`cache/ristretto.go`、`cache/database.go`、`cache/cache_test.go`、`cache/review_test.go`（新增）、`docs/manual/cache-redis-lock.md`
+- **依赖**：T3、T25
+- **验收线**：`go test ./cache ./lock ./session` 全绿；`Clear` 后持有的 lock/session 锁键仍存在且可释放；memory/ristretto 的 map/slice 修改不污染缓存值或按契约明确失败；键命名空间测试通过。
+- **回归测试**：新增 Clear 保留前缀、lock key 保护、跨后端值拷贝语义、命名空间一致性测试。
+- **状态**：未开始
+
+### T64 WebSocket Origin、连接生命周期与 bus 边界（建议修复 · P2）
+
+- **来源**：F-24、P-8（默认 Origin 接受所有来源；连接不感知 token 过期；硬编码 `"ws:bus"` 与无超时 Publish）
+- **行为**：明确并加固 Origin 默认策略（空 allowlist 不默认接受所有来源，或要求显式配置）；对长连接增加 token 过期/撤销检查或连接寿命上限；Redis bus channel 按应用/配置隔离，Publish/Close 使用有界 context 并避免串行关闭长尾；不引入新协议。
+- **文件**：`websocket/manager.go`、`websocket/connection.go`、`websocket/websocket_test.go`、`bootstrap/bootstrap.go`、`docs/architecture/websocket.md`
+- **依赖**：T7、T48
+- **验收线**：`go test ./websocket ./bootstrap` 全绿；未配置 Origin 的默认行为有安全测试；过期/撤销 token 连接被关闭或不能继续发送；不同 Application 的 Redis bus 频道隔离；关闭有界且不阻塞。
+- **回归测试**：新增恶意 Origin 握手测试、JWT 过期/撤销连接测试、双 Manager Redis bus 隔离测试、Publish 超时/关闭耗时测试。
+- **状态**：未开始
+
+### T65 CLI 最小启动边界（建议修复 · P1 子项）
+
+- **来源**：I-12、F-04（`migrate`/`seed`/`routes:list` 走完整 Bootstrap，强制 Redis/JWT/i18n 等）
+- **行为**：为 `migrate`/`seed`/`routes:list` 引入最小 boot profile，只构造命令所需依赖（至少数据库/配置/日志；不启动 Redis/WS/cron/notification 等无关组件）；`serve` 保持完整启动；不把驱动拆分子包的大重构纳入本任务。
+- **文件**：`bootstrap/run.go`、`bootstrap/migrate.go`、`bootstrap/seed.go`、`bootstrap/routes.go`、`bootstrap/options.go`、`bootstrap/bootstrap.go`、`bootstrap/run_test.go`、`docs/manual/cli-scaffold.md`、`docs/manual/getting-started.md`
+- **依赖**：T8、T48
+- **验收线**：`go test ./bootstrap -run 'TestMigrate|TestSeed|TestNewRootCommand'` 全绿；关闭 Redis 时 `migrate`/`seed` 仍可通过（在 SQLite/DB 可用时）；`serve` 仍要求完整依赖；`routes:list` 不依赖 Redis 生效。若因对外行为限制暂不实现，必须将本条保留为“建议修复”并在文档明确当前限制。
+- **回归测试**：新增关闭 Redis/miniredis 不可用情况下 `migrate`/`seed`/`routes:list` 测试，以及 `serve` 仍失败测试。
+- **状态**：未开始
+
+### T66 文档、任务索引与测试示例同步（建议修复 · P2）
+
+- **来源**：D-4、D-6、F-30（`docs/manual/testing.md` 示例缺 import；T1–T43 与新能力脱节；manual 数量/测试依赖描述漂移）
+- **行为**：更新 `docs/manual/testing.md` 可编译示例（补 import、移除不实依赖声明）；在 `docs/project/tasks.md` 合并本整改阶段并保持 T 编号/T 状态同步；更新 `docs/README.md`、`docs/manual/README.md` 数量与索引；修正 session/bootstrap-config 等文档与最终校验一致；本任务不修改业务代码。
+- **文件**：`docs/manual/testing.md`、`docs/project/tasks.md`、`docs/README.md`、`docs/manual/README.md`、`docs/architecture/session.md`、`docs/manual/bootstrap-config.md`
+- **依赖**：T45、T61（其他任务的文档更新随各任务入库；本任务做统一收尾）
+- **验收线**：`docs/manual/testing.md` 示例可编译（或通过文档代码检查）；`docs/README.md` 索引链接可达；`tasks.md` 与当前实现/状态无未登记能力；`go test ./...` 不受文档变更影响。
+- **回归测试**：文档代码块编译检查脚本/CI；链接检查；必要时为 testing 示例增加 testutil 编译测试。
+- **状态**：未开始
+
+### T67 Scaffold 生成事务与升级元数据（建议修复 · P2）
+
+- **来源**：F-29、P-5（`Generate` 部分写入留下非空半成品目录；未提供版本元数据/升级基础）
+- **行为**：`Generate` 先写临时目录，全部渲染成功后再 rename/原子落位，失败清理；生成项目写入框架/模板版本元数据（供未来 `axon upgrade` 使用），不新增升级命令本身（升级 CLI 留未来版本）。保持目录非空拒绝与 `.env` 0600 语义。
+- **文件**：`scaffold/scaffold.go`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`（与 T45 协同）、`scaffold/templates/`（仅新增/调整版本元数据模板时）、`docs/architecture/scaffold.md`
+- **依赖**：T9、T45
+- **验收线**：`go test ./scaffold` 全绿；模拟模板/写入失败后目标目录不存在或为空且无临时残留；成功生成保留所有预期文件与权限；版本元数据可读。
+- **回归测试**：注入渲染/写入错误的失败测试、临时目录清理测试、生成成功文件/权限/版本元数据测试。
+- **状态**：未开始
+
+### T68 Provider 覆盖契约守卫与 SetCache 去重保护（建议修复 · P2）
+
+- **来源**：F-05、P-6、D-5（运行期 setter 无 phase 约束；`SetCache` 覆盖显式 notifier dedup；`SetCipher/SetLogger/SetDatabase/SetRedis` 可能 split-brain）
+- **行为**：引入 bootstrap/serve 阶段标记，Provider 完成后禁止/拒绝运行期替换核心依赖（不改变 `Application` 公开字段的具体类型）；`SetCache` 只在未显式配置 dedup 时应用默认 cache，不覆盖 Provider 的 `SetDedupStore`；对无法安全传播的 `SetDatabase/SetRedis/SetCipher/SetLogger` 明确错误/文档约束，避免静默 split-brain；不进行全量依赖注入/不可变 Application 重构（留未来版本）。
+- **文件**：`app.go`、`app_cache.go`、`app_db.go`、`app_redis.go`、`app_crypt.go`、`app_logger.go`（新增或归并至 `app.go`）、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`docs/manual/project-structure.md`、`docs/manual/bootstrap-config.md`
+- **依赖**：T48、T49
+- **验收线**：`go test ./bootstrap ./...` 全绿；Provider 显式设置 notifier dedup 后调用 `SetCache` 不被覆盖；serving 开始后调用禁止的 setter 返回/记录明确错误且不静默改变运行依赖；所有已有 Provider 覆盖测试保持通过。
+- **回归测试**：Provider 阶段 setter 允许、serve 后拒绝、SetCache 保留 dedup、SetDatabase/SetRedis 覆盖边界测试；并发 serve + setter 的 `-race` 测试（验证错误路径而非竞态）。
+- **状态**：未开始
+
+---
+
+## 暂不纳入本轮修改的清单
+
+### 暂时不需要修改
+
+| 问题 | 来源与位置 | 暂缓原因 | 后续验证方法 |
+|---|---|---|---|
+| `database.FromRoute` 让数据层导入 gin/http | `database/bind.go:1-36`（F-32） | 当前设计已明确且文档注明；非本轮阻塞，移动到 `router/http` 适配层需要额外包边界调整 | 后续若支持非 Gin 复用，增加无 gin 依赖的编译/接口测试 |
+| Event WorkerPool 默认 eager 100 goroutine、队列桥接 envelope 丢失 Message.ID、Notification 构造参数为具体 `*websocket.Manager` | `event/workerpool.go:28-38`、`event/queue_bridge.go`、`notification/notification.go:41-73`（F-31） | 当前无已证实的核心功能故障；属于长期 API/资源形态优化 | 后续用 `goleak`/事件 ID 透传契约测试专项评估 |
+| `Raw()` 健康探针存在的必要性 | `bootstrap/bootstrap.go:759-776`、`router/route.go:108-111` | 健康检查绕过 session/CSRF/限流是有意设计，已在 T50 限制 Raw 与安全元数据的危险组合 | 保留 `/healthz`、`/readyz` 现有契约测试 |
+
+### 需要未来版本再考虑
+
+| 问题 | 来源与位置 | 暂缓原因 | 未来任务/验证方法 |
+|---|---|---|---|
+| 拆分全部云驱动为子包、按需/惰性启动完整能力栈 | `app.go:8-28`、`bootstrap/bootstrap.go:412-686`、`go.mod`（F-04） | 涉及公共模块布局、Options 和构建产物，属于大范围架构重构；本轮仅由 T45 解决生成项目可构建、T65 缩小 CLI 启动范围 | 未来任务 `F-04`：建立驱动注册表/子包边界；验收最小 API 应用无需 Redis/JWT/locale 可启动，依赖图/二进制体积下降 |
+| Application 运行期依赖完全不可变、移除所有 setter、统一依赖注入 | `app.go:31-37,84-108`、`app_*.go`（F-05/D-5） | 会破坏现有 Provider/测试公开契约，需单独版本设计；T68 先做阶段守卫与去重保护 | 未来任务 `F-05`：`Options` 构造期注入全部核心依赖；`Set*` 移除/弃用；验收并发两个 Application 无全局串扰 |
+| 其余全局注册表/服务（`database.SetEnv/SetIDStrategy/SetNodeID`、tracing、factory/seeder/policy 全局等）完全实例化 | `database/model.go:18-42`、`database/env.go:7-15`、`tracing/tracing.go`、`auth/policy.go`、`factory/factory.go`、`seed/seeder.go`（F-03） | 需要 GORM 回调与多个包 API 的长期迁移；T46/T47/T48/T49 先覆盖启动回滚、logger 并发和 lifecycle/cipher | 未来任务 `F-03b`：按能力引入 per-Application injection；验收多实例并发启动和关闭无串扰 |
+| Viper `Config` 与 `Section[T]` 两套加载/优先级/校验管线合并 | `config/config.go`、`config/section_loader.go`、`config/section.go`（F-20） | 当前功能可用；合并会改变配置扩展/兼容契约；T62 只修复大小写/env 可发现性 | 未来 `F-20`：单一配置加载器/快照；验收所有既有配置优先级与错误路径回归 |
+| Session/Cron/Lock 分布式锁 TTL 续期、Stop 重入与失权回调重构 | `cron/scheduler.go:262-288`、`session/manager.go:300-323`、`lock/lock.go:100-200`（F-22） | 需要统一 lock/lease API，影响多个并发组件；当前先通过 T48/T57/T59 修生命周期和队列边界 | 未来 `F-22`：增加 lease heartbeat/lost context 契约；验收慢临界区、并发 Stop、多实例租约测试 |
+| Cache 接口区分 unavailable 与 miss、返回副本的统一接口改造 | `cache/redis.go:57-101`、`cache/cache.go`（F-23） | 会改变公共 `CacheInterface` 签名，属于 API 演进；T63 先处理保留键空间/清理/值语义 | 未来 `F-23`：错误类型/上下文超时；验收 Redis 故障不误判 miss，跨后端副本语义一致 |
+| HTTPClient SSRF allowlist、重定向策略、响应体硬上限 | `httpclient/client.go`（F-25） | 需要新增安全配置/API，超出本轮既有缺陷修复范围；当前先通过文档警示 | 未来 `F-25`：SafeURL/私网/元数据拒绝与响应上限；验收恶意 URL/重定向/超大响应测试 |
+| RBAC Authorizer `Check` 向 context/error 返回迁移、version bump 管理 API | `auth/authorizer.go:13-58`、`auth/policy.go`（F-26） | 公开接口变更影响 middleware/用户自定义实现；当前 T55/T61 先修 JWT/策略键 | 未来 `F-26`：`Check(ctx,...) (bool,error)` 或 context-aware 变体；验收 provider 超时/故障 fail-closed，全量失效测试 |
+| Filesystem local Put size/ACL/原子写、symlink TOCTOU、S3 presign TTL 统一校验 | `filesystem/local.go:40-160`、`filesystem/s3.go`、`filesystem/helpers.go`（F-27） | T44 先解决 P0 根目录隔离；其余涉及驱动接口/安全策略，单独任务避免扩散 | 未来 `F-27`：统一 `validateTTL`、size/atomic/ACL 契约；验收保留路径、超大上传、symlink race、presign 过期测试 |
+| Crypt keyring/多代密钥 id、cookie HMAC previous key 兼容、批量重加密工具 | `crypt/cipher.go`、`crypt/encrypted.go`、`cookie/cookie.go`（F-28） | 属于密钥管理能力演进和 CLI 新功能，非本轮缺陷修复 | 未来 `F-28`：key id/ciphertext metadata/轮换 reencrypt 命令；验收多代轮换/旧 cookie 兼容/重加密 |
+| NSQ 多 nsqd 故障转移、RocketMQ 真实 broker Probe/批量确认语义 | `queue/nsq.go`、`queue/rocketmq.go`（F-14 剩余部分） | T58 先修 RabbitMQ；NSQ/RocketMQ 需要真实 broker 契约和后续接口变化 | 未来 `F-14b`：RabbitMQ/NSQ/RocketMQ 统一连接健康/重连 contract test，验收断线/节点故障/批量重试 |
+
+---
+
+## 整改阶段收尾验收（替换原收尾验收）
 
 ```bash
-go build ./... && go vet ./... && go test ./...
+# 1. 框架库全量检查
+go build ./... && go vet ./... && go test ./... && go test -race ./...
+
+# 2. 生成项目独立构建与运行（按 T45 确定的版本/replace 策略）
+#    temp=$(mktemp -d); axon new example.com/verify; cd "$temp/verify"
+#    go mod tidy && go build ./... && go test ./...
+#    go run . migrate && go run . seed
+#    启动 serve（独立端口）验证 /healthz /api/ping /openapi.json，SIGTERM 退出 0
+
+# 3. 整改专项回归
+go test ./bootstrap ./router ./session ./middleware ./config ./queue ./auth ./sms ./notification ./websocket ./cache ./scaffold -count=1
+go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./auth ./notification ./websocket -count=1
+
+# 4. 多实例集成测试（CI 专用，Redis/DB/broker 可用时执行；不可用时必须跳过并记录原因）
+#    2+ 进程：Redis Streams 重复/stream 长度、DB queue lease、cron/session 共享 Redis、WS bus、SIGTERM drain
 ```
 
-覆盖端：框架库编译、静态检查、全部单测；脚手架冒烟（T9 的「生成 → 编译 → 启动」）单独走一遍。
+覆盖验收结论必须记录：`go build`、`go vet`、`go test`、`go test -race`、生成项目独立 `go mod tidy/build/test/serve`、多实例集成测试（或明确环境不可用及跳过的测试列表）。任何一项失败都不得标记阶段完成。
