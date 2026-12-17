@@ -180,6 +180,14 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("session.domain", "")
 	v.SetDefault("session.path", "/")
 
+	// cookie (business cookies; session.* stays separate)
+	v.SetDefault("cookie.path", "/")
+	v.SetDefault("cookie.domain", "")
+	v.SetDefault("cookie.secure", false)
+	v.SetDefault("cookie.http_only", true)
+	v.SetDefault("cookie.same_site", "lax")
+	v.SetDefault("cookie.max_age", 0)
+
 	// csrf
 	v.SetDefault("csrf.enabled", true)
 	v.SetDefault("csrf.header_name", "X-CSRF-Token")

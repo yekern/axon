@@ -9,6 +9,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/cookie"
 	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
@@ -59,6 +60,7 @@ type Application struct {
 	mailer     mail.Mailer
 	validator  *validate.Validator
 	session    *session.Manager
+	cookie     *cookie.Manager
 	ws         *websocket.Manager
 	notifier   *notification.Notifier
 	view       *view.Renderer

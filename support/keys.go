@@ -13,6 +13,7 @@ type ContextKey string
 const (
 	IdentityKey   ContextKey = "axon:identity"   // *support.Identity — current principal (T5)
 	SessionKey    ContextKey = "axon:session"    // *session.Manager (T25)
+	CookieKey     ContextKey = "axon:cookie"     // *cookie.Manager (business cookies)
 	ScopesKey     ContextKey = "axon:scopes"     // per-request scopes/permission cache (T4/T5)
 	I18nKey       ContextKey = "axon:i18n"       // *i18n.Manager (T17)
 	ValidateKey   ContextKey = "axon:validator"  // *validate.Validator (T24)

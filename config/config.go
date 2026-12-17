@@ -37,6 +37,7 @@ type Config struct {
 	Sms        SmsConfig        `mapstructure:"sms"`
 	Mail       MailConfig       `mapstructure:"mail"`
 	Session    SessionConfig    `mapstructure:"session"`
+	Cookie     CookieConfig     `mapstructure:"cookie"`
 	View       ViewConfig       `mapstructure:"view"`
 	Vite       ViteConfig       `mapstructure:"vite"`
 	Tracing    TracingConfig    `mapstructure:"tracing"`

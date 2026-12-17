@@ -24,6 +24,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/cookie"
 	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
@@ -348,6 +349,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	crypt.SetDefault(cipher)
 	app.SetCipher(cipher)
+	app.SetCookie(cookie.New(cfg.Cookie, cipher))
 
 	// log.gorm_level is the default for connections that do not set their own.
 	if cfg.Log.GormLevel != "" {
@@ -638,6 +640,7 @@ func finalizeRouter(app *axon.Application) error {
 		c.Set("logger", app.Logger())
 		c.Set("config", app.Config())
 		c.Set(string(support.AuthorizerKey), app.Authorizer())
+		c.Set(string(support.CookieKey), app.Cookie())
 		c.Set("view", app.View())
 	})
 
@@ -704,6 +707,18 @@ func validateConfig(cfg *config.Config) error {
 		}
 	default:
 		return fmt.Errorf("bootstrap: invalid session.same_site %q", cfg.Session.SameSite)
+	}
+	if cfg.Cookie.MaxAge < 0 {
+		return fmt.Errorf("bootstrap: invalid cookie.max_age %d (want >= 0)", cfg.Cookie.MaxAge)
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Cookie.SameSite)) {
+	case "", "lax", "strict":
+	case "none":
+		if !cfg.Cookie.Secure {
+			return errors.New("bootstrap: cookie.same_site=none requires cookie.secure=true")
+		}
+	default:
+		return fmt.Errorf("bootstrap: invalid cookie.same_site %q", cfg.Cookie.SameSite)
 	}
 	return nil
 }
