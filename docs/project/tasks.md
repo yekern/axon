@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T87 已完成;阶段 6 后续演进任务全部完成。
+> 当前进度:T44-T87 已完成;阶段 6 后续演进任务全部完成。阶段 7 后续治理规划(T88-T95)已排期,待按优先级实施。
 
 ### 任务分类总览
 
@@ -1047,3 +1047,94 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 ```
 
 覆盖验收结论必须记录：`go build`、`go vet`、`go test`、`go test -race`、生成项目独立 `go mod tidy/build/test/serve`、多实例集成测试（或明确环境不可用及跳过的测试列表）。任何一项失败都不得标记阶段完成。
+
+---
+
+## 阶段 7 · 后续治理规划（T88–T95，按优先级）
+
+> 来源:对 T75-T87 实施结果的二次收口检查(源码行为、测试边界与依赖图)。本阶段不重做已完成任务;优先修复已验证的作用域回归与跨应用数据风险,再收口外部依赖/构建形态与遗留边界。每片仍按「独立提交、先补回归、只改候选文件清单」执行。
+
+### 优先级总览
+
+| 任务 | 等级 | 来源 | 主题 | 依赖 |
+|---|---|---|---|---|
+| T88 Application 时区与数据库作用域闭环 | **P1/P2** | T80a/T80b 收口 | cron 空时区继承 app.location、DB AutoMigrate/作用域残留全局 | T80 |
+| T89 `crypt.Encrypted` 与 DB/App cipher 作用域绑定 | **P1/P2** | T80a/T82 收口 | 消除 GORM 加密字段对全局 `crypt.Default()` 的写/读串扰 | T80、T82 |
+| T90 真实外部依赖验收与驱动状态收口 | **P1/P2** | T81/T85 未执行边界 | 真实 broker/云存储 CI 验收、RocketMQ Probe/重连语义与状态更新 | T81、T85 |
+| T91 logger/gin 适配拆包与核心依赖图净化 | **P2** | T87 直接依赖残留 | `database` 经 logger 仍传递 gin；拆出 gin 适配器 | T73、T87 |
+| T92 logger/tracing per-Application 与并发运行契约 | **P2/P3** | T80a 收口 | 消除 logger/tracing/gin mode 的进程全局串扰或明确单运行时契约 | T80、T91 |
+| T93 剩余非核心 setter 收敛与 Options 构造期注入 | **P3** | T80b 兼容 shim | mail/sms/queue/filesystem/httpclient 等剩余 setter 迁移 | T80 |
+| T94 可选驱动真正子包化与生成项目最小模板 | **P3** | T83 后续 | 从构建标签进一步到驱动子包/最小模板与 core-tag 测试覆盖 | T83、T91 |
+| T95 `crypt:reencrypt` 备份日志原子性与生产保护 | **P3** | T82 可靠性余项 | 提交与备份写入崩溃窗口、生产执行保护、恢复校验 | T82 |
+
+### T88 Application 时区与数据库作用域闭环（P1/P2）
+
+- **来源**:T80a 停止修改进程全局 `time.Local` 后,`cron.New` 在 `cron.timezone=""` 时仍回退 `time.Local`(与 `config/cron.go` 注释“empty follows app.timezone”不一致);`database.AutoMigrate`/部分环境校验仍读取进程全局 `database.CurrentEnv`;`util/datetime` 默认 `nil` 仍使用 `time.Local`;多 Application 的时区、DB env/ID/node 仍存在隐式全局回退边界。
+- **行为**:把 Application-scoped `app.Location()`/`database.Scope` 显式注入 cron 调度(空 `cron.timezone` 继承应用时区,非法时区保持明确错误/告警策略)、DB AutoMigrate/env 校验与相关文档路径;保留 `time.Local`/全局 database env 的兼容 shim 但不再作为 scoped DB/cron 的隐式来源;补齐多应用交替运行时区/环境/DB scope 回归。
+- **候选文件**:`cron/{scheduler.go,scheduler_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`database/{migrate.go,scope.go,env.go,manager.go}`、`util/{datetime.go,datetime_test.go}`、`docs/manual/{cron.md,database.md}`、`docs/architecture/{cron.md,database.md,core-architecture.md}`
+- **依赖**:T80
+- **验收线**:`go test ./cron ./database ./bootstrap ./util -count=1` 与 `go test -race ./cron ./database ./bootstrap -count=1` 全绿;两个 Application 不同 `app.timezone` 下 cron 空时区按各自 location 调度、DB AutoMigrate/env 校验按各自 scope 工作,不依赖全局 `time.Local`;旧单应用/显式 `cron.timezone` 行为兼容。
+- **回归测试**:cron 空/显式/非法时区、多应用时区交替、DB scope env/migrate guard、`util` location 默认与显式传入、失败回滚不污染其他应用;**状态**:未开始
+
+### T89 `crypt.Encrypted` 与 DB/App cipher 作用域绑定（P1/P2）
+
+- **来源**:T80a 增加了 `Application.CryptScope()`,但 `crypt.Encrypted.Value/Scan` 仍只读进程全局 `crypt.Default()`;两个 Application 使用不同 `app.key` 且同时持有加密模型连接时,后启动应用的 cipher 会覆盖先启动应用后续写入/扫描,存在跨应用写错密钥或解密失败的数据串扰风险。
+- **行为**:让 GORM `crypt.Encrypted` 字段在数据库连接/语句作用域内绑定对应 Application 的 cipher(优先使用 DB scope/上下文;无 scope 时保留全局 `crypt.Default` 兼容);密文继续携带 key id/多代 keyring 语义,读取时按 metadata/keyring 明确失败(`ErrMissingKey`),写入使用所属 Application 当前 key;旧 global/`SetDefault` 调用与旧 vN 密文兼容;多应用并发创建/读取加密模型回归。
+- **候选文件**:`crypt/{encrypted.go,cipher.go,scope.go,cipher_test.go}`、`database/{scope.go,gorm.go,manager.go,scope_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`docs/manual/{crypt.md,database.md}`、`docs/architecture/{crypt.md,database.md}`
+- **依赖**:T80、T82
+- **验收线**:`go test ./crypt ./database ./bootstrap -count=1` 与 `go test -race ./crypt ./database ./bootstrap -count=1` 全绿;两个不同 key 的 Application 并发写/读加密字段互不串扰;缺失/错误 key 返回明确错误;无 scope 的旧用法兼容。
+- **回归测试**:双 Application 并发加密写入/读取、keyring 多代读取、DB scope 缺失回退、GORM Create/Update/Query 路径、旧 ciphertext vN 兼容、关闭/回滚不串扰;**状态**:未开始
+
+### T90 真实外部依赖验收与驱动状态收口（P1/P2）
+
+- **来源**:T81 明确当前环境无真实 RabbitMQ/NSQ/RocketMQ broker,仅验证 skip/编译/mock;T85 的 OSS/COS/OBS/Kodo multipart/ACL/SSE 只有 helper/mock 构造验证,未完成真实云/对象存储往返;RocketMQ `Probe` 当前固定返回 `ErrProbeUnverified`,NSQ/RocketMQ 仍标记实验性;T74/T81 文档明确未验证前不得宣称生产级可靠。
+- **行为**:在具备 Docker/服务的 CI 或预发环境实际执行 `scripts/broker-integration.sh` 与新增/env 门控的真实云存储验收(S3/MinIO 必备,OSS/COS/OBS/Kodo 可选凭据);修复真实运行暴露的问题(连接重连/批量 ack/重试/DLQ/NSQ failover/RocketMQ 消费语义/云分片 Abort/校验和/ACL/SSE);若 RocketMQ SDK 仍无可靠 Probe,保留 fail-closed 并明确配置/探测策略;只在有真实执行记录后更新驱动“实验性/已验证”状态与文档。
+- **候选文件**:`queue/{integration_test.go,nsq.go,rocketmq.go,rabbitmq.go}`、`filesystem/{s3.go,oss.go,cos.go,obs.go,kodo.go,cloud_integration_test.go}`、`scripts/{broker-integration.sh,docker-compose.brokers.yml,verify-release.sh}`、CI 配置、`docs/manual/{queue.md,storage.md}`、`docs/architecture/{queue.md,storage.md}`
+- **依赖**:T81、T85
+- **验收线**:真实 broker/云环境套件全部通过并保存 CI/验收日志;无环境时所有真实用例仍逐项 skip 并打印原因;文档准确区分“mock/helper 验证”与“真实环境验证”;不把 skip 写成往返通过。
+- **回归测试**:真实 RabbitMQ/NSQ/RocketMQ 与可选云往返、故障/重连/重试/DLQ/Abort、无环境 skip 路径、驱动状态与模板文案一致性;**状态**:未开始
+
+### T91 logger/gin 适配拆包与核心依赖图净化（P2）
+
+- **来源**:T87 已移除 `database` 对 gin/`axon/http` 的直接 import,但 `database` 依赖 `logger`,而 `logger` 包内仍直接编译 gin 适配文件;实测 `go list -deps ./database` 仍包含 `github.com/gin-gonic/gin`,核心数据层依赖图未彻底净化。
+- **行为**:把 gin 日志/恢复适配器从 `logger` 核心拆到独立子包/可选注册适配(如 `logger/ginadapter` 或构造期注入),`bootstrap`/`router` 显式安装;保持现有 `logger.GinLogger` 等公开兼容入口按弃用 shim 处理;确保核心包 `database`/`config`/`crypt` 等不通过 logger 传递 gin。
+- **候选文件**:`logger/{logger.go,gin.go,ginadapter/*,logger_test.go}`、`middleware/{accesslog.go,recovery.go,accesslog_test.go}`、`router/`、`bootstrap/bootstrap.go`、`docs/manual/logger.md`、`docs/architecture/logger.md`
+- **依赖**:T73、T87
+- **验收线**:`go test ./logger ./database ./router ./bootstrap -count=1` 全绿;`go list -deps ./database` 不再出现 `github.com/gin-gonic/gin`;现有 gin 访问/错误日志行为与格式不回归。
+- **回归测试**:logger 核心无 gin 编译、gin 适配器独立安装、database 依赖图断言、bootstrap/router 日志输出回归、兼容 shim 边界;**状态**:未开始
+
+### T92 logger/tracing per-Application 与并发运行契约（P2/P3）
+
+- **来源**:T80a 为 policy/factory/seeder/DB scope 做了实例化,但 `logger.L()`、tracing 全局 provider、Gin mode 等仍为进程级;T73 只保证失败回滚/关闭所有权,不保证两个同时运行的 Application 各自日志 sink、trace provider、Gin mode 完全不串扰。
+- **行为**:明确并收口“多 Application 并发运行”契约:可选地为 Application 绑定独立 logger sink/日志中间件与 tracer provider 路由(或明确限制为单 active runtime 并在启动冲突时拒绝);消除/显式标注 Gin mode 等纯进程全局设置;保证交替关闭/重启不会错误关闭另一应用 sink/provider。
+- **候选文件**:`logger/*`、`tracing/*`、`bootstrap/{bootstrap.go,serve.go,regression_test.go}`、`middleware/{accesslog.go,recovery.go,tracing.go}`、`docs/architecture/{core-architecture.md,logger.md,tracing.md}`、`docs/manual/bootstrap-config.md`
+- **依赖**:T80、T91
+- **验收线**:`go test ./logger ./tracing ./middleware ./bootstrap -count=1` 与相关 `-race` 全绿;两个 Application 交替/并发启动关闭时日志 sink、trace provider、关闭所有权互不覆盖;若保留进程级 Gin mode 则启动冲突/限制有明确错误与文档。
+- **回归测试**:多应用 logger/tracing 生命周期与失败回滚、交替关闭、并发启动拒绝/隔离、Gin mode 边界;**状态**:未开始
+
+### T93 剩余非核心 setter 收敛与 Options 构造期注入（P3）
+
+- **来源**:T80b 仅冻结核心依赖 setter,`app_*.go` 仍保留 mailer/sms/queue/filesystem/httpclient/i18n/captcha/session/cookie/cron/validator/view/websocket/notifier 等非核心 `Set*` Provider 兼容入口;Provider 阶段替换能力与构造期 Options 注入双轨仍存在。
+- **行为**:为剩余可替换能力补充 `bootstrap.Options` 构造期注入字段并在装配时优先使用;Provider 阶段非核心 setter 标记弃用/返回明确迁移错误,保留必要的兼容 shim 边界与测试;`bootstrap` 测试/示例迁移到 Options,避免运行期依赖 graph split-brain。
+- **候选文件**:`bootstrap/{options.go,bootstrap.go,followup_test.go,regression_test.go}`、`app_*.go`、`docs/manual/bootstrap-config.md`、`docs/architecture/core-architecture.md`、相关 Provider 示例/测试
+- **依赖**:T80
+- **验收线**:`go test ./bootstrap ./notification ./filesystem ./mail ./sms ./queue -count=1` 全绿;非核心能力通过 Options 注入生效且 Provider 阶段 setter 拒绝/迁移提示明确;既有手动 Application 构造兼容路径有测试;文档列出迁移表。
+- **回归测试**:Options 注入对象身份、Provider setter 边界、默认构造不泄漏、兼容 shim 与旧构造路径;**状态**:未开始
+
+### T94 可选驱动真正子包化与生成项目最小模板（P3）
+
+- **来源**:T83 使用 `-tags axon_core` 粗粒度排除云/外部队列驱动并新增 `minimal` 包,但驱动仍与核心包同目录,`go test -tags axon_core ./filesystem` 因整文件 tag 变为无测试,`axon new` 仍只生成完整能力模板;生成项目默认仍引入/编译全量驱动。
+- **行为**:将可选云存储/云短信/云邮件/外部队列驱动拆为可独立 import 的子包或细粒度注册包(或至少拆分 core/cloud 测试文件,保证 core tag 有真实测试);为 `axon new` 增加 `--minimal` 模板(基于 `minimal` 包、独立 go.mod/README/配置),或生成项目提供明确可选驱动导入注册方式;更新依赖图/二进制度量脚本。
+- **候选文件**:`filesystem/`、`sms/`、`mail/`、`queue/` 驱动与测试文件、`scaffold/{scaffold.go,templates/*,templates_minimal/*}`、`cmd/new.go`、`scripts/measure-minimal.sh`、`docs/manual/cli-scaffold.md`、`docs/architecture/framework-overview.md`
+- **依赖**:T83、T91
+- **验收线**:`go test ./... -count=1`、`go build -tags axon_core ./...`、`go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1` 全绿且 core tag 有实际测试覆盖;生成默认与最小项目均独立 `go mod tidy && go build ./... && go test ./...` 通过;度量记录依赖图/体积变化。
+- **回归测试**:驱动子包/标签构建、core tag 测试覆盖、最小模板生成/构建/测试、默认模板回归、度量脚本;**状态**:未开始
+
+### T95 `crypt:reencrypt` 备份日志原子性与生产保护（P3）
+
+- **来源**:T82 的 `crypt:reencrypt` 在每批事务提交后才追加 `--backup-file` JSONL;进程在“DB commit 已成功但备份文件尚未落盘”窗口崩溃会丢失该批回滚记录;生产环境执行缺少类似 migrate/seed 的显式确认边界;回滚文件中列/映射一致性校验仍可加强。
+- **行为**:保证重加密提交与备份记录一致(备份先 durably 写入/临时文件+fsync/事务日志或 DB journal 表,失败补偿;或引入可恢复 checkpoint),补充 rollback 文件跨批/损坏/字段不匹配校验;为 production 增加危险操作保护/显式 `--force`(或明确文档策略),保留 dry-run/幂等/续跑语义。
+- **候选文件**:`bootstrap/{reencrypt.go,reencrypt_test.go}`、`docs/manual/crypt.md`、`docs/architecture/crypt.md`
+- **依赖**:T82
+- **验收线**:`go test ./bootstrap ./crypt -count=1` 与 `go test -race ./bootstrap ./crypt -count=1` 全绿;模拟提交后备份写入失败/进程中断可恢复或明确拒绝且不产生不可回滚静默变更;rollback 校验和 production guard 测试通过。
+- **回归测试**:备份持久化失败补偿/恢复、JSONL 损坏/字段不匹配/重复记录、production guard、dry-run/幂等/回滚/续跑不回归;**状态**:未开始
