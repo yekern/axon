@@ -25,6 +25,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/cookie"
+	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/logger"
@@ -1027,4 +1028,83 @@ func TestBootstrapReadyzRecoversPanicProbe(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "panic") {
 		t.Fatalf("/readyz body missing panic detail: %s", w.Body.String())
 	}
+}
+
+func TestBootstrapDefaultCipherOwnership(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	prev := crypt.Default()
+	t.Cleanup(func() { crypt.SetDefault(prev) })
+	prevCipher, err := crypt.NewCipher("base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crypt.SetDefault(prevCipher)
+	assertDefaultRoundTrip := func(t *testing.T, want, plain string) {
+		t.Helper()
+		if crypt.Default() == nil {
+			t.Fatalf("%s: default cipher is nil", want)
+		}
+		ct, err := crypt.NewEncrypted(plain).Value()
+		if err != nil {
+			t.Fatalf("%s: Value: %v", want, err)
+		}
+		var got crypt.Encrypted
+		if err := got.Scan(ct); err != nil {
+			t.Fatalf("%s: Scan: %v", want, err)
+		}
+		if got.String() != plain {
+			t.Fatalf("%s: round trip = %q, want %q", want, got.String(), plain)
+		}
+	}
+
+	// Failed startup after cipher assembly must restore the prior cipher.
+	mr := miniredis.RunT(t)
+	_, err = bootstrap.Bootstrap(bootstrap.Options{
+		Name: "cipher-fail", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+		Providers: []axon.Provider{func(*axon.Application) error {
+			return errors.New("provider failed after cipher")
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected provider failure")
+	}
+	if crypt.Default() != prevCipher {
+		t.Fatal("failed startup did not restore previous default cipher")
+	}
+	assertDefaultRoundTrip(t, "previous after failure", "keep-working")
+
+	// Successful close restores the prior cipher only when this app still owns
+	// the default; a later owner must not be clobbered.
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "cipher-close", Version: "0.0.0", ConfigPath: testConfig(t, miniredis.RunT(t).Addr()),
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	if crypt.Default() == prevCipher {
+		t.Fatal("successful Bootstrap did not install its cipher")
+	}
+	app.Close()
+	if crypt.Default() != prevCipher {
+		t.Fatal("successful close did not restore previous default cipher")
+	}
+	assertDefaultRoundTrip(t, "previous after close", "still-working")
+
+	app2, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "cipher-owner", Version: "0.0.0", ConfigPath: testConfig(t, miniredis.RunT(t).Addr()),
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap app2: %v", err)
+	}
+	otherCipher, err := crypt.NewCipher("base64:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")
+	if err != nil {
+		app2.Close()
+		t.Fatal(err)
+	}
+	crypt.SetDefault(otherCipher)
+	app2.Close()
+	if crypt.Default() != otherCipher {
+		t.Fatal("closing app2 clobbered a later cipher owner")
+	}
+	crypt.SetDefault(prevCipher)
 }

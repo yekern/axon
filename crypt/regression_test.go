@@ -2,6 +2,7 @@ package crypt
 
 import (
 	"bytes"
+	"sync"
 	"testing"
 )
 
@@ -27,6 +28,80 @@ func TestDecryptBytesAfterKeyRotation(t *testing.T) {
 	}
 	if !bytes.Equal(got, []byte("binary secret")) {
 		t.Fatalf("DecryptBytes = %q", got)
+	}
+}
+
+func TestDefaultCipherOwnershipAndConcurrentAccess(t *testing.T) {
+	prev := Default()
+	t.Cleanup(func() { SetDefault(prev) })
+	c1, err := NewCipher(testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := NewCipher(testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetDefault(c1)
+	if Default() != c1 {
+		t.Fatal("SetDefault did not install cipher")
+	}
+	if CompareAndSwapDefault(c2, nil) {
+		t.Fatal("CompareAndSwapDefault succeeded for wrong expected cipher")
+	}
+	if !CompareAndSwapDefault(c1, c2) || Default() != c2 {
+		t.Fatal("CompareAndSwapDefault failed for installed cipher")
+	}
+
+	// Concurrent Value/Scan loads and default swaps must not data-race and
+	// must always use a complete atomic snapshot.
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := range 500 {
+			if i%2 == 0 {
+				SetDefault(c1)
+			} else {
+				SetDefault(c2)
+			}
+		}
+	}()
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 300 {
+				if _, err := NewEncrypted("race-value").Value(); err != nil {
+					t.Errorf("Value during default swap: %v", err)
+					return
+				}
+				var e Encrypted
+				if err := e.Scan(nil); err != nil {
+					t.Errorf("Scan(nil) during default swap: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	// A stable round-trip still works after concurrent switching.
+	SetDefault(c1)
+	ct, err := NewEncrypted("stable").Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Encrypted
+	if err := got.Scan(ct); err != nil {
+		t.Fatalf("Scan stable ciphertext: %v", err)
+	}
+	if got.String() != "stable" {
+		t.Fatalf("Scan stable = %q, want stable", got.String())
 	}
 }
 

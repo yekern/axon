@@ -205,19 +205,15 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	prevDBStrategy := database.IDStrategy()
 	prevDBNode := database.SnowflakeNodeID()
 	var (
-		envApplied     bool
-		ginRedirected  bool
-		loggerInited   bool
-		dbChanged      bool
-		resourcesArmed bool
-		success        bool
+		envApplied    bool
+		ginRedirected bool
+		loggerInited  bool
+		dbChanged     bool
+		success       bool
 	)
 	defer func() {
 		if success {
 			return
-		}
-		if resourcesArmed {
-			crypt.SetDefault(nil)
 		}
 		app.Close()
 		if loggerInited {
@@ -274,7 +270,6 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	if err := database.SetNodeID(cfg.App.SnowflakeNode); err != nil {
 		return nil, fmt.Errorf("bootstrap: %w", err)
 	}
-	resourcesArmed = true
 
 	// Config section TTL timers/watchers stop with the app lifecycle.
 	app.OnClose(app.Config().Close)
@@ -516,7 +511,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	if err != nil {
 		return fmt.Errorf("bootstrap: crypt: %w", err)
 	}
+	prevCipher := crypt.Default()
 	crypt.SetDefault(cipher)
+	app.OnClose(func() {
+		// Only restore if this application's cipher still owns the default;
+		// a later application's cipher must not be clobbered.
+		crypt.CompareAndSwapDefault(cipher, prevCipher)
+	})
 	app.SetCipher(cipher)
 	app.SetCookie(cookie.New(cfg.Cookie, cipher))
 
