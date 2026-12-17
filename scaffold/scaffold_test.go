@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,7 +107,7 @@ func TestGenerate(t *testing.T) {
 	}
 
 	for _, p := range []string{
-		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
+		"go.mod", ".axon.json", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
 		"config/config.go", "config/payment.go",
 		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
 		"app/provider_events.go", "app/provider_cron.go",
@@ -366,4 +367,90 @@ func TestGenerate(t *testing.T) {
 	} else if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf(".env permissions = %o, want 600", perm)
 	}
+	meta, err := ReadMetadata(dir)
+	if err != nil {
+		t.Fatalf("ReadMetadata: %v", err)
+	}
+	if meta.SchemaVersion != 1 || meta.FrameworkVersion == "" || meta.Template != TemplateName ||
+		meta.TemplateVersion != TemplateVersion || meta.Module != "example.com/demo" || meta.AppName != "demo" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	if info, err := os.Stat(filepath.Join(dir, MetadataFile)); err != nil {
+		t.Fatalf("stat metadata: %v", err)
+	} else if perm := info.Mode().Perm(); perm != 0o644 {
+		t.Fatalf("metadata permissions = %o, want 644", perm)
+	}
+}
+
+func assertNoScaffoldTemp(t *testing.T, parent string) {
+	t.Helper()
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", parent, err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".axon-scaffold-") {
+			t.Fatalf("leftover scaffold temp directory %q", e.Name())
+		}
+	}
+}
+
+func TestGenerateRollsBackOnFailure(t *testing.T) {
+	t.Run("render failure leaves no target or temp", func(t *testing.T) {
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "demo")
+		hooks := generateHooks{render: func(src, dst string, data any) error {
+			if strings.HasSuffix(dst, "main.go") {
+				return errors.New("injected render failure")
+			}
+			return render(src, dst, data)
+		}}
+		if err := generateWithHooks(dir, "example.com/demo", "", hooks); err == nil {
+			t.Fatal("Generate should fail on injected render error")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("target dir exists after failed render: %v", err)
+		}
+		assertNoScaffoldTemp(t, parent)
+	})
+
+	t.Run("render failure keeps preexisting empty target empty", func(t *testing.T) {
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "demo")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hooks := generateHooks{render: func(src, dst string, data any) error {
+			if strings.HasSuffix(dst, "README.md") {
+				return errors.New("injected write failure")
+			}
+			return render(src, dst, data)
+		}}
+		if err := generateWithHooks(dir, "example.com/demo", "", hooks); err == nil {
+			t.Fatal("Generate should fail on injected render error")
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("preexisting target should remain: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("preexisting target is not empty after failed render: %v", entries)
+		}
+		assertNoScaffoldTemp(t, parent)
+	})
+
+	t.Run("metadata write failure leaves no target or temp", func(t *testing.T) {
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "demo")
+		hooks := generateHooks{writeMetadata: func(string, ProjectMetadata) error {
+			return errors.New("injected metadata write failure")
+		}}
+		if err := generateWithHooks(dir, "example.com/demo", "", hooks); err == nil {
+			t.Fatal("Generate should fail on injected metadata error")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("target dir exists after failed metadata write: %v", err)
+		}
+		assertNoScaffoldTemp(t, parent)
+	})
 }

@@ -10,6 +10,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"go/format"
 	"io/fs"
@@ -84,13 +85,75 @@ func DirName(module string) string {
 // "default").
 func Templates() []string { return []string{"default"} }
 
+// MetadataFile is written at the generated project root for future upgrade
+// tooling. It records the framework and template versions without adding any
+// upgrade command in this version.
+const MetadataFile = ".axon.json"
+
+// TemplateName and TemplateVersion identify the embedded skeleton generation.
+const (
+	TemplateName    = "default"
+	TemplateVersion = "1"
+)
+
+// ProjectMetadata is persisted in MetadataFile. SchemaVersion is bumped only
+// for incompatible metadata layout changes.
+type ProjectMetadata struct {
+	SchemaVersion    int    `json:"schema_version"`
+	FrameworkVersion string `json:"framework_version"`
+	Template         string `json:"template"`
+	TemplateVersion  string `json:"template_version"`
+	Module           string `json:"module"`
+	AppName          string `json:"app_name,omitempty"`
+}
+
+// ReadMetadata loads and decodes the generated project's MetadataFile.
+func ReadMetadata(dir string) (*ProjectMetadata, error) {
+	b, err := os.ReadFile(filepath.Join(dir, MetadataFile))
+	if err != nil {
+		return nil, err
+	}
+	var meta ProjectMetadata
+	if err := json.Unmarshal(b, &meta); err != nil {
+		return nil, fmt.Errorf("scaffold: decode %s: %w", MetadataFile, err)
+	}
+	return &meta, nil
+}
+
+type generateHooks struct {
+	render        func(src, dst string, data any) error
+	writeMetadata func(dir string, meta ProjectMetadata) error
+}
+
+func writeProjectMetadata(dir string, meta ProjectMetadata) error {
+	b, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	return atomicWrite(filepath.Join(dir, MetadataFile), b, 0o644)
+}
+
 // Generate writes the project skeleton rooted at dir for the given module path.
 func Generate(dir, module, appName string) error {
+	return generateWithHooks(dir, module, appName, generateHooks{
+		render:        render,
+		writeMetadata: writeProjectMetadata,
+	})
+}
+
+func generateWithHooks(dir, module, appName string, hooks generateHooks) error {
 	if module == "" {
 		return fmt.Errorf("scaffold: module path is empty")
 	}
 	if appName == "" {
 		appName = DirName(module)
+	}
+	if hooks.render == nil {
+		hooks.render = render
+	}
+	if hooks.writeMetadata == nil {
+		hooks.writeMetadata = writeProjectMetadata
 	}
 	frameworkVersion, frameworkReplace, err := resolveFramework()
 	if err != nil {
@@ -109,25 +172,44 @@ func Generate(dir, module, appName string) error {
 		AppKey:           appKey,
 	}
 
+	dir = filepath.Clean(dir)
 	// Never overwrite an existing project: re-running new would clobber user
-	// edits and rotate the keys in .env.
+	// edits and rotate the keys in .env. An existing empty directory is allowed
+	// and replaced only after the complete tree has rendered successfully.
+	var targetExists bool
 	if entries, rerr := os.ReadDir(dir); rerr == nil {
 		if len(entries) > 0 {
 			return fmt.Errorf("scaffold: target directory %q is not empty (refusing to overwrite)", dir)
 		}
+		targetExists = true
 	} else if !os.IsNotExist(rerr) {
 		return rerr
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	// Render into a sibling temp directory so the final rename is atomic on
+	// the same filesystem and any failure leaves the target untouched/absent.
+	tmpDir, err := os.MkdirTemp(parent, ".axon-scaffold-*")
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+	if err := os.Chmod(tmpDir, 0o755); err != nil {
 		return err
 	}
 	for _, d := range emptyDirs {
-		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(tmpDir, filepath.FromSlash(d)), 0o755); err != nil {
 			return err
 		}
 	}
-
-	return fs.WalkDir(templatesFS, "templates", func(p string, d fs.DirEntry, err error) error {
+	if err := fs.WalkDir(templatesFS, "templates", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -145,8 +227,34 @@ func Generate(dir, module, appName string) error {
 		if base, ok := strings.CutPrefix(path.Base(outRel), "dot-"); ok {
 			outRel = path.Join(path.Dir(outRel), "."+base)
 		}
-		return render(p, filepath.Join(dir, filepath.FromSlash(outRel)), data)
-	})
+		return hooks.render(p, filepath.Join(tmpDir, filepath.FromSlash(outRel)), data)
+	}); err != nil {
+		return err
+	}
+	meta := ProjectMetadata{
+		SchemaVersion:    1,
+		FrameworkVersion: frameworkVersion,
+		Template:         TemplateName,
+		TemplateVersion:  TemplateVersion,
+		Module:           module,
+		AppName:          appName,
+	}
+	if err := hooks.writeMetadata(tmpDir, meta); err != nil {
+		return fmt.Errorf("scaffold: metadata: %w", err)
+	}
+
+	if targetExists {
+		// Remove only an empty target; os.Remove fails if the directory became
+		// non-empty concurrently, preserving the non-overwrite guarantee.
+		if err := os.Remove(dir); err != nil {
+			return fmt.Errorf("scaffold: target directory %q changed during generation: %w", dir, err)
+		}
+	}
+	if err := os.Rename(tmpDir, dir); err != nil {
+		return fmt.Errorf("scaffold: commit %q: %w", dir, err)
+	}
+	committed = true
+	return nil
 }
 
 // render renders a template in memory (and gofmt's .go output in memory), then

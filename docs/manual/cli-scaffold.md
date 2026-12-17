@@ -66,7 +66,7 @@ go build ./...
 ```
 本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install ...@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
-目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。
+目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
 下表命令均在生成项目根目录通过 `axon` CLI 执行(`make ...` 即 `axon make ...`;`<Name>` 为占位符):
 

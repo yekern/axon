@@ -15,11 +15,14 @@
 
 **框架版本解析**：`FrameworkVersion` 为可构建期注入变量（`-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z`）；发布构建从 build info 读取真实版本，不写 replace。本地源码/带 VCS 伪版本的开发构建自动在生成项目 `go.mod` 写入 `replace github.com/yekern/axon => <框架源码目录>` 与 `v0.0.0` 占位依赖，保证 `go mod tidy && go build ./...` 开箱可编译；本地多机迁移时需移除 replace 或使用发布版本。
 
+**生成事务与升级元数据**：`Generate` 先校验目标目录不存在或为空（非空直接拒绝，保留用户文件），再解析框架版本与随机密钥；实际写入在目标父目录的 `.axon-scaffold-*` 临时目录中进行。全部模板渲染/gofmt、空目录创建和 `.axon.json` 写入成功后，若目标是已存在的空目录则先删除空目录，再用 `os.Rename` 原子落位到目标；任意模板 parse/render、gofmt、文件写入或元数据写入失败都会删除临时目录，目标保持不存在或原有空目录，且不留下临时残留。生成目录权限 `0755`，普通文件 `0644`，`.env` 保持 `0600`。项目根写入 `scaffold.MetadataFile`（`.axon.json`，`schema_version=1`、`framework_version`、`template`、`template_version`、`module`、`app_name`），可通过 `scaffold.ReadMetadata(dir)` 读取；该元数据仅作为未来 `axon upgrade` 的版本基础，本版本**不新增升级命令**，`TemplateName="default"`、`TemplateVersion="1"` 由 scaffold 常量维护。
+
 生成的业务项目结构（约定，随模板版本演进）：
 
 ```
 <project>/
 ├── go.mod              # module = 用户传入路径
+├── .axon.json          # 框架/模板版本元数据(未来升级用;只读参考)
 ├── main.go             # bootstrap.Run(bootstrap.Options{...})
 ├── config.toml         # 完整注释配置（默认值可运行）
 ├── config/             # 业务类型化配置段（config.go 注册表 + payment.go 示例；新增 *.go 自动 init 注册）
@@ -136,6 +139,7 @@
 | Q-39 | 异步 worker | 生成 `worker` 命令消费 event bridge / notifications / 注册 job topics；支持 SIGINT/SIGTERM 优雅退出，starter 带 demo job 与 event/listener 示例 |
 | Q-40 | 能力文档与模板示例 | 新增按能力拆分的 `docs/manual/*.md`(配置/用法/示例代码);生成项目新增可编译的 `examples/` 示例包与 `internal/notifications/welcome.go` starter |
 | Q-41 | 模板缺口补齐 | 生成项目增加 auth(`/api/me` + `token:issue`)、数据库(starter Post/仓储/迁移/工厂/填充/DB provider)、受保护 `/ws` 路由与 database/mail_sms/i18n 示例;`make` 扩充 repository/test 至 18 类 |
+| Q-42 | 生成事务与升级元数据 | 生成过程写 `.axon-scaffold-*` 临时目录并原子 rename,失败清理不留半成品;写 `.axon.json` 保存框架/模板版本,不新增 upgrade 命令(留未来版本) |
 
 ## 4. 任务
 
@@ -144,6 +148,7 @@
 - T41 异步 worker starter：`worker` 命令并发消费 event bridge / notifications / job topics，信号优雅退出；`make job` 与 starter demo job 可被消费
 - T42 能力使用手册与模板示例：新增按能力拆分的 `docs/manual/*.md` 与索引;生成项目增加 `examples/` 能力示例包与 `internal/notifications/welcome.go`,README 增加示例文件对照表
 - T43 模板缺口补齐：auth(`/api/me` + `token:issue`)、数据库 starter 链路(Post/仓储/迁移/工厂/填充/provider)、受保护 `/ws`、database/mail_sms/i18n 示例;`make repository`/`make test`
+- T67 生成事务与升级元数据：临时目录渲染 + 原子落位 + 失败清理;`.axon.json` 记录框架/模板版本与 `ReadMetadata`
 
 ## 5. 验收（路由包 + starter 示例 + make + worker）
 

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T66 已完成；T67–T68 待实施。
+> 当前进度：T44–T67 已完成；T68 待实施。
 
 ### 任务分类总览
 
@@ -682,11 +682,11 @@
 
 - **来源**：F-29、P-5（`Generate` 部分写入留下非空半成品目录；未提供版本元数据/升级基础）
 - **行为**：`Generate` 先写临时目录，全部渲染成功后再 rename/原子落位，失败清理；生成项目写入框架/模板版本元数据（供未来 `axon upgrade` 使用），不新增升级命令本身（升级 CLI 留未来版本）。保持目录非空拒绝与 `.env` 0600 语义。
-- **文件**：`scaffold/scaffold.go`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`（与 T45 协同）、`scaffold/templates/`（仅新增/调整版本元数据模板时）、`docs/architecture/scaffold.md`
+- **文件**：`scaffold/scaffold.go`、`scaffold/scaffold_test.go`、`docs/architecture/scaffold.md`、`docs/manual/cli-scaffold.md`、`docs/project/tasks.md`、`docs/README.md`
 - **依赖**：T9、T45
 - **验收线**：`go test ./scaffold` 全绿；模拟模板/写入失败后目标目录不存在或为空且无临时残留；成功生成保留所有预期文件与权限；版本元数据可读。
 - **回归测试**：注入渲染/写入错误的失败测试、临时目录清理测试、生成成功文件/权限/版本元数据测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T68 Provider 覆盖契约守卫与 SetCache 去重保护（建议修复 · P2）
 
