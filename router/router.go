@@ -1,13 +1,17 @@
 package router
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
+	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/i18n"
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
@@ -71,6 +75,25 @@ func (r *Router) SetAuthFactories(auth func(AuthMode, string) MiddlewareFunc, pe
 	r.permFactory = perm
 }
 
+// UseBeforeRouting registers request rewriters that run before gin matches the
+// route (e.g. middleware.MethodOverride). They receive only *http.Request and
+// must not write responses. Register before Build.
+func (r *Router) UseBeforeRouting(rewriters ...func(*http.Request)) {
+	for _, fn := range rewriters {
+		if fn != nil {
+			r.beforeRouting = append(r.beforeRouting, fn)
+		}
+	}
+}
+
+// SetMaxBodyBytes bounds request bodies read by pre-routing handlers and
+// rejects oversized known-length requests with 413 before any parsing. The
+// route-chain BodyLimit middleware keeps enforcing the same limit for matched
+// routes. Call before Build.
+func (r *Router) SetMaxBodyBytes(n int64) {
+	r.maxBodyBytes = n
+}
+
 // SetServices injects the per-request service injector (bootstrap provides it;
 // it stores app.DB()/app.Cache()/… into the request KV).
 func (r *Router) SetServices(fn func(*Context)) {
@@ -115,10 +138,46 @@ func (r *Router) Routes() []RouteInfo {
 	return out
 }
 
-// Handler materializes routes (if needed) and returns the underlying engine.
+// Handler materializes routes (if needed) and returns the HTTP handler. When
+// pre-routing request rewriters are registered (e.g. MethodOverride), they run
+// before gin matches the route so they can rewrite the request method; bodies
+// read by them are bounded by SetMaxBodyBytes and panics are recovered.
 func (r *Router) Handler() http.Handler {
 	r.Build()
-	return r.engine
+	if len(r.beforeRouting) == 0 {
+		return r.engine
+	}
+	engine := r.engine
+	pre := append([]func(*http.Request){}, r.beforeRouting...)
+	maxBody := r.maxBodyBytes
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.WithContext(req.Context()).Error("router: before-routing panic",
+					zap.Any("panic", p), zap.Stack("stack"))
+				writeRouterError(w, axonhttp.ErrInternal)
+			}
+		}()
+		if maxBody > 0 {
+			if req.ContentLength > maxBody {
+				writeRouterError(w, axonhttp.ErrPayloadTooLarge)
+				return
+			}
+			if req.Body != nil {
+				req.Body = http.MaxBytesReader(w, req.Body, maxBody)
+			}
+		}
+		for _, fn := range pre {
+			fn(req)
+		}
+		engine.ServeHTTP(w, req)
+	})
+}
+
+func writeRouterError(w http.ResponseWriter, err *axonhttp.Error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(err.HTTPStatus())
+	_ = json.NewEncoder(w).Encode(axonhttp.ErrorEnvelope(err, "", nil))
 }
 
 // Build registers every recorded route into the gin engine with its final
@@ -143,6 +202,20 @@ func (r *Router) Build() {
 		r.engine.Handle(rt.method, rt.path, r.buildChain(*rt)...)
 	}
 	r.registerPreflightOptions()
+	if r.fallback != nil {
+		chain := r.buildChain(Route{method: http.MethodGet, path: "<fallback>", handler: r.fallback})
+		// Fallback only handles unmatched GET/HEAD requests; other methods keep
+		// the default 404 response without running the fallback chain.
+		guard := func(c *gin.Context) {
+			if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+				c.Next()
+				return
+			}
+			c.String(http.StatusNotFound, "404 page not found")
+			c.Abort()
+		}
+		r.engine.NoRoute(append([]gin.HandlerFunc{guard}, chain...)...)
+	}
 }
 
 // registerPreflightOptions auto-registers an OPTIONS(204) route for every path

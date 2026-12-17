@@ -37,9 +37,12 @@ func (r *Repository[T]) First(ctx context.Context, dest *T, conds ...any) error 
 	return r.conn(ctx).WithContext(ctx).First(dest, conds...).Error
 }
 
-// FirstByID loads the record with primary key id into dest.
+// FirstByID loads the record with the "id" primary key into dest. The id is
+// always bound as a SQL parameter: GORM's First(dest, bareString) treats a
+// non-numeric string as a raw SQL condition, which would allow route-parameter
+// injection into the WHERE clause.
 func (r *Repository[T]) FirstByID(ctx context.Context, id any, dest *T) error {
-	return r.conn(ctx).WithContext(ctx).First(dest, id).Error
+	return r.conn(ctx).WithContext(ctx).Where("id = ?", id).First(dest).Error
 }
 
 // Find loads all matching records into dest (dest is a *[]T).

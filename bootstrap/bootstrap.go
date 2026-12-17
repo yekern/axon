@@ -246,6 +246,7 @@ func registerProbes(app *axon.Application) {
 func createRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := router.NewRouter(cfg.App.URL)
+	r.SetMaxBodyBytes(cfg.Server.MaxBodyBytes)
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
 	}
@@ -397,7 +398,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	sessionMgr := session.New(c, cfg.Session)
 	app.SetSession(sessionMgr)
 	if r := app.Router(); r != nil {
-		// Fixed middleware order (middleware.md §1): Session (#7) before CSRF (#8).
+		// Fixed middleware order (middleware.md §1): Session (#7) before CSRF (#8);
+		// MethodOverride (#9) rewrites _method before gin matches the route.
+		r.UseBeforeRouting(middleware.MethodOverride())
 		r.Use(middleware.Session(sessionMgr))
 		r.Use(middleware.CSRF(cfg.Csrf))
 	}
