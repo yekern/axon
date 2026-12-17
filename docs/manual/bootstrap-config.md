@@ -75,7 +75,7 @@ if err := bootstrap.Run(opts); err != nil { ... }
 6. `finalizeRouter`:auth/permission factories、user/ip+user 限流(post-auth,并与 `.Auth()` 失败路径共享同一 limiter 的 IP 回退桶)、websocket hub、i18n/validator、per-request service injector、health 路由。
 7. `serve`:启动 HTTP、静态文件 wrapper、cron;SIGINT/SIGTERM 时优雅关闭:停接收 → 等待在途请求 → 逆序执行 close hooks → `logger.Sync()`。
 
-启动中途失败会自动执行已注册 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并恢复启动前快照的 `time.Local`、Gin mode、logger 与 database 全局状态,不留半启动状态。`OnClose(fn)` / `RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
+启动中途失败会自动执行所属 `Application` 的 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并恢复启动前快照的 `time.Local`、Gin mode、logger 与 database 全局状态,不留半启动状态。`app.OnClose(fn)` / `app.RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。兼容包级 `bootstrap.OnClose` / `RegisterProbe` 会委托当前活跃/最近启动的 `Application`(无活跃应用时进入 bootless fallback lifecycle);多个 Application 同进程时应使用 `app.OnClose/RegisterProbe/Close/RunProbes` 以隔离 hooks/probes。nil hook/probe 会被忽略,单个 hook/probe panic 会被 recover 并记录 stack,不阻断其余清理或就绪检查。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
 
 ## 4. 在业务代码里使用配置
 

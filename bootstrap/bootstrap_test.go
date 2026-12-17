@@ -906,3 +906,125 @@ func TestBootstrapProviderFailureRestoresRuntimeGlobals(t *testing.T) {
 			database.CurrentEnv(), database.IDStrategy(), database.SnowflakeNodeID())
 	}
 }
+
+func TestApplicationLifecycleHookAndProbeIsolation(t *testing.T) {
+	app := axon.NewApplication("lifecycle", "0.0.0")
+	var order []string
+	app.OnClose(nil)
+	app.RegisterProbe("", nil)
+	app.RegisterProbe("nil-probe", nil)
+	app.RegisterProbe("bad", func() error { return errors.New("bad probe") })
+	app.RegisterProbe("panic", func() error { panic("probe exploded") })
+	app.OnClose(func() { order = append(order, "first") })
+	app.OnClose(func() { panic("hook exploded") })
+	app.OnClose(func() { order = append(order, "last") })
+	app.Close()
+	if len(order) != 2 || order[0] != "last" || order[1] != "first" {
+		t.Fatalf("close hook order = %v, want [last first]", order)
+	}
+	app.Close() // idempotent: hooks already consumed
+	if len(order) != 2 {
+		t.Fatalf("second Close executed hooks again: %v", order)
+	}
+	failures := app.RunProbes()
+	if len(failures) != 2 {
+		t.Fatalf("probe failures = %v, want bad + panic", failures)
+	}
+	if err := failures["bad"]; err == nil || err.Error() != "bad probe" {
+		t.Fatalf("bad probe failure = %v", err)
+	}
+	if err := failures["panic"]; err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("panic probe failure = %v, want panic error", err)
+	}
+	if _, ok := failures["nil-probe"]; ok {
+		t.Fatalf("nil probe was registered: %v", failures)
+	}
+}
+
+func TestApplicationLifecycleMultiAppIsolation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	appA, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-a", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap A: %v", err)
+	}
+	appB, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-b", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+	})
+	if err != nil {
+		appA.Close()
+		t.Fatalf("Bootstrap B: %v", err)
+	}
+	t.Cleanup(func() {
+		appA.Close()
+		appB.Close()
+		bootstrap.RunCloseHooks()
+	})
+
+	var closedA, closedB int
+	var orderA []string
+	appA.OnClose(func() { orderA = append(orderA, "a1") })
+	appA.OnClose(func() { panic("a hook panic") })
+	appA.OnClose(func() { orderA = append(orderA, "a2") })
+	appA.OnClose(func() { closedA++ })
+	appB.OnClose(func() { closedB++ })
+	probeACalls, probeBCalls := 0, 0
+	appA.RegisterProbe("only-a", func() error { probeACalls++; return nil })
+	appB.RegisterProbe("only-b", func() error { probeBCalls++; return errors.New("b failed") })
+
+	failuresA := appA.RunProbes()
+	failuresB := appB.RunProbes()
+	if probeACalls != 1 || probeBCalls != 1 {
+		t.Fatalf("probe calls A=%d B=%d, want 1/1", probeACalls, probeBCalls)
+	}
+	if _, ok := failuresA["only-b"]; ok {
+		t.Fatal("app A ran app B's probe")
+	}
+	if _, ok := failuresB["only-a"]; ok {
+		t.Fatal("app B ran app A's probe")
+	}
+	if err := failuresB["only-b"]; err == nil {
+		t.Fatal("app B missing its probe failure")
+	}
+
+	appA.Close()
+	if closedA != 1 || closedB != 0 {
+		t.Fatalf("after A.Close hooks: A=%d B=%d, want 1/0", closedA, closedB)
+	}
+	if len(orderA) != 2 || orderA[0] != "a2" || orderA[1] != "a1" {
+		t.Fatalf("A hook order after panic recovery = %v, want [a2 a1]", orderA)
+	}
+	appB.Close()
+	if closedB != 1 {
+		t.Fatalf("after B.Close B hooks = %d, want 1", closedB)
+	}
+}
+
+func TestBootstrapReadyzRecoversPanicProbe(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "readyz-panic", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.RegisterProbe("panic", func() error { panic("probe exploded") })
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	t.Cleanup(func() {
+		app.Close()
+		bootstrap.RunCloseHooks()
+	})
+	w := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz status = %d, want 503 (body=%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "panic") {
+		t.Fatalf("/readyz body missing panic detail: %s", w.Body.String())
+	}
+}

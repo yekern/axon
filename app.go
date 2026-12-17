@@ -64,6 +64,8 @@ type Application struct {
 	ws         *websocket.Manager
 	notifier   *notification.Notifier
 	view       *view.Renderer
+
+	lifecycle appLifecycle
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

@@ -164,7 +164,7 @@ func Run(opts Options) error
 3. 关闭长连接——WebSocket 发关闭帧；
 4. `logger.Sync()` flush 日志。
 
-关闭 hook 与 readiness probe 是**通用注册接口**（`bootstrap.OnClose(fn)`、`bootstrap.RegisterProbe(name, fn)`），由各能力在 assemble/Provider func 里用 `bootstrap.OnClose` 注册，bootstrap 只负责触发。这样 T8 不硬依赖 queue/cron（P1-5），DB/Redis 探针在 T8 内建，queue/cron 探针由 T13/T18 各自注册。
+关闭 hook 与 readiness probe 由**各自 `Application` 拥有**（`app.OnClose(fn)`、`app.RegisterProbe(name, fn)`、`app.RunProbes()`、`app.Close()`）；bootstrap/assemble 在构造资源时直接挂到当前 app，重复/多应用互不清空。`bootstrap.OnClose` / `bootstrap.RegisterProbe` / `bootstrap.RunCloseHooks` / `bootstrap.RunProbes` 保留为兼容入口：有活跃 app 时委托最近启动/正在启动的 `Application`，无活跃 app（例如未 boot 的业务命令）时落到独立 fallback lifecycle；多应用代码应使用 `app.*` 方法。所有 hook/probe 拒绝 nil，运行期逐个 recover panic（记录 stack）；`/readyz` 直接调用所属 `app.RunProbes()`，panic probe 作为失败项返回 503 而不击穿连接。close hooks 仍按注册逆序（LIFO）执行并消费一次。
 
 ## 4. Context 与路由二次封装（权限管理核心）
 

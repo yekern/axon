@@ -51,37 +51,79 @@ import (
 )
 
 var (
-	hooksMu    sync.Mutex
-	closeHooks []func()
-
-	probesMu sync.Mutex
-	probes   = map[string]func() error{}
+	activeMu  sync.RWMutex
+	activeApp *axon.Application
+	// fallbackApp stores package-level compatibility hooks/probes registered
+	// when no Application is active (for example a bootless business command).
+	fallbackApp = axon.NewApplication("bootstrap-fallback", "")
 )
 
-// OnClose registers a shutdown hook, run in reverse order at shutdown.
-func OnClose(fn func()) {
-	hooksMu.Lock()
-	defer hooksMu.Unlock()
-	closeHooks = append(closeHooks, fn)
+func activateApplication(app *axon.Application) *axon.Application {
+	activeMu.Lock()
+	prev := activeApp
+	activeApp = app
+	activeMu.Unlock()
+	return prev
 }
 
-// RegisterProbe registers a readiness probe by name.
-func RegisterProbe(name string, fn func() error) {
-	probesMu.Lock()
-	defer probesMu.Unlock()
-	probes[name] = fn
-}
-
-// RunCloseHooks executes close hooks in reverse registration order. Hooks are
-// consumed, so repeated calls (e.g. serve cleanup + command teardown) are no-ops.
-func RunCloseHooks() {
-	hooksMu.Lock()
-	hooks := closeHooks
-	closeHooks = nil
-	hooksMu.Unlock()
-	for i := len(hooks) - 1; i >= 0; i-- {
-		hooks[i]()
+func restoreActiveApplication(app, prev *axon.Application) {
+	activeMu.Lock()
+	if activeApp == app {
+		activeApp = prev
 	}
+	activeMu.Unlock()
+}
+
+func clearActiveApplication(app *axon.Application) {
+	activeMu.Lock()
+	if activeApp == app {
+		activeApp = nil
+	}
+	activeMu.Unlock()
+}
+
+func currentActiveApplication() *axon.Application {
+	activeMu.RLock()
+	defer activeMu.RUnlock()
+	return activeApp
+}
+
+func lifecycleApplication() *axon.Application {
+	if app := currentActiveApplication(); app != nil {
+		return app
+	}
+	return fallbackApp
+}
+
+// OnClose is the package-level compatibility shim for registering a close hook.
+// It targets the currently active Application (the app being bootstrapped or the
+// most recently bootstrapped one); with no active Application it targets a
+// fallback lifecycle used by bootless commands. New code should prefer
+// Application.OnClose so multiple applications stay isolated.
+func OnClose(fn func()) { lifecycleApplication().OnClose(fn) }
+
+// RegisterProbe is the package-level compatibility shim for readiness probes.
+// It targets the active Application when present, otherwise the fallback lifecycle.
+func RegisterProbe(name string, fn func() error) {
+	lifecycleApplication().RegisterProbe(name, fn)
+}
+
+func closeApplication(app *axon.Application) {
+	if app == nil {
+		return
+	}
+	app.Close()
+	clearActiveApplication(app)
+}
+
+// RunCloseHooks executes the active Application's close hooks in reverse order
+// (or the fallback lifecycle when no Application is active). Hooks are consumed,
+// so repeated calls are no-ops.
+func RunCloseHooks() {
+	if app := currentActiveApplication(); app != nil {
+		closeApplication(app)
+	}
+	fallbackApp.Close()
 }
 
 // shutdownBooted tears down a booted app for non-serve commands: close hooks
@@ -91,30 +133,14 @@ func shutdownBooted() {
 	logger.Sync()
 }
 
-// RunProbes runs every readiness probe, returning failures keyed by name.
+// RunProbes runs the active Application's readiness probes (or the fallback
+// lifecycle when none is active), returning failures keyed by name. The /readyz
+// route calls Application.RunProbes directly so multi-app routing stays isolated.
 func RunProbes() map[string]error {
-	probesMu.Lock()
-	ps := make(map[string]func() error, len(probes))
-	for k, v := range probes {
-		ps[k] = v
+	if app := currentActiveApplication(); app != nil {
+		return app.RunProbes()
 	}
-	probesMu.Unlock()
-	failures := map[string]error{}
-	for name, fn := range ps {
-		if err := fn(); err != nil {
-			failures[name] = err
-		}
-	}
-	return failures
-}
-
-func reset() {
-	hooksMu.Lock()
-	closeHooks = nil
-	hooksMu.Unlock()
-	probesMu.Lock()
-	probes = map[string]func() error{}
-	probesMu.Unlock()
+	return fallbackApp.RunProbes()
 }
 
 // Bootstrap builds the composition root (core §3): load config → logger →
@@ -123,7 +149,6 @@ func reset() {
 // was started (close hooks + logger.Sync) so a failed boot never leaks pools,
 // goroutines, or file handles.
 func Bootstrap(opts Options) (*axon.Application, error) {
-	reset()
 	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
@@ -138,6 +163,15 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		if cleanupCfg {
 			cfg.Close()
 		}
+	}()
+	prevActive := activateApplication(app)
+	bootSucceeded := false
+	defer func() {
+		if bootSucceeded {
+			return
+		}
+		app.Close()
+		restoreActiveApplication(app, prevActive)
 	}()
 	// Apply the preset for the loaded env first, then let Configure run and
 	// only mark format/output explicit when Configure actually changed them
@@ -184,8 +218,8 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		}
 		if resourcesArmed {
 			crypt.SetDefault(nil)
-			RunCloseHooks()
 		}
+		app.Close()
 		if loggerInited {
 			logger.Sync()
 		}
@@ -243,7 +277,7 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	resourcesArmed = true
 
 	// Config section TTL timers/watchers stop with the app lifecycle.
-	OnClose(app.Config().Close)
+	app.OnClose(app.Config().Close)
 	cleanupCfg = false
 
 	// Tracing provider (OTLP when enabled; no-op otherwise). Registered before
@@ -257,7 +291,7 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: %w", err)
 	}
-	OnClose(shutdownTracing)
+	app.OnClose(shutdownTracing)
 
 	// Create the router (fixed middleware) before business providers mount
 	// routes (core-architecture §3 step 6).
@@ -324,6 +358,7 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	}
 
 	success = true
+	bootSucceeded = true
 	return app, nil
 }
 
@@ -359,7 +394,7 @@ func registerProbes(app *axon.Application) {
 	probeCtx := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.Background(), probeTimeout)
 	}
-	RegisterProbe("database", func() error {
+	app.RegisterProbe("database", func() error {
 		db := app.DB()
 		if db == nil {
 			return errors.New("database unavailable")
@@ -372,7 +407,7 @@ func registerProbes(app *axon.Application) {
 		defer cancel()
 		return sqlDB.PingContext(ctx)
 	})
-	RegisterProbe("redis", func() error {
+	app.RegisterProbe("redis", func() error {
 		rc := app.Redis()
 		if rc == nil {
 			return errors.New("redis unavailable")
@@ -381,7 +416,7 @@ func registerProbes(app *axon.Application) {
 		defer cancel()
 		return rc.Ping(ctx).Err()
 	})
-	RegisterProbe("cron", func() error {
+	app.RegisterProbe("cron", func() error {
 		s := app.Cron()
 		if s == nil {
 			return nil
@@ -394,7 +429,7 @@ func registerProbes(app *axon.Application) {
 		}
 		return nil
 	})
-	RegisterProbe("queue", func() error {
+	app.RegisterProbe("queue", func() error {
 		q := app.Queue()
 		if q == nil {
 			return errors.New("queue unavailable")
@@ -502,12 +537,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// any pools it opened. The second hook closes a provider override; the
 	// captured instance is always closed even if the getter was never set.
 	app.SetDatabase(db)
-	OnClose(func() {
+	app.OnClose(func() {
 		if m := app.Database(); m != nil && m != db {
 			_ = m.Close()
 		}
 	})
-	OnClose(func() { _ = db.Close() })
+	app.OnClose(func() { _ = db.Close() })
 	if err := db.Validate(ctx); err != nil {
 		return err
 	}
@@ -515,12 +550,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	rc := redis.New(cfg.Redis)
 	// Store the client before Ping so a ping failure still closes its pools.
 	app.SetRedis(rc)
-	OnClose(func() {
+	app.OnClose(func() {
 		if c := app.Redis(); c != nil && c != rc {
 			_ = c.Close()
 		}
 	})
-	OnClose(func() { _ = rc.Close() })
+	app.OnClose(func() { _ = rc.Close() })
 	if err := rc.Ping(ctx).Err(); err != nil {
 		return fmt.Errorf("bootstrap: redis: %w", err)
 	}
@@ -538,12 +573,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		}
 	}
 	app.SetCache(c)
-	OnClose(func() {
+	app.OnClose(func() {
 		if cur := app.Cache(); cur != nil && !sameInstance(cur, c) {
 			closeCacheBackend(cur)
 		}
 	})
-	OnClose(func() { closeCacheBackend(c) })
+	app.OnClose(func() { closeCacheBackend(c) })
 	if cfg.App.Env == "production" {
 		if _, ok := c.(cache.DistributedLockStore); !ok {
 			app.Logger().Warn("cache backend is process-local; session/captcha/permissions/rate-limit are not shared across instances",
@@ -577,12 +612,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	hc := httpclient.New(cfg.HttpClient, app.Logger())
 	app.SetHTTPClient(hc)
 	// Close both the built client and any provider override.
-	OnClose(func() {
+	app.OnClose(func() {
 		if client := app.HTTPClient(); client != nil && client != hc {
 			client.CloseIdleConnections()
 		}
 	})
-	OnClose(func() { hc.CloseIdleConnections() })
+	app.OnClose(func() { hc.CloseIdleConnections() })
 
 	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
 	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
@@ -596,12 +631,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// traced too (no-op unchanged when tracing is disabled).
 	q = tracing.OnQueue(q)
 	app.SetQueue(q)
-	OnClose(func() {
+	app.OnClose(func() {
 		if cur := app.Queue(); cur != nil && !sameInstance(cur, q) {
 			_ = cur.Close()
 		}
 	})
-	OnClose(func() { _ = q.Close() })
+	app.OnClose(func() { _ = q.Close() })
 
 	// event dispatcher (bridged to <app>.events via the queue).
 	dispatcher := opts.EventDispatcher
@@ -612,12 +647,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		}
 	}
 	app.SetEventDispatcher(dispatcher)
-	OnClose(func() {
+	app.OnClose(func() {
 		if d := app.EventDispatcher(); d != nil && d != dispatcher {
 			d.Close()
 		}
 	})
-	OnClose(func() { dispatcher.Close() })
+	app.OnClose(func() { dispatcher.Close() })
 
 	// i18n (locale files; missing/malformed → startup failure).
 	m, err := i18n.New(cfg.I18n)
@@ -711,12 +746,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 	scheduler := cron.New(cfg.Cron, app.Logger(), c)
 	app.SetCron(scheduler)
-	OnClose(func() {
+	app.OnClose(func() {
 		if s := app.Cron(); s != nil && s != scheduler {
 			s.Stop()
 		}
 	})
-	OnClose(func() { scheduler.Stop() })
+	app.OnClose(func() { scheduler.Stop() })
 
 	// websocket hub (redis bus when enabled and available).
 	var bus websocket.Bus
@@ -725,12 +760,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 	wsMgr := websocket.NewManager(cfg.WS, bus)
 	app.SetWebSocket(wsMgr)
-	OnClose(func() {
+	app.OnClose(func() {
 		if m := app.WebSocket(); m != nil && m != wsMgr {
 			m.Close()
 		}
 	})
-	OnClose(func() { wsMgr.Close() })
+	app.OnClose(func() { wsMgr.Close() })
 
 	// notification orchestrator (mail/sms/websocket + queue for async; cache
 	// backing per-channel delivery dedup is rebound after providers).
@@ -806,14 +841,14 @@ func finalizeRouter(app *axon.Application) error {
 		c.Set(support.ViewKey, app.View())
 	})
 
-	registerHealthRoutes(r)
+	registerHealthRoutes(app, r)
 	if err := registerAPIDocs(app); err != nil {
 		return fmt.Errorf("bootstrap: api docs: %w", err)
 	}
 	return nil
 }
 
-func registerHealthRoutes(r *router.Router) {
+func registerHealthRoutes(app *axon.Application, r *router.Router) {
 	// Raw routes: probes bypass session/CSRF/rate limiting/access logging so
 	// they are side-effect-free and never throttled (kubelet probes from one
 	// node IP can otherwise exhaust the global rate limit).
@@ -821,7 +856,7 @@ func registerHealthRoutes(r *router.Router) {
 		c.Status(200)
 	}).Raw()
 	r.GET("/readyz", func(c *router.Context) {
-		if failures := RunProbes(); len(failures) > 0 {
+		if failures := app.RunProbes(); len(failures) > 0 {
 			details := make(map[string]string, len(failures))
 			for name, err := range failures {
 				details[name] = err.Error()

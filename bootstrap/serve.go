@@ -58,7 +58,7 @@ func serve(app *axon.Application) error {
 	// Cleanup runs exactly once across the signal path and the error path.
 	var cleanupOnce sync.Once
 	cleanup := func() {
-		RunCloseHooks() // reverse order: ws → cache → redis → database
+		closeApplication(app) // reverse order: ws → cache → redis → database
 		logger.Sync()
 	}
 

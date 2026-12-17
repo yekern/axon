@@ -12,7 +12,20 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+
+	"github.com/yekern/axon"
 )
+
+func TestCloseApplicationRunsHooksOnce(t *testing.T) {
+	app := axon.NewApplication("serve-test", "0.0.0")
+	count := 0
+	app.OnClose(func() { count++ })
+	closeApplication(app)
+	closeApplication(app)
+	if count != 1 {
+		t.Fatalf("closeApplication hook runs = %d, want 1", count)
+	}
+}
 
 func TestServeStarts(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -486,11 +486,11 @@
 
 - **来源**：I-4、F-02、F-21、D-2（全局 hooks/probes 被 `reset` 清空；panic/nil 无隔离）
 - **行为**：将 close hooks 与 probes 归属到具体 `Application`/生命周期对象；`Bootstrap` 返回拥有独立的 hooks/probes 的应用；保留必要的包级兼容入口并明确其行为，禁止第二个 Bootstrap 静默清空存活应用的 hooks；拒绝 nil hook/probe，逐个 recover panic 并记录 stack，`/readyz` panic 返回失败/503 而非击穿连接；`logger.Sync` 独立执行；close hook LIFO 顺序保持不变。
-- **文件**：`app.go`、`app_lifecycle.go`（新增）、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/run.go`、`bootstrap/bootstrap_test.go`、`bootstrap/serve_test.go`、`bootstrap/run_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/bootstrap-config.md`
+- **文件**：`app.go`、`app_lifecycle.go`（新增）、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/bootstrap_test.go`、`bootstrap/serve_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/bootstrap-config.md`、`docs/manual/http.md`
 - **依赖**：T46、T47
 - **验收线**：`go test ./bootstrap ./...` 中生命周期相关测试全绿；连续启动两个 Application 后，关闭其中一个不执行另一个的 hooks/probes；`OnClose(nil)`、hook panic、probe panic 均不影响剩余清理；`/readyz` 对 panic probe 返回 503 而非 panic。
 - **回归测试**：新增多 Application hooks/probes 隔离测试；hook/probe panic/nil 测试；`RunCloseHooks` LIFO 顺序测试；serve shutdown 后 hook 执行测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T49 默认 cipher 失败回滚（必须修复 · P1）
 

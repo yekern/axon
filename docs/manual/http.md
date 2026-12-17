@@ -119,7 +119,7 @@ bootstrap 固定装配:
 10. `CSRF`:有 session 的写请求校验 token;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免。
 11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → `RateLimit`(user/ip+user post-auth)→ 处理器;`.Auth()` 校验失败时先执行同一限流器的 IP 回退检查(可能直接 429),再返回 401。
 
-健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`bootstrap.RegisterProbe(name, fn)` 可追加探针。
+- 健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行所属 `Application` 的 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`app.RegisterProbe(name, fn)` 可追加探针;兼容入口 `bootstrap.RegisterProbe` 委托活跃 Application。panic 探针会被 recover 为失败项返回 503。
 
 ## 6. 示例与验证
 
