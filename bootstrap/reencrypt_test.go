@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -338,7 +339,282 @@ func TestReencryptCommandRegistered(t *testing.T) {
 		t.Fatalf("crypt:reencrypt command missing: cmd=%v err=%v", cmd, err)
 	}
 	if cmd.Flags().Lookup("dry-run") == nil || cmd.Flags().Lookup("rollback-file") == nil ||
-		cmd.Flags().Lookup("backup-file") == nil || cmd.Flags().Lookup("error-file") == nil {
+		cmd.Flags().Lookup("backup-file") == nil || cmd.Flags().Lookup("error-file") == nil ||
+		cmd.Flags().Lookup("force") == nil {
 		t.Fatal("crypt:reencrypt missing required flags")
+	}
+}
+
+func TestReencryptBackupJournalFailureRollsBackDB(t *testing.T) {
+	db := openReencryptTestDB(t)
+	c1, _ := crypt.NewCipher(reencryptTestKey(t, 1))
+	c2, _ := crypt.NewCipherKeyring(reencryptTestKey(t, 2), reencryptTestKey(t, 1))
+	oldCT, _ := c1.Encrypt("backup-fail")
+	if err := db.Exec("INSERT INTO secrets(id, secret, other) VALUES (1, ?, 'a')", oldCT).Error; err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.jsonl")
+	if err := os.WriteFile(backup, []byte("existing-line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := reencryptOptions{
+		table: "secrets", columns: []string{"secret"}, idColumn: "id",
+		batchSize: 10, backupFile: backup,
+	}
+	origWrite, origSync := reencryptJournalWrite, reencryptJournalSync
+	t.Cleanup(func() {
+		reencryptJournalWrite, reencryptJournalSync = origWrite, origSync
+	})
+	reencryptJournalWrite = func(f *os.File, data []byte) error {
+		if len(data) > 0 {
+			_, _ = f.Write(data[:len(data)/2])
+		}
+		return errors.New("simulated disk full")
+	}
+	var out bytes.Buffer
+	err := runReencrypt(context.Background(), &out, db, c2, opts)
+	if err == nil || !strings.Contains(err.Error(), "write backup journal") {
+		t.Fatalf("write failure err = %v", err)
+	}
+	var got string
+	db.Raw("SELECT secret FROM secrets WHERE id = 1").Scan(&got)
+	if got != oldCT {
+		t.Fatalf("backup write failure committed DB change: %q", got)
+	}
+	raw, _ := os.ReadFile(backup)
+	if string(raw) != "existing-line\n" {
+		t.Fatalf("partial backup journal was not truncated: %q", raw)
+	}
+
+	reencryptJournalWrite = origWrite
+	reencryptJournalSync = func(*os.File) error { return errors.New("simulated fsync failure") }
+	out.Reset()
+	err = runReencrypt(context.Background(), &out, db, c2, opts)
+	if err == nil || !strings.Contains(err.Error(), "sync backup journal") {
+		t.Fatalf("sync failure err = %v", err)
+	}
+	db.Raw("SELECT secret FROM secrets WHERE id = 1").Scan(&got)
+	if got != oldCT {
+		t.Fatalf("backup fsync failure committed DB change: %q", got)
+	}
+	raw, _ = os.ReadFile(backup)
+	if string(raw) != "existing-line\n" {
+		t.Fatalf("backup journal after fsync failure = %q", raw)
+	}
+}
+
+func TestReencryptBackupJournalTruncatedOnTransactionFailure(t *testing.T) {
+	db := openReencryptTestDB(t)
+	c1, _ := crypt.NewCipher(reencryptTestKey(t, 1))
+	c2, _ := crypt.NewCipherKeyring(reencryptTestKey(t, 2), reencryptTestKey(t, 1))
+	old1, _ := c1.Encrypt("one")
+	old2, _ := c1.Encrypt("two")
+	if err := db.Exec("INSERT INTO secrets(id, secret, other) VALUES (1, ?, 'a'), (2, ?, 'b')", old1, old2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER fail_second BEFORE UPDATE ON secrets WHEN OLD.id = 2 BEGIN SELECT RAISE(ABORT, 'boom'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.jsonl")
+	opts := reencryptOptions{
+		table: "secrets", columns: []string{"secret"}, idColumn: "id",
+		batchSize: 2, backupFile: backup,
+	}
+	var out bytes.Buffer
+	if err := runReencrypt(context.Background(), &out, db, c2, opts); err == nil {
+		t.Fatal("expected transaction failure")
+	}
+	var got1, got2 string
+	db.Raw("SELECT secret FROM secrets WHERE id = 1").Scan(&got1)
+	db.Raw("SELECT secret FROM secrets WHERE id = 2").Scan(&got2)
+	if got1 != old1 || got2 != old2 {
+		t.Fatalf("transaction failure mutated rows: %q %q", got1, got2)
+	}
+	raw, _ := os.ReadFile(backup)
+	if len(raw) != 0 {
+		t.Fatalf("backup journal not truncated after transaction rollback: %q", raw)
+	}
+	if err := db.Exec("DROP TRIGGER fail_second").Error; err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runReencrypt(context.Background(), &out, db, c2, opts); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	raw, _ = os.ReadFile(backup)
+	if got := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); got != 2 {
+		t.Fatalf("backup lines after retry = %d, want 2 (%q)", got, raw)
+	}
+}
+
+func TestReencryptRollbackJournalValidation(t *testing.T) {
+	db := openReencryptTestDB(t)
+	base := reencryptJournalEntry{
+		Version: 1, Table: "secrets", IDColumn: "id", ID: "1",
+		Old: map[string]string{"secret": "old"},
+		New: map[string]string{"secret": "new"},
+	}
+	encode := func(entries ...reencryptJournalEntry) string {
+		var b strings.Builder
+		for _, entry := range entries {
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Write(raw)
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	mismatch := base
+	mismatch.New = map[string]string{"secret": "new", "other": "x"}
+	missing := base
+	missing.New = map[string]string{"other": "new"}
+	otherTable := base
+	otherTable.ID = "2"
+	otherTable.Table = "other"
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"corrupt_json", "{\"version\":1\n", "rollback line 1"},
+		{"old_new_field_mismatch", encode(mismatch), "field mismatch"},
+		{"old_new_missing_column", encode(missing), "missing"},
+		{"table_mismatch", encode(base, otherTable), "table/id_column mismatch"},
+		{"duplicate_entry", encode(base, base), "duplicate journal entry"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rollback.jsonl")
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := runReencryptRollback(context.Background(), &bytes.Buffer{}, db, reencryptOptions{
+				rollbackFile: path, batchSize: 10,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("rollback err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReencryptProductionRequiresForce(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	dbPath := filepath.Join(dir, "app.db")
+	oldKey := reencryptTestKey(t, 1)
+	newKey := reencryptTestKey(t, 2)
+	toml := fmt.Sprintf(`[app]
+name = "reencrypt-prod"
+env = "production"
+key = %q
+previous_keys = [%q]
+timezone = "UTC"
+
+[server]
+host = "127.0.0.1"
+port = 0
+
+[cache]
+driver = "memory"
+
+[database]
+default = "main"
+[database.connections.main]
+driver = "sqlite"
+database = %q
+
+[session]
+secure = true
+
+[cookie]
+secure = true
+
+	[api_docs]
+	enabled = false
+
+	[sms]
+	driver = "aliyun"
+
+	[mail]
+	driver = "aliyun"
+
+	[log]
+level = "error"
+format = "console"
+output = "stdout"
+`, newKey, oldKey, dbPath)
+	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE secrets (id INTEGER PRIMARY KEY, secret TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	cold, _ := crypt.NewCipher(oldKey)
+	cnew, _ := crypt.NewCipherKeyring(newKey, oldKey)
+	oldCT, _ := cold.Encrypt("prod-secret")
+	if err := db.Exec("INSERT INTO secrets(id, secret) VALUES (1, ?)", oldCT).Error; err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	_ = sqlDB.Close()
+
+	runCLI := func(args ...string) (string, error) {
+		root, err := NewRootCommand(Options{Name: "axon", Version: "0.0.0", ConfigPath: cfgPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err = root.Execute()
+		return out.String(), err
+	}
+	readSecret := func() string {
+		db2, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := db2.DB()
+		defer s.Close()
+		var got string
+		if err := db2.Raw("SELECT secret FROM secrets WHERE id = 1").Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if _, err := runCLI("crypt:reencrypt", "--table", "secrets", "--column", "secret"); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("production reencrypt without --force err = %v", err)
+	}
+	if got := readSecret(); got != oldCT {
+		t.Fatalf("guarded reencrypt mutated row: %q", got)
+	}
+	out, err := runCLI("crypt:reencrypt", "--table", "secrets", "--column", "secret", "--dry-run")
+	if err != nil || !strings.Contains(out, "dry-run summary") {
+		t.Fatalf("production dry-run = %v, %q", err, out)
+	}
+	backup := filepath.Join(dir, "backup.jsonl")
+	if _, err := runCLI("crypt:reencrypt", "--table", "secrets", "--column", "secret", "--backup-file", backup, "--force"); err != nil {
+		t.Fatalf("production --force reencrypt: %v", err)
+	}
+	if got := readSecret(); !strings.HasPrefix(got, "v3:"+cnew.KeyID()+":") {
+		t.Fatalf("production forced reencrypt row = %q", got)
+	}
+	if _, err := runCLI("crypt:reencrypt", "--rollback-file", backup); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("production rollback without --force err = %v", err)
+	}
+	if _, err := runCLI("crypt:reencrypt", "--rollback-file", backup, "--force"); err != nil {
+		t.Fatalf("production forced rollback: %v", err)
+	}
+	if got := readSecret(); got != oldCT {
+		t.Fatalf("production forced rollback row = %q", got)
 	}
 }

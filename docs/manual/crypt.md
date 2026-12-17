@@ -69,10 +69,10 @@ _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 将值�
 - **密钥轮换流程(T82)**:
 1. 离线备份旧 key;新 key 配置为 `app.key`,旧 key 放入 `previous_keys`(新→旧;旧单代环境变量 `AXON_APP_PREVIOUS_KEY` 仍兼容;多代可用 `AXON_APP_PREVIOUS_KEYS` 逗号分隔)。
 2. 先执行 dry-run 校验:`go run . crypt:reencrypt --table users --column secret --dry-run`(只校验/统计,不写库、不生成备份)。
-3. 执行重加密并保留回滚日志与失败记录:`go run . crypt:reencrypt --table users --column secret --backup-file reencrypt-backup.jsonl --error-file reencrypt-errors.jsonl`。已使用当前 key-id 的 `v3` 行自动跳过(幂等);每批事务提交,失败批整批回滚并记录失败行;修复后重跑自动续跑。可重复指定 `--column` 或多个表执行。
-4. 失败时可回滚已提交批次:`go run . crypt:reencrypt --rollback-file reencrypt-backup.jsonl`(校验当前值等于 journal 的 new 值才恢复;已恢复的行跳过;并发修改冲突会拒绝并回滚该批);加 `--dry-run` 可先演练。
+3. 执行重加密并保留回滚日志与失败记录:`go run . crypt:reencrypt --table users --column secret --backup-file reencrypt-backup.jsonl --error-file reencrypt-errors.jsonl`。已使用当前 key-id 的 `v3` 行自动跳过(幂等);每批事务提交前先写入并 fsync 该批回滚日志(提交失败时截断回滚日志到原偏移),避免"DB 已提交但备份未落盘"的崩溃窗口;失败批整批回滚并记录失败行;修复后重跑自动续跑。可重复指定 `--column` 或多个表执行。
+4. 失败时可回滚已提交批次:`go run . crypt:reencrypt --rollback-file reencrypt-backup.jsonl`(校验当前值等于 journal 的 new 值才恢复;已恢复的行跳过;并发修改冲突会拒绝并回滚该批;校验 JSONL 损坏、`table`/`id_column` 混用、old/new 列字段不一致和完全重复记录);加 `--dry-run` 可先演练。
 5. 确认旧数据与旧 cookie 已过期/重写后,从 `previous_keys`/环境变量移除旧 key;保留公司级密钥备份以便灾难恢复。
-- 重加密 CLI 支持 `--connection` 指定数据库连接、`--id-column`(默认 `id`)、`--batch-size`(默认 100);表名/列名严格标识符校验;`--backup-file` 以追加 JSONL 保存旧/新密文,支持 `--rollback-file` 恢复;`--error-file` 追加失败记录 JSONL。
+- 重加密 CLI 支持 `--connection` 指定数据库连接、`--id-column`(默认 `id`)、`--batch-size`(默认 100)、`--force`(生产危险操作确认);表名/列名严格标识符校验;`--backup-file` 以追加 JSONL 保存旧/新密文,支持 `--rollback-file` 恢复;`--error-file` 追加失败记录 JSONL。**production 保护(T95)**:`app.env=production` 时实际重加密与 rollback 必须显式传 `--force`,否则在改动任何数据前拒绝;`--dry-run` 仍可在 production 只读演练。
 - cookie 签名使用当前 key,验签会尝试 keyring 中当前及所有 previous key(旧 cookie 在轮换后仍可验证);加密 cookie 使用同一 `v3` 密文与 keyring 解密。
 - 不要在错误信息/日志中打印明文或密钥;`logger` 的 `Mask` 不覆盖任意业务日志字符串。
 - 加密不可用于校验密码:用独立的 `crypt.HashPassword`/`crypt.VerifyPassword`(bcrypt,不依赖 `app.key`);校验失败统一返回 false/通用错误,避免泄露细节。

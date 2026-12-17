@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T94 已完成;T95 后续治理规划待按优先级实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。
 
 ### 任务分类总览
 
@@ -1137,4 +1137,4 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`bootstrap/{reencrypt.go,reencrypt_test.go}`、`docs/manual/crypt.md`、`docs/architecture/crypt.md`
 - **依赖**:T82
 - **验收线**:`go test ./bootstrap ./crypt -count=1` 与 `go test -race ./bootstrap ./crypt -count=1` 全绿;模拟提交后备份写入失败/进程中断可恢复或明确拒绝且不产生不可回滚静默变更;rollback 校验和 production guard 测试通过。
-- **回归测试**:备份持久化失败补偿/恢复、JSONL 损坏/字段不匹配/重复记录、production guard、dry-run/幂等/回滚/续跑不回归;**状态**:未开始
+- **回归测试**:备份持久化失败补偿/恢复、JSONL 损坏/字段不匹配/重复记录、production guard、dry-run/幂等/回滚/续跑不回归;**状态**:已实现

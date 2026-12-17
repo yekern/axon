@@ -14,7 +14,7 @@
 | `axon new <module> [--minimal]` | 生成业务项目骨架;无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
 | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
-| `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
+| `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--force`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
 
 - `--config <path>` 全局 flag 指定配置文件(默认 `./config.toml`);命令惰性 boot,`key:generate`/`help` 不需要加载配置/DB。
 

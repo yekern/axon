@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,9 +27,18 @@ type reencryptOptions struct {
 	idColumn     string
 	batchSize    int
 	dryRun       bool
+	force        bool
+	production   bool
 	backupFile   string
 	errorFile    string
 	rollbackFile string
+}
+
+func guardReencryptProduction(opts reencryptOptions) error {
+	if opts.production && !opts.dryRun && !opts.force {
+		return errors.New("crypt:reencrypt: refusing to modify data in production without --force")
+	}
+	return nil
 }
 
 type reencryptRow struct {
@@ -81,10 +91,14 @@ func newReencryptCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
+			cfg := app.Config()
+			opts.production = cfg != nil && cfg.App.Env == "production"
+			if err := guardReencryptProduction(opts); err != nil {
+				return err
+			}
 			if strings.TrimSpace(opts.rollbackFile) != "" {
 				return runReencryptRollback(ctx, cmd.OutOrStdout(), db, opts)
 			}
-			cfg := app.Config()
 			if cfg == nil {
 				return errors.New("crypt:reencrypt: configuration unavailable")
 			}
@@ -106,6 +120,7 @@ func newReencryptCmd(boot func() (*axon.Application, error)) *cobra.Command {
 	cmd.Flags().StringVar(&opts.idColumn, "id-column", "id", "primary/id column used for ordering and updates")
 	cmd.Flags().IntVar(&opts.batchSize, "batch-size", 100, "rows per transactional batch")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "validate and report without modifying data")
+	cmd.Flags().BoolVar(&opts.force, "force", false, "allow destructive re-encrypt/rollback in production")
 	cmd.Flags().StringVar(&opts.backupFile, "backup-file", "", "append JSONL rollback journal for updated rows")
 	cmd.Flags().StringVar(&opts.errorFile, "error-file", "", "append JSONL failure records")
 	cmd.Flags().StringVar(&opts.rollbackFile, "rollback-file", "", "restore values from a previous --backup-file journal")
@@ -140,6 +155,45 @@ func validateReencryptOptions(opts reencryptOptions) error {
 		seen[col] = true
 	}
 	return nil
+}
+
+// reencryptJournalWrite and reencryptJournalSync are seams used by tests to
+// simulate partial journal writes / durability failures. Production writes the
+// whole batch in one call and fsyncs before the DB transaction commits.
+var reencryptJournalWrite = func(f *os.File, data []byte) error {
+	n, err := f.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+var reencryptJournalSync = func(f *os.File) error { return f.Sync() }
+
+func encodeReencryptJournal(entries []reencryptJournalEntry) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	for _, entry := range entries {
+		if err := enc.Encode(entry); err != nil {
+			return nil, err
+		}
+	}
+	return buf.Bytes(), nil
+}
+
+func truncateReencryptJournal(f *os.File, size int64) error {
+	if f == nil || size < 0 {
+		return nil
+	}
+	if err := f.Truncate(size); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return err
+	}
+	return reencryptJournalSync(f)
 }
 
 func normalizeColumns(columns []string) []string {
@@ -250,6 +304,9 @@ func runReencrypt(ctx context.Context, out io.Writer, db *gorm.DB, cipher *crypt
 	if err := validateReencryptOptions(opts); err != nil {
 		return err
 	}
+	if err := guardReencryptProduction(opts); err != nil {
+		return err
+	}
 	reporter, err := newReencryptReporter(out, opts.table, opts.errorFile)
 	if err != nil {
 		return err
@@ -337,7 +394,42 @@ func runReencrypt(ctx context.Context, out io.Writer, db *gorm.DB, cipher *crypt
 			return fmt.Errorf("crypt:reencrypt: batch %d rolled back: %w", batchNo, firstErr)
 		}
 		if !opts.dryRun && len(pending) > 0 {
-			if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			backupOffset := int64(-1)
+			txErr := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if backupFile != nil {
+					info, err := backupFile.Stat()
+					if err != nil {
+						return fmt.Errorf("stat backup journal: %w", err)
+					}
+					backupOffset = info.Size()
+					entries := make([]reencryptJournalEntry, 0, len(pending))
+					for _, p := range pending {
+						old := make(map[string]string, len(p.old))
+						for col, cell := range p.old {
+							if cell.Valid {
+								old[col] = cell.String
+							}
+						}
+						entries = append(entries, reencryptJournalEntry{
+							Version: 1, Table: opts.table, IDColumn: opts.idColumn, ID: p.id,
+							Old: old, New: p.values,
+						})
+					}
+					data, err := encodeReencryptJournal(entries)
+					if err != nil {
+						return fmt.Errorf("encode backup journal: %w", err)
+					}
+					// The journal batch is written and fsynced before the DB
+					// transaction commits. A crash after commit therefore never
+					// loses rollback records; a transaction failure after the
+					// write truncates the journal back to its prior offset.
+					if err := reencryptJournalWrite(backupFile, data); err != nil {
+						return fmt.Errorf("write backup journal: %w", err)
+					}
+					if err := reencryptJournalSync(backupFile); err != nil {
+						return fmt.Errorf("sync backup journal: %w", err)
+					}
+				}
 				for _, p := range pending {
 					q := tx.Table(opts.table).Where(opts.idColumn+" = ?", p.id)
 					for col, old := range p.old {
@@ -360,35 +452,20 @@ func runReencrypt(ctx context.Context, out io.Writer, db *gorm.DB, cipher *crypt
 					}
 				}
 				return nil
-			}); err != nil {
+			})
+			if txErr != nil {
+				if backupFile != nil && backupOffset >= 0 {
+					if truncErr := truncateReencryptJournal(backupFile, backupOffset); truncErr != nil {
+						txErr = errors.Join(txErr, fmt.Errorf("truncate backup journal after rollback: %w", truncErr))
+					}
+				}
 				totalFailures++
-				_ = reporter.failure("", "", err)
+				_ = reporter.failure("", "", txErr)
 				fmt.Fprintf(reporter.out, "%s batch=%d scanned=%d rows=%d columns=%d skipped=%d failures=%d\n",
 					mode, batchNo, scanned, batchRows, batchCols, batchSkipped, 1)
 				fmt.Fprintf(reporter.out, "%s summary scanned=%d updated_rows=%d updated_columns=%d skipped=%d failures=%d\n",
 					mode, totalScanned+scanned, totalRows, totalCols, totalSkipped+batchSkipped, totalFailures)
-				return fmt.Errorf("crypt:reencrypt: batch %d rolled back: %w", batchNo, err)
-			}
-			if backupFile != nil {
-				enc := json.NewEncoder(backupFile)
-				for _, p := range pending {
-					old := make(map[string]string, len(p.old))
-					for col, cell := range p.old {
-						if cell.Valid {
-							old[col] = cell.String
-						}
-					}
-					entry := reencryptJournalEntry{
-						Version: 1, Table: opts.table, IDColumn: opts.idColumn, ID: p.id,
-						Old: old, New: p.values,
-					}
-					if err := enc.Encode(entry); err != nil {
-						return fmt.Errorf("crypt:reencrypt: write backup journal: %w", err)
-					}
-				}
-				if err := backupFile.Sync(); err != nil {
-					return fmt.Errorf("crypt:reencrypt: sync backup journal: %w", err)
-				}
+				return fmt.Errorf("crypt:reencrypt: batch %d rolled back: %w", batchNo, txErr)
 			}
 		}
 		totalScanned += scanned
@@ -417,12 +494,17 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 	if opts.batchSize <= 0 {
 		return fmt.Errorf("crypt:reencrypt: batch-size must be > 0, got %d", opts.batchSize)
 	}
+	if err := guardReencryptProduction(opts); err != nil {
+		return err
+	}
 	f, err := os.Open(opts.rollbackFile)
 	if err != nil {
 		return fmt.Errorf("crypt:reencrypt: open rollback file: %w", err)
 	}
 	defer f.Close()
 	var entries []reencryptJournalEntry
+	journalTable, journalIDColumn := "", ""
+	seenEntries := make(map[string]int)
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	line := 0
@@ -451,6 +533,37 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 				return fmt.Errorf("crypt:reencrypt: rollback line %d: invalid column %q", line, col)
 			}
 		}
+		if journalTable == "" {
+			journalTable, journalIDColumn = entry.Table, entry.IDColumn
+		} else if entry.Table != journalTable || entry.IDColumn != journalIDColumn {
+			return fmt.Errorf("crypt:reencrypt: rollback line %d: table/id_column mismatch (%s.%s, expected %s.%s)",
+				line, entry.Table, entry.IDColumn, journalTable, journalIDColumn)
+		}
+		if len(entry.Old) != len(entry.New) {
+			return fmt.Errorf("crypt:reencrypt: rollback line %d: old/new column field mismatch", line)
+		}
+		for col := range entry.Old {
+			if _, ok := entry.New[col]; !ok {
+				return fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from new fields", line, col)
+			}
+		}
+		for col := range entry.New {
+			if _, ok := entry.Old[col]; !ok {
+				return fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from old fields", line, col)
+			}
+		}
+		canonical, err := json.Marshal(struct {
+			Old map[string]string `json:"old"`
+			New map[string]string `json:"new"`
+		}{Old: entry.Old, New: entry.New})
+		if err != nil {
+			return fmt.Errorf("crypt:reencrypt: rollback line %d: canonicalize entry: %w", line, err)
+		}
+		fingerprint := entry.Table + "\x00" + entry.IDColumn + "\x00" + entry.ID + "\x00" + string(canonical)
+		if firstLine, exists := seenEntries[fingerprint]; exists {
+			return fmt.Errorf("crypt:reencrypt: rollback line %d: duplicate journal entry (first seen line %d)", line, firstLine)
+		}
+		seenEntries[fingerprint] = line
 		entries = append(entries, entry)
 	}
 	if err := scanner.Err(); err != nil {
