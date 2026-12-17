@@ -146,6 +146,27 @@ func TestBootstrapAPIDocsDisabledByDefault(t *testing.T) {
 	}
 }
 
+func TestBootstrapRejectsAPIDocsInProduction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		MailDrivers: productionMailDrivers(),
+		SmsDrivers:  productionSmsDrivers(),
+		Configure: func(cfg *config.Config) error {
+			configureProductionBase(cfg, filepath.Join(t.TempDir(), "app.log"))
+			cfg.APIDocs.Enabled = true
+			cfg.APIDocs.ScalarJSURL = "https://cdn.example.com/scalar.js"
+			return nil
+		},
+	})
+	bootstrap.RunCloseHooks()
+	if err == nil || !strings.Contains(err.Error(), "api_docs.enabled must be false in production") {
+		t.Fatalf("Bootstrap error = %v, want production api_docs rejection", err)
+	}
+}
+
 func TestBootstrapRejectsInvalidAPIDocsConfig(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)

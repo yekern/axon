@@ -236,7 +236,7 @@ secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
 | `idle_timeout` | `60` 秒 | keep-alive 空闲超时 |
 | `shutdown_timeout` | `10` 秒 | 优雅关闭等待时间；超时后强制关闭剩余连接 |
 | `max_body_bytes` | `8388608` (8 MiB) | 请求体上限；已知 Content-Length 直接 413，未知长度用 `MaxBytesReader` 限读；`0` 关闭限制，负数启动报错 |
-| `trusted_proxies` | 内网三段 CIDR | Gin 可信代理解析（`ClientIP`、`ratelimit.trust_proxy=true` 使用） |
+| `trusted_proxies` | 内网三段 CIDR | Gin 可信代理解析（`ClientIP`、`ratelimit.trust_proxy=true` 使用）；启动校验拒绝 `*`、`0.0.0.0/0`、`::/0` 等全网范围 |
 
 ### 3.3 `[database]` / `[database.connections.<name>]`
 
@@ -513,9 +513,9 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | api_docs | 开启时仅打 warning,不拒绝启动;生产需要自行关闭或由反向代理/网关保护 `/docs` 与 `/openapi.json` |
 | 其他配置校验 | `app.env` 合法值、`snowflake_node` 0..1023、`server.port` 0..65535、`max_body_bytes>=0`、`cookie.max_age>=0`、`cron.timezone` 合法等 |
 
-建议但不强制（生产部署基线）：
+生产部署基线（部分项已由 production 启动校验强制，见各条说明）：
 
-- HTTPS 下设置 `session.secure=true`、`cookie.secure=true`，并配置正确的 `app.url` 与 `server.trusted_proxies`。
+- HTTPS 下设置 `session.secure=true`、`cookie.secure=true`（`production` 启动校验强制要求），并配置正确的 `app.url` 与 `server.trusted_proxies`；生产环境需保持 `api_docs.enabled=false`。
 - `http_client.skip_verify` 保持 `false`。
 - 不要把 `.env` 提交到仓库；定期轮换密钥时使用 `AXON_APP_PREVIOUS_KEY` 保留旧密钥解密历史密文。
 - 数据库迁移、cloud 凭据、日志输出路径由部署配置注入（环境变量/secret manager）。

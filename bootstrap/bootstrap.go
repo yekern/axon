@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -924,11 +925,25 @@ func validateConfig(cfg *config.Config) error {
 	if cfg.App.Env == "production" && cfg.App.Key == "" {
 		return errors.New("bootstrap: app.key is required in production")
 	}
+	if cfg.App.Env == "production" {
+		if !cfg.Session.Secure {
+			return errors.New("bootstrap: session.secure must be true in production")
+		}
+		if !cfg.Cookie.Secure {
+			return errors.New("bootstrap: cookie.secure must be true in production")
+		}
+		if cfg.APIDocs.Enabled {
+			return errors.New("bootstrap: api_docs.enabled must be false in production (local/dev only)")
+		}
+	}
 	if cfg.Server.MaxBodyBytes < 0 {
 		return fmt.Errorf("bootstrap: invalid server.max_body_bytes %d (want >= 0)", cfg.Server.MaxBodyBytes)
 	}
 	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
 		return fmt.Errorf("bootstrap: invalid server.port %d (want 0..65535)", cfg.Server.Port)
+	}
+	if err := validateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		return err
 	}
 	if cfg.Cron.Timezone != "" {
 		if _, err := time.LoadLocation(cfg.Cron.Timezone); err != nil {
@@ -964,6 +979,35 @@ func validateConfig(cfg *config.Config) error {
 	}
 	if err := validateAPIDocsConfig(cfg); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
+	}
+	return nil
+}
+
+// validateTrustedProxies rejects wildcard and all-address entries so a
+// misconfigured proxy range cannot let clients spoof ClientIP / rate-limit
+// buckets via X-Forwarded-For.
+func validateTrustedProxies(proxies []string) error {
+	for _, raw := range proxies {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			return errors.New("bootstrap: server.trusted_proxies contains an empty entry")
+		}
+		if entry == "*" {
+			return errors.New("bootstrap: server.trusted_proxies wildcard \"*\" is not allowed; configure explicit proxy CIDRs")
+		}
+		if strings.Contains(entry, "/") {
+			_, network, err := net.ParseCIDR(entry)
+			if err != nil {
+				return fmt.Errorf("bootstrap: invalid server.trusted_proxies entry %q: %w", raw, err)
+			}
+			if ones, _ := network.Mask.Size(); ones == 0 {
+				return fmt.Errorf("bootstrap: server.trusted_proxies entry %q trusts all addresses; configure explicit proxy CIDRs", raw)
+			}
+			continue
+		}
+		if net.ParseIP(entry) == nil {
+			return fmt.Errorf("bootstrap: invalid server.trusted_proxies entry %q (want IP or CIDR)", raw)
+		}
 	}
 	return nil
 }

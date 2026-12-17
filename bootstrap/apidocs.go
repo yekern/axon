@@ -149,7 +149,13 @@ func registerAPIDocs(app *axon.Application) error {
 
 // validateAPIDocsConfig performs config-only checks for api_docs settings.
 func validateAPIDocsConfig(cfg *config.Config) error {
-	if cfg == nil || !cfg.APIDocs.Enabled {
+	if cfg == nil {
+		return nil
+	}
+	if cfg.App.Env == "production" && cfg.APIDocs.Enabled {
+		return errors.New("api_docs.enabled must be false in production (local/dev only)")
+	}
+	if !cfg.APIDocs.Enabled {
 		return nil
 	}
 	specPath := cfg.APIDocs.SpecPath

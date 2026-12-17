@@ -108,7 +108,7 @@ go run . docs:generate --format yaml
 
 ```toml
 [api_docs]
-enabled = true # local/dev;production 建议 false 或保护路由
+enabled = true # local/dev only;production 启动校验强制 false
 path = "/docs" # Scalar UI
 spec_path = "/openapi.json" # OpenAPI JSON
 ui = "scalar" # scalar | none
@@ -129,7 +129,7 @@ description = ""
 scalar_js_url = "/scalar/standalone.js"
 ```
 
-`public/` 由 `serve` 挂载到 `/`,因此无需额外注册静态路由。生产开启文档时框架会打 warning;请关闭 `api_docs.enabled` 或通过反向代理/网关限制访问,避免暴露完整接口地图。
+`public/` 由 `serve` 挂载到 `/`,因此无需额外注册静态路由。`api_docs` 仅用于 local/dev;production 启动校验会拒绝 `api_docs.enabled=true`(避免完整的接口地图匿名暴露),生产环境请保持 `enabled = false`。
 
 ## 4. 配置校验
 
@@ -137,6 +137,7 @@ scalar_js_url = "/scalar/standalone.js"
 
 - `spec_path` 必须以 `/` 开头且不含空白;`ui="scalar"` 时 `path` 也必须以 `/` 开头且 `path != spec_path`。
 - `ui` 只能是 `scalar` 或 `none`。
+- `app.env=production` 时 `api_docs.enabled=true` 直接启动失败(`api_docs.enabled must be false in production (local/dev only)`)。
 - `ui="scalar"` 时 `scalar_js_url` 必填,且必须是站内路径(拒绝 `//` 协议相对地址与反斜杠)或 `http(s)://` URL。
 - 若文档路径与既有路由冲突,`validateRoutes` 会在启动期报重复路由错误。
 

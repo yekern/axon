@@ -33,7 +33,7 @@ trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 - 配置加载顺序:默认值 → `config.toml` → `AXON_*` 环境变量;`.env` 会在加载时自动读入进程环境(不覆盖已有环境变量)。
 - 字符串配置支持 `${VAR}` 占位符展开(仅 `${NAME}` 语法,其它 `$` 字符原样保留)。
-- `app.env=production` 时:bootstrap 自动将日志 preset 设为 `json/file`(除非显式设置 `log.format`/`log.output`),禁用 `database.AutoMigrate`,拒绝 `sms/mail driver=log`,检查 `app.key`、CORS `*`+credentials、session `SameSite=None`+Secure 等。
+- `app.env=production` 时:bootstrap 自动将日志 preset 设为 `json/file`(除非显式设置 `log.format`/`log.output`),禁用 `database.AutoMigrate`,拒绝 `sms/mail driver=log`;启动校验强制 `session.secure=true`、`cookie.secure=true`、拒绝 `api_docs.enabled=true`(local/dev only),并检查 `app.key`、CORS `*`+credentials、`server.trusted_proxies` 不允许 `*`/`0.0.0.0/0`/`::/0` 等全网范围、session `SameSite=None`+Secure 等。
 
 ## 2. 启动入口
 

@@ -39,7 +39,7 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error
 - **Context 接入**：`c.Session() *Session` 是 `router/context_session.go`（T25）方法，读 KV 的 `session.Manager` 再 `From(c.Context)`；会话中间件 `middleware.Session(mgr)` 只在请求内懒加载内存 session：无 cookie 时 `From` 返回临时 Session 对象但不写 cookie/缓存，只有 `Set/Delete/Touch`（或 CSRF token 生成）标记 dirty 后才在响应写出前同步 cookie、请求结束 Save。未修改的 API/404 请求不产生 `Set-Cookie`、不写 session 存储。
 - **后端跟随框架 cache**：`[cache] driver=redis` 则 session 存 redis（多实例共享），`memory` 则单机，无独立驱动配置。
 - **防固定攻击**：登录/提权成功后调用 `Session.Regenerate()` 换新 ID（数据保留）；`SameSite=None` 必须配 `Secure=true`（启动期校验）。
-- **安全**：`HttpOnly` 默认开、`SameSite=lax`、生产 `Secure=true`（HTTPS）；ID 用 `crypto/rand`，序列化用框架 JSON 编码。
+- **安全**：`HttpOnly` 默认开、`SameSite=lax`；`app.env=production` 启动校验强制 `session.secure=true` 与 `cookie.secure=true`（HTTPS），否则拒绝启动；ID 用 `crypto/rand`，序列化用框架 JSON 编码。
 - **TTL 滑动续期**：仅 dirty 的 `Save` 刷新过期时间；需要无修改续期时显式调用 `Session.Touch()`。
 - **并发保存语义**：单请求内多次 `Set` 合并后一次 `Save`；同一 session 的并发写用 per-session 锁串行化，后写合并（非整体覆盖），避免字段丢失；多实例共享 redis 时经 `cache.AtomicLockStore`（`SetNX` + owner 校验释放）跨进程串行化。
 

@@ -550,11 +550,11 @@
 
 - **来源**：I-13、F-18、D-3（生产 Secure 未强制、trusted_proxies 过宽、`api_docs.enabled=true` 生产仅警告）
 - **行为**：在 production 启动校验中强制 `session.secure=true`、`cookie.secure=true`；校验 `server.trusted_proxies` 拒绝全网/通配宽范围（明确报错）；按既有“local/dev only”定位拒绝 production 暴露 `api_docs` 或要求显式安全配置（不新增无关功能）；检查错误文案与文档一致。保留 local/dev 默认行为。
-- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`bootstrap/apidocs.go`、`bootstrap/apidocs_test.go`、`docs/manual/bootstrap-config.md`、`docs/architecture/session.md`、`docs/manual/api-docs.md`
+- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`bootstrap/apidocs.go`、`bootstrap/apidocs_test.go`、`docs/manual/bootstrap-config.md`、`docs/architecture/session.md`、`docs/manual/api-docs.md`、`docs/architecture/api-docs.md`、`docs/manual/configuration.md`
 - **依赖**：T2、T8、T46
 - **验收线**：`go test ./bootstrap` 全绿；production 下 `secure=false`、`trusted_proxies=["0.0.0.0/0"]`、`api_docs.enabled=true` 返回明确启动错误；local/dev 配置不回归；bootstrap 配置文档与代码一致。
 - **回归测试**：新增 production 配置矩阵测试（session/cookie/proxy/api_docs），以及合法 production 配置通过测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T55 JWT Refresh 重放检测与并发撤销（必须修复 · P1）
 

@@ -783,6 +783,125 @@ func prepareBootstrapGlobals(t *testing.T) {
 	}
 }
 
+type prodStubMailer struct{}
+
+func (prodStubMailer) Send(context.Context, mail.Message) error { return nil }
+
+type prodStubMailDriver struct{}
+
+func (prodStubMailDriver) Name() string { return "prod-mail" }
+func (prodStubMailDriver) Open(*config.MailConfig) (mail.Mailer, error) {
+	return prodStubMailer{}, nil
+}
+
+type prodStubSMSSender struct{}
+
+func (prodStubSMSSender) Send(context.Context, sms.SendRequest) (*sms.SendResult, error) {
+	return &sms.SendResult{}, nil
+}
+
+type prodStubSMSDriver struct{}
+
+func (prodStubSMSDriver) Name() string { return "prod-sms" }
+func (prodStubSMSDriver) Open(*config.SmsConfig) (sms.Sender, error) {
+	return prodStubSMSSender{}, nil
+}
+
+func productionMailDrivers() []mail.Driver { return []mail.Driver{prodStubMailDriver{}} }
+func productionSmsDrivers() []sms.Driver   { return []sms.Driver{prodStubSMSDriver{}} }
+
+func configureProductionBase(cfg *config.Config, logPath string) {
+	cfg.App.Env = "production"
+	cfg.Session.Secure = true
+	cfg.Cookie.Secure = true
+	cfg.Mail.Driver = "prod-mail"
+	cfg.Sms.Driver = "prod-sms"
+	cfg.APIDocs.Enabled = false
+	cfg.Log.File.Path = logPath
+}
+
+func TestBootstrapProductionSecurityValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{
+			name:   "insecure_session",
+			mutate: func(c *config.Config) { c.Session.Secure = false },
+			want:   "session.secure must be true in production",
+		},
+		{
+			name:   "insecure_cookie",
+			mutate: func(c *config.Config) { c.Cookie.Secure = false },
+			want:   "cookie.secure must be true in production",
+		},
+		{
+			name:   "wildcard_proxy",
+			mutate: func(c *config.Config) { c.Server.TrustedProxies = []string{"*"} },
+			want:   "trusted_proxies",
+		},
+		{
+			name:   "all_addresses_proxy",
+			mutate: func(c *config.Config) { c.Server.TrustedProxies = []string{"0.0.0.0/0"} },
+			want:   "trusts all addresses",
+		},
+		{
+			name: "api_docs_enabled",
+			mutate: func(c *config.Config) {
+				c.APIDocs.Enabled = true
+				c.APIDocs.ScalarJSURL = "https://cdn.example.com/scalar.js"
+			},
+			want: "api_docs.enabled must be false in production",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			cfgPath := testConfig(t, mr.Addr())
+			logPath := filepath.Join(t.TempDir(), "app.log")
+			_, err := bootstrap.Bootstrap(bootstrap.Options{
+				Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+				MailDrivers: productionMailDrivers(),
+				SmsDrivers:  productionSmsDrivers(),
+				Configure: func(cfg *config.Config) error {
+					configureProductionBase(cfg, logPath)
+					tc.mutate(cfg)
+					return nil
+				},
+			})
+			bootstrap.RunCloseHooks()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Bootstrap error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestBootstrapAcceptsValidProductionConfig(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	logPath := filepath.Join(t.TempDir(), "app.log")
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		MailDrivers: productionMailDrivers(),
+		SmsDrivers:  productionSmsDrivers(),
+		Configure: func(cfg *config.Config) error {
+			configureProductionBase(cfg, logPath)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap valid production config: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	if app == nil {
+		t.Fatal("nil app")
+	}
+}
+
 func TestBootstrapInvalidConfigLeavesRuntimeEnvUntouched(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldMode := gin.Mode()

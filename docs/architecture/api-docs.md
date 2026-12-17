@@ -69,7 +69,7 @@ apidoc.Generate(routes, Options) -> OpenAPI Document (typed structs)
 - 采用官方 **Scalar standalone** bundle(MIT),默认固定版本 CDN 地址为 `config.DefaultScalarJSURL`(`@scalar/api-reference@1.88.2/dist/browser/standalone.js`)。
 - 页面由 `apidoc.ScalarHTML` 使用 `html/template` 生成并转义,结构为 `<script id="api-reference" data-url="/openapi.json"></script>` + standalone script。
 - 生产/内网可下载同一 pinned bundle 放到生成项目 `public/scalar/standalone.js`,配置 `api_docs.scalar_js_url="/scalar/standalone.js"` 自托管;框架不在仓库内嵌 4.9MB JS bundle。
-- `/docs`、`/openapi.json` 为 raw 路由(绕过 Session/CSRF/限流);默认 `api_docs.enabled=false`,脚手架生成的本地 `config.toml` 开启;production 开启时输出警告,应关闭或由反向代理/网关保护。
+- `/docs`、`/openapi.json` 为 raw 路由(绕过 Session/CSRF/限流);默认 `api_docs.enabled=false`,脚手架生成的本地 `config.toml` 开启;production 启动校验拒绝 `api_docs.enabled=true`(local/dev only)。
 
 ### 2.6 CLI
 
@@ -89,7 +89,7 @@ title = ""               # 空 = "<app.name> API"
 description = ""
 ```
 
-校验(`validateAPIDocsConfig`):启用时 `spec_path` 必须以 `/` 开头且不含空白;UI 仅 `scalar`/`none`;`scalar` 模式下 `path` 也必须以 `/` 开头、`path != spec_path`,且 `scalar_js_url` 必须非空并为站内路径(拒绝 `//` 协议相对地址/反斜杠)或 `http(s)://` URL。生产模式开启时记录 warn 日志(不静默暴露)。
+校验(`validateAPIDocsConfig`):启用时 `spec_path` 必须以 `/` 开头且不含空白;UI 仅 `scalar`/`none`;`scalar` 模式下 `path` 也必须以 `/` 开头、`path != spec_path`,且 `scalar_js_url` 必须非空并为站内路径(拒绝 `//` 协议相对地址/反斜杠)或 `http(s)://` URL;`app.env=production` 且 `api_docs.enabled=true` 时启动失败(local/dev only)。
 
 ## 4. 决策
 
