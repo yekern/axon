@@ -11,10 +11,11 @@ type ContextKey string
 // stored under these (core-architecture §4); each is annotated with the type it
 // holds once the owning task lands.
 const (
-	IdentityKey ContextKey = "axon:identity"  // *support.Identity — current principal (T5)
-	SessionKey  ContextKey = "axon:session"   // *session.Manager (T25)
-	ScopesKey   ContextKey = "axon:scopes"    // per-request scopes/permission cache (T4/T5)
-	I18nKey     ContextKey = "axon:i18n"      // *i18n.Manager (T17)
-	ValidateKey ContextKey = "axon:validator" // *validate.Validator (T24)
-	NoCSRFKey   ContextKey = "axon:no_csrf"   // bool — route opted out of CSRF (T26)
+	IdentityKey   ContextKey = "axon:identity"   // *support.Identity — current principal (T5)
+	SessionKey    ContextKey = "axon:session"    // *session.Manager (T25)
+	ScopesKey     ContextKey = "axon:scopes"     // per-request scopes/permission cache (T4/T5)
+	I18nKey       ContextKey = "axon:i18n"       // *i18n.Manager (T17)
+	ValidateKey   ContextKey = "axon:validator"  // *validate.Validator (T24)
+	NoCSRFKey     ContextKey = "axon:no_csrf"    // bool — route opted out of CSRF (T26)
+	AuthorizerKey ContextKey = "axon:authorizer" // auth.Authorizer (T36)
 )
