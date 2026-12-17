@@ -52,7 +52,7 @@
 | 数据填充 | `github.com/brianvoe/gofakeit/v7` | 测试假数据（直接引用，不封装） |
 | 雪花 ID | `github.com/bwmarrin/snowflake` | 分布式主键（`database.Model` 默认 ID） |
 | HTTP 客户端 | `github.com/go-resty/resty/v2` | 出站 HTTP（默认超时/重试/日志/request-id） |
-| 断言 | `github.com/stretchr/testify` | 测试断言/mock（直接引用） |
+| 测试工具 | 标准库 `testing` + `net/http/httptest` + 自有 `testutil` | HTTP/DB 测试 harness;不强制 mock 库（优先接口 fake,业务可按需引入 testify） |
 | 验证码 | `base64Captcha` + `go-captcha` | 图片（数字/算术）+ 行为式（滑动/点选/旋转） |
 | 短信 | 自有 `Sender` 接口 + 驱动接口注入 | 阿里云 / 腾讯云 / 华为云 / log |
 | 邮件 | 自有 `Mailer` 接口 + 驱动接口注入 | SMTP / 阿里云 / 腾讯云 / SendCloud / log |
@@ -598,7 +598,7 @@ description = ""
 | Q-24 | gorm 二次封装 | 约定优先（减少 tag）+ Model 基类（雪花 ID/软删）+ 泛型 Repository + DB() 逃逸口；不重写 tag/DSL | [database.md](database.md) |
 | Q-25 | 多数据源 | `default` + `connections.*` 命名连接 + `database.Manager`；读写分离用 gorm `dbresolver` 后置 | [database.md](database.md) |
 | Q-26 | HTTP 客户端 | resty 底座 + 框架薄封装（默认超时/重试/日志/request-id/JSON）；不重写客户端 | [httpclient.md](httpclient.md) |
-| Q-27 | 测试 | Go testing+httptest+testify（引用）；框架提供 testutil（HTTP harness + DB helper + WithAuth 注入） | [testing.md](testing.md) |
+| Q-27 | 测试 | Go testing+httptest;框架提供 testutil（HTTP harness + DB helper + WithAuth 注入）;mock 优先接口 fake,不强制第三方 mock 库 | [testing.md](testing.md) |
 | Q-28 | 视图渲染 | html/template + 框架薄层（集中加载/布局约定/模板函数/c.Render）；不做 Blade 式继承引擎 | [view.md](view.md) |
 | Q-29 | 路由增强 | 借鉴 Laravel Go：Resource 路由（7 CRUD）+ Fallback + MethodOverride + FromRoute 绑模型 | [core-architecture.md](core-architecture.md) |
 | Q-30 | Vite 资产管线 | 可选组件（默认关）：dev 走 hot-file 检测 HMR、prod 读 manifest hash | [vite.md](vite.md) |

@@ -50,7 +50,10 @@ opts := bootstrap.Options{
 if err := bootstrap.Run(opts); err != nil { ... }
 ```
 
-`bootstrap.Run(Options)` 构建 cobra 根命令并执行;`--config` 可在启动时覆盖默认配置路径(默认 `./config.toml`)。可用命令:`serve`、`migrate`/`migrate:rollback`/`migrate:status`/`migrate:fresh`、`routes:list`、`key:generate`、`seed`;生成项目另有 `hello`、`worker`。
+`bootstrap.Run(Options)` 构建 cobra 根命令并执行;`--config` 可在启动时覆盖默认配置路径(默认 `./config.toml`)。可用命令:`serve`、`migrate`/`migrate:rollback`/`migrate:status`/`migrate:fresh`、`routes:list`、`docs:generate`、`key:generate`、`seed`;生成项目另有 `hello`、`worker`、`token:issue`。
+
+- `migrate` 系列、`seed`、`routes:list` 使用最小 boot profile:加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件注册/Cron 注册但不启动、不连接 Redis/WebSocket/notification/queue),Redis 不可达时仍可执行。
+- `serve`、`docs:generate`、业务命令使用完整 `Bootstrap`,要求 Redis 等完整依赖可用。
 
 ### Options 常用字段
 
@@ -107,6 +110,6 @@ Configure: func(cfg *config.Config) error {
 
 ## 6. 注意
 
-- 配置修改需重启生效,不支持热更新。
+- 内置配置(`config.toml`/`AXON_*` 的 `Config` 字段)修改需重启生效;业务类型化 `config.Section[T]` 支持运行时 `Set/SetTemp/Watch` 热覆盖(见 [configuration.md](configuration.md))。
 - 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`。
-- `bootstrap.Bootstrap` 会重置进程级 close hooks/probes;一个进程只运行一个 Application。
+- close hooks/probes 归属于各自 `Application`;多个 Application 同进程时使用 `app.OnClose/RegisterProbe/Close/RunProbes`;包级 `bootstrap.OnClose/RegisterProbe` 兼容入口委托当前活跃/最近启动的 Application(无活跃应用时落到 fallback lifecycle)。

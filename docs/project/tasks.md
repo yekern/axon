@@ -409,6 +409,8 @@
 > 整改纪律：不新增业务能力；每个任务一个提交；只修改任务「文件」清单；先补回归测试再改实现；必须修复项完成后再进入建议修复项。严禁把多个无关模块合入同一任务。
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
+>
+> 当前进度：T44–T66 已完成；T67–T68 待实施。
 
 ### 任务分类总览
 
@@ -670,11 +672,11 @@
 
 - **来源**：D-4、D-6、F-30（`docs/manual/testing.md` 示例缺 import；T1–T43 与新能力脱节；manual 数量/测试依赖描述漂移）
 - **行为**：更新 `docs/manual/testing.md` 可编译示例（补 import、移除不实依赖声明）；在 `docs/project/tasks.md` 合并本整改阶段并保持 T 编号/T 状态同步；更新 `docs/README.md`、`docs/manual/README.md` 数量与索引；修正 session/bootstrap-config 等文档与最终校验一致；本任务不修改业务代码。
-- **文件**：`docs/manual/testing.md`、`docs/project/tasks.md`、`docs/README.md`、`docs/manual/README.md`、`docs/architecture/session.md`、`docs/manual/bootstrap-config.md`
+- **文件**：`docs/manual/testing.md`、`docs/architecture/testing.md`、`docs/architecture/framework-overview.md`、`docs/project/tasks.md`、`docs/README.md`、`docs/manual/README.md`、`docs/architecture/session.md`、`docs/manual/session.md`、`docs/manual/bootstrap-config.md`、`testutil/doc_examples_test.go`（新增）
 - **依赖**：T45、T61（其他任务的文档更新随各任务入库；本任务做统一收尾）
 - **验收线**：`docs/manual/testing.md` 示例可编译（或通过文档代码检查）；`docs/README.md` 索引链接可达；`tasks.md` 与当前实现/状态无未登记能力；`go test ./...` 不受文档变更影响。
 - **回归测试**：文档代码块编译检查脚本/CI；链接检查；必要时为 testing 示例增加 testutil 编译测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T67 Scaffold 生成事务与升级元数据（建议修复 · P2）
 

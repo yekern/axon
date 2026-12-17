@@ -14,7 +14,7 @@
 | 关注点 | 做法 |
 |---|---|
 | 测试运行器 | Go 标准 `testing` + `net/http/httptest`（不重造） |
-| 断言 / mock | `github.com/stretchr/testify`（`assert`/`require`/`mock`），直接引用 |
+| 断言 / mock | 框架 `testutil` 自带 `AssertStatus`/`AssertCode`/`JSON` 断言；不强制 mock 库，优先接口 fake，业务项目可按需自行引入 `testify` |
 | 测试数据 | [factory.md](factory.md) 的 factory/faker |
 | 竞态 | 收尾统一跑 `go test -race ./...`（框架自身与业务都建议） |
 
@@ -67,13 +67,13 @@ func WithConnection(conn config.DatabaseConnection) DBOption // 覆盖连接（�
 
 ### 3.3 mock
 
-- 依赖 mock 用 `testify/mock`（`mock.Mock` 嵌入 + `On(...).Return(...)`），不引入 gomock（少一套代码生成，与「不用代码生成」一致）。
+- 框架不直接依赖 `testify/mock` 或其他 mock 库；测试优先用接口 + 小型 fake（仓库内 `testutil_test.go`、`bootstrap/*_test.go` 即此方式）。业务项目如需要可自行引入 `testify/mock`；不引入 gomock（少一套代码生成，与「不用代码生成」一致）。
 
 ## 4. 决策
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-27 | 测试 | Go `testing`+`httptest`+`testify`（引用）；框架提供 `testutil`（HTTP harness + DB helper + WithAuth 注入） |
+| Q-27 | 测试 | Go `testing`+`httptest`；框架提供 `testutil`（HTTP harness + DB helper + WithAuth 注入）；mock 优先接口 fake，不强制第三方 mock 库 |
 
 ## 5. 任务
 

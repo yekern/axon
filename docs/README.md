@@ -8,10 +8,10 @@
 - [manual/getting-started.md](manual/getting-started.md) — 安装/构建 CLI、创建第一个项目、启动验证、常见排错
 - [manual/project-structure.md](manual/project-structure.md) — 生成项目目录结构、启动/请求链路、ServiceProvider 与扩展位置
 - [manual/configuration.md](manual/configuration.md) — 全局配置加载顺序、全部配置段与默认值、环境变量、生产安全校验与多实例清单
-- [manual/README.md](manual/README.md) — 使用手册总索引（全局入门 3 篇 + 能力文档 29 篇）
+- [manual/README.md](manual/README.md) — 使用手册总索引（索引 1 篇 + 全局入门 3 篇 + 能力文档 29 篇，共 33 篇）
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T43 已完成 + T44–T68 两轮审查整改任务，含依赖、文件、验收与回归测试）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T66 已完成；T67–T68 待实施的两轮审查整改任务，含依赖、文件、验收与回归测试）
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）
@@ -74,6 +74,6 @@
 | 开发计划/任务账本 | `docs/project/tasks.md` |
 | 决策记录 | 随能力文档的「决策」节；贯穿性决策见 overview |
 | 强制规范 | `docs/specs/` |
-| 教程/使用手册 | `docs/manual/`(全局入门:getting-started/project-structure/configuration;能力:其余 29 篇) |
+| 教程/使用手册 | `docs/manual/`(索引 1 篇 + 全局入门:getting-started/project-structure/configuration 3 篇 + 能力文档 29 篇，共 33 篇) |
 | 验收/评审快照 | `docs/reviews/` |
 | 被取代/归档 | `docs/archive/` |

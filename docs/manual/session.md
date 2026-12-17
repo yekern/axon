@@ -28,7 +28,7 @@ bootstrap 的 assemble 在 session manager 构造后自动安装:
 - `middleware.Session(sessionMgr)`(在 CSRF 之前)
 - `middleware.CSRF(cfg.Csrf)`
 
-请求结束 middleware 会自动 `Save`(合并并发请求的 pending delta、刷新 TTL、按需刷新/清除 cookie)。手工 router 可自行 `r.Use(middleware.Session(sessionMgr))`。
+请求内懒加载 session:无 cookie/未修改时 `From` 返回临时对象但不写 cookie/缓存;只有 `Set/Delete/Touch` 或 CSRF token 生成才标记 dirty,响应写出前同步 cookie、请求结束 `Save`(合并并发请求的 pending delta、刷新 TTL、按需刷新/清除 cookie)。手工 router 可自行 `r.Use(middleware.Session(sessionMgr))`。
 
 ## 3. 在 Handler 中使用
 
@@ -63,7 +63,7 @@ func Logout(c *router.Context) {
 }
 ```
 
-可用方法:`ID()`、`Get/Set/Delete`、`Save()`、`Destroy()`、`Regenerate()`。
+可用方法:`ID()`、`Get/Set/Delete`、`Touch()`、`Save()`、`Destroy()`、`Regenerate()`。`Touch()` 用于显式标记 dirty 并刷新 TTL/cookie(不改变值);未修改的请求不会自动刷新 TTL。
 
 ## 4. 示例与验证
 
@@ -73,5 +73,6 @@ func Logout(c *router.Context) {
 ## 5. 注意
 
 - Session 值以 JSON 编码后存入 cache(整体 map 序列化);读回时嵌套结构变为 `map[string]any`、数字变为 `float64`,需要具体类型请在业务侧转换或用 `crypt`/显式序列化。redis/database 缓存后端对该 JSON 字符串再做 gob 存储,不需要为 session 值单独 `gob.Register`。
-- `SameSite=None` 必须同时 `secure=true`(启动校验),生产环境 HTTPS 下设置 `secure=true`。
-- 并发请求对同一 session 的修改通过 per-session 锁合并;不要依赖读取后长期持有旧 `Session` 对象做跨请求写入。
+- `SameSite=None` 必须同时 `secure=true`(启动校验);`app.env=production` 启动校验强制 `session.secure=true` 与 `cookie.secure=true`。
+- 未修改的 API/404 请求不产生 `Set-Cookie`、不写 session 存储;需要无修改续期时显式调用 `s.Touch()`。
+- 并发请求对同一 session 的修改通过 per-session 锁合并;多实例共享 `redis`/`database` cache 时经 `AtomicLockStore` 跨进程串行化;不要依赖读取后长期持有旧 `Session` 对象做跨请求写入。

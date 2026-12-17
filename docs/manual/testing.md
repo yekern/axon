@@ -7,7 +7,7 @@
 
 ## 1. 配置
 
-无生产配置段;测试使用 Go `testing` + `net/http/httptest` + 框架 `testutil`,依赖 mock 用 `github.com/stretchr/testify/mock`。
+无生产配置段;测试使用 Go `testing` + `net/http/httptest` + 框架 `testutil`。框架本身不强制依赖 mock 库:需要 mock 时优先使用接口 fake,业务项目可按需自行引入 `github.com/stretchr/testify/mock`。
 
 ## 2. HTTP Handler 测试
 
@@ -23,6 +23,8 @@ package handlers_test
 import (
     "net/http"
     "testing"
+
+    "github.com/yekern/axon/router"
     "github.com/yekern/axon/testutil"
 )
 
@@ -35,11 +37,13 @@ func TestHello(t *testing.T) {
     app.GET("/hello").Do().AssertStatus(http.StatusOK).AssertCode(0)
     // 或捕获 JSON:
     var env struct {
-        Code int                    `json:"code"`
-        Data map[string]string      `json:"data"`
+        Code int               `json:"code"`
+        Data map[string]string `json:"data"`
     }
     app.GET("/hello").Do().AssertStatus(http.StatusOK).JSON(&env)
-    if env.Data["msg"] != "hi" { t.Fatalf("data = %+v", env.Data) }
+    if env.Data["msg"] != "hi" {
+        t.Fatalf("data = %+v", env.Data)
+    }
 }
 ```
 
@@ -48,15 +52,36 @@ func TestHello(t *testing.T) {
 ## 3. 数据库测试
 
 ```go
+package repository_test
+
+import (
+    "context"
+    "testing"
+
+    "github.com/yekern/axon/database"
+    "github.com/yekern/axon/testutil"
+)
+
+type User struct {
+    ID   uint `gorm:"primaryKey"`
+    Name string
+}
+
 func TestUserRepository(t *testing.T) {
     // 独立 sqlite 内存库;WithModels 自动 AutoMigrate,或用 WithMigrations(dir) 跑 goose 迁移
-    db := testutil.TestDB(t, testutil.WithModels(&models.User{}))
-    repo := database.NewRepository[models.User](db)
-    u := &models.User{Name: "alice"}
-    if err := repo.Create(context.Background(), u); err != nil { t.Fatal(err) }
-    var got models.User
-    if err := repo.FirstByID(context.Background(), u.ID, &got); err != nil { t.Fatal(err) }
-    if got.Name != "alice" { t.Fatalf("got %+v", got) }
+    db := testutil.TestDB(t, testutil.WithModels(&User{}))
+    repo := database.NewRepository[User](db)
+    u := &User{Name: "alice"}
+    if err := repo.Create(context.Background(), u); err != nil {
+        t.Fatal(err)
+    }
+    var got User
+    if err := repo.FirstByID(context.Background(), u.ID, &got); err != nil {
+        t.Fatal(err)
+    }
+    if got.Name != "alice" {
+        t.Fatalf("got %+v", got)
+    }
 }
 ```
 
@@ -80,6 +105,6 @@ go test ./bootstrap -run TestBootstrapCookie -v   # 单个测试示例(框架仓
 ## 5. 注意
 
 - `testutil` 的 `NewApp` 不运行生产静态/中间件完整链;需要端到端中间件行为时用 `bootstrap.Bootstrap` + `miniredis`/temp sqlite(参考 `bootstrap/bootstrap_test.go`)。
-- 框架当前 `go test ./...` 与 `go test -race ./...` 均通过;新增用例覆盖限流失败回退、通知丢头重投去重、Redis 延迟原子迁移、WebSocket 入站回调、`SetCache` 传播与 `-race` 回归。
+- 例如:限流失败回退、通知丢头重投去重、Redis 延迟原子迁移、WebSocket 入站回调、`SetCache` 传播等用例覆盖了框架近期边界;并发敏感包在改动后应运行 `go test -race ./bootstrap ./router ./session ./queue ./auth ./notification ./websocket`。
 - 测试中若调用 `bootstrap.Bootstrap`,务必 `defer bootstrap.RunCloseHooks()` 清理 hooks/probes。
 - 并发测试注意全局 `time.Local`/全局 tracing/logger 的隔离;`bootstrap.Bootstrap` 仅在时区变化时写 `time.Local`,且会等待 websocket bus 订阅 goroutine 退出,`go test -race ./bootstrap ./router` 已通过。
