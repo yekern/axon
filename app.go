@@ -144,6 +144,31 @@ func (a *Application) setDependency(component string, apply func()) error {
 	return nil
 }
 
+// setNonCoreDependency reserves non-core ability injection for construction
+// time (manual Application setup or bootstrap assembly before SealCore).
+// Provider-phase replacement is rejected with an explicit migration error:
+// pass the object through bootstrap.Options instead of a Provider setter.
+func (a *Application) setNonCoreDependency(component string, apply func()) error {
+	if a == nil {
+		return fmt.Errorf("axon: cannot set %s on nil application", component)
+	}
+	a.phaseMu.Lock()
+	phase := a.phase
+	if phase != phaseBoot {
+		a.phaseMu.Unlock()
+		where := "during provider phase"
+		if phase == phaseSealed {
+			where = "after providers completed (serving phase is sealed)"
+		}
+		err := fmt.Errorf("axon: cannot replace %s %s; inject it via bootstrap.Options at construction time (Provider setter is deprecated)", component, where)
+		a.logRejectedSetter(err)
+		return err
+	}
+	apply()
+	a.phaseMu.Unlock()
+	return nil
+}
+
 func (a *Application) setCoreDependency(component string, apply func()) error {
 	if a == nil {
 		return fmt.Errorf("axon: cannot set %s on nil application", component)

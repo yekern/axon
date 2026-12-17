@@ -2,7 +2,6 @@ package bootstrap_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -188,13 +187,8 @@ func TestBootstrapSetCachePreservesExplicitNotifierDedup(t *testing.T) {
 	cq := &captureQueue{}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath, Cache: replacement,
+		Mailer: rec, Queue: cq,
 		Providers: []axon.Provider{func(a *axon.Application) error {
-			if err := a.SetMailer(rec); err != nil {
-				return fmt.Errorf("provider SetMailer: %w", err)
-			}
-			if err := a.SetQueue(cq); err != nil {
-				return fmt.Errorf("provider SetQueue: %w", err)
-			}
 			a.Notifier().SetDedupStore(custom, time.Hour)
 			return nil
 		}},
@@ -237,12 +231,7 @@ func TestBootstrapSetCacheAppliesDefaultNotifierDedup(t *testing.T) {
 	cq := &captureQueue{}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath, Cache: recCache,
-		Providers: []axon.Provider{func(a *axon.Application) error {
-			if err := a.SetMailer(rec); err != nil {
-				return err
-			}
-			return a.SetQueue(cq)
-		}},
+		Mailer: rec, Queue: cq,
 	})
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)

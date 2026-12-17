@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T92 已完成;T93-T95 后续治理规划待按优先级实施。
+> 当前进度:T44-T93 已完成;T94-T95 后续治理规划待按优先级实施。
 
 ### 任务分类总览
 
@@ -1119,7 +1119,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`bootstrap/{options.go,bootstrap.go,followup_test.go,regression_test.go}`、`app_*.go`、`docs/manual/bootstrap-config.md`、`docs/architecture/core-architecture.md`、相关 Provider 示例/测试
 - **依赖**:T80
 - **验收线**:`go test ./bootstrap ./notification ./filesystem ./mail ./sms ./queue -count=1` 全绿;非核心能力通过 Options 注入生效且 Provider 阶段 setter 拒绝/迁移提示明确;既有手动 Application 构造兼容路径有测试;文档列出迁移表。
-- **回归测试**:Options 注入对象身份、Provider setter 边界、默认构造不泄漏、兼容 shim 与旧构造路径;**状态**:未开始
+- **回归测试**:Options 注入对象身份、Provider setter 边界、默认构造不泄漏、兼容 shim 与旧构造路径;**状态**:已实现
 
 ### T94 可选驱动真正子包化与生成项目最小模板（P3）
 

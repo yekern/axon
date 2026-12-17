@@ -8,5 +8,5 @@ func (a *Application) View() *view.Renderer { return a.view }
 
 // SetView stores the assembled view renderer.
 func (a *Application) SetView(v *view.Renderer) error {
-	return a.setDependency("view", func() { a.view = v })
+	return a.setNonCoreDependency("view", func() { a.view = v })
 }

@@ -7,5 +7,5 @@ func (a *Application) WebSocket() *websocket.Manager { return a.ws }
 
 // SetWebSocket stores the assembled websocket hub.
 func (a *Application) SetWebSocket(m *websocket.Manager) error {
-	return a.setDependency("websocket", func() { a.ws = m })
+	return a.setNonCoreDependency("websocket", func() { a.ws = m })
 }

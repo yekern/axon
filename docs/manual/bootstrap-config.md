@@ -72,6 +72,27 @@ if err := bootstrap.Run(opts); err != nil { ... }
 | `JWT *auth.GuardRegistry` | 构造期注入 JWT guard registry |
 | `FilesystemDrivers`/`QueueDrivers`/`MailDrivers`/`SmsDrivers` | 注入自定义驱动 |
 | `EventDispatcher *event.Dispatcher` | 覆盖事件调度器 |
+| `Cookie`/`Filesystem`/`HTTPClient`/`Queue`/`Mailer`/`SMS`/`I18n`/`Captcha`/`Session`/`Cron`/`Validator`/`View`/`WebSocket`/`Notifier` | 构造期注入对应非核心能力实例;bootstrap 跳过该能力默认构造并直接绑定到 Application |
+
+**T93 Provider setter 迁移表**:以下旧 Provider 内 setter 已弃用并在 Provider 阶段返回迁移错误;请改为在 `bootstrap.Options` 中注入:
+| 旧 Provider setter | 构造期 Options 字段 |
+|---|---|
+| `app.SetCookie` | `Options.Cookie` |
+| `app.SetFilesystem` | `Options.Filesystem` |
+| `app.SetHTTPClient` | `Options.HTTPClient` |
+| `app.SetQueue` | `Options.Queue` |
+| `app.SetMailer` | `Options.Mailer` |
+| `app.SetSMS` | `Options.SMS` |
+| `app.SetI18n` | `Options.I18n` |
+| `app.SetCaptcha` | `Options.Captcha` |
+| `app.SetSession` | `Options.Session` |
+| `app.SetCron` | `Options.Cron` |
+| `app.SetValidator` | `Options.Validator` |
+| `app.SetView` | `Options.View` |
+| `app.SetWebSocket` | `Options.WebSocket` |
+| `app.SetNotifier` | `Options.Notifier` |
+| `app.SetEventDispatcher` | `Options.EventDispatcher` |
+| `app.SetDatabase/SetRedis/SetCache/SetJWT/SetAuthorizer/SetCipher/SetLogger` | `Options.Database/Redis/Cache/JWT/Authorizer/Cipher/Logger` |
 
 ## 3. 生命周期(固定顺序)
 
@@ -118,7 +139,7 @@ Configure: func(cfg *config.Config) error {
 ## 6. Application 作用域与构造期注入(T80)
 - `Application` 提供 `Location()/IDStrategy()/SnowflakeNode()/PolicyRegistry()/Factories()/Seeders()/CryptScope()` 等实例作用域入口;`app.DB()` 的 Manager/GORM 连接绑定 DB scope,按该 Application 的时区/ID 策略/雪花 node 生成 `database.Model` ID 和时间。
 - 命名空间化 registry:`auth.NewScopedPolicyRegistry`/`factory.NewScopedRegistry`/`seed.NewScopedRegistry` 返回带默认全局回退的 scoped registry;`app.RegisterPolicy`、`factory.DefineIn(app.Factories(),...)`、`app.Seeders().Register(...)` 互相隔离;兼容入口 `auth.RegisterPolicy`/`factory.Define`/`seed.Register`/`crypt.Default`/`database.Set*` 仍作用于进程级默认值,供 init 与旧代码使用。
-- 核心依赖 setter(`SetConfig/SetEnv/SetLogger/SetRouter/SetDatabase/SetRedis/SetCache/SetJWT/SetAuthorizer/SetCipher/SetLocation/SetIDStrategy/SetSnowflakeNode`)在框架装配完成后拒绝 Provider 阶段替换(错误包含 `core dependency` 与 `bootstrap.Options` 指导);构造期通过 `Options.Database/Redis/Cipher/Logger/JWT/Cache/Authorizer` 注入。`Seal()` 后所有 setter 拒绝;Mailer/SMS/Queue/EventDispatcher/Filesystem/HTTPClient/Captcha/Cookie/Cron/Session/View/WebSocket/Validator/Notifier 等非核心 setter 仅作为 provider 阶段兼容 shim,新代码优先构造期注入/配置。
+- 核心依赖 setter(`SetConfig/SetEnv/SetLogger/SetRouter/SetDatabase/SetRedis/SetCache/SetJWT/SetAuthorizer/SetCipher/SetLocation/SetIDStrategy/SetSnowflakeNode`)在框架装配完成后拒绝 Provider 阶段替换(错误包含 `core dependency` 与 `bootstrap.Options` 指导);构造期通过 `Options.Database/Redis/Cipher/Logger/JWT/Cache/Authorizer` 注入。T93 起 Mailer/SMS/Queue/EventDispatcher/Filesystem/HTTPClient/Captcha/Cookie/Cron/Session/View/WebSocket/Validator/Notifier 等非核心 setter 同样在 Provider 阶段被拒绝(错误包含组件名、`bootstrap.Options` 与 Provider setter deprecated 提示),新代码统一通过 `bootstrap.Options` 构造期注入;仅手动 `axon.NewApplication` 在 `SealCore` 前的兼容构造路径仍可调用这些 setter。`Seal()` 后所有 setter 拒绝。
 - `time.Local` 不再由 bootstrap 修改;需要按 Application 取时区请使用 `app.Location()` 或 DB scope(MySQL DSN Loc/NowFunc)。`crypt.Default`/package logger/tracing/database env 等仍保留兼容全局入口,但失败回滚与生命周期按 T73 所有权校验。
 ## 7. 注意
 
@@ -126,5 +147,5 @@ Configure: func(cfg *config.Config) error {
 - 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`;同进程切换雪花 node(A→B→A)会按节点保留各自最后 ID 高水位,不会因重切回旧节点重复生成 ID。
 - **进程运行时契约**:一个进程只支持一个活跃运行时 `Application`。多个 Application 仅适用于顺序启动、生命周期/测试隔离且不依赖冲突内核配置的场景(需各自使用 `app.Close/OnClose/RegisterProbe/RunProbes`);禁止并发/重叠异构启动或依赖 `policy/factory/seeder/crypt` 默认全局注册表相互隔离——这些默认全局仍为进程级,完整 per-Application 注入留后续版本(当前版本已串行化 Bootstrap 并对全局 epoch/关闭目标做所有权校验)。关闭当前 active Application 后,包级 `bootstrap.OnClose/RegisterProbe/RunProbes/RunCloseHooks` 不再命中已关闭应用而回到 fallback lifecycle。
 - close hooks/probes 归属于各自 `Application`;多个 Application 同进程时使用 `app.OnClose/RegisterProbe/Close/RunProbes`;包级 `bootstrap.OnClose/RegisterProbe` 兼容入口委托当前活跃/最近启动的 Application(无活跃应用时落到 fallback lifecycle)。
-- **依赖 setter 阶段契约**:Provider 阶段可调用 `SetXxx` 覆盖默认能力;Bootstrap finalize 后/服务启动后 `app.Seal()` 冻结所有依赖 setter,继续调用会返回带组件名的明确错误并记录日志,原运行依赖保持不变。`SetDatabase`/`SetRedis`/`SetCipher`/`SetLogger` 即使 Provider 阶段也只替换 `Application` getter,不会重建已构造的下游组件(cache/queue/限流器/WS bus/cookie/session);需要整体切换请使用配置/`Options` 或在 Provider 内重建相关组件。
+- **依赖 setter 阶段契约**:Provider 阶段不能调用 `SetXxx` 覆盖任何已装配能力(Mailer/SMS/Queue/... 会返回迁移错误并记录日志,原运行依赖保持不变);需要在构造期替换时使用 `bootstrap.Options` 的对应字段。手动 `axon.NewApplication` 在 `SealCore` 前的旧构造路径仍允许非核心 setter。Bootstrap finalize 后/服务启动后 `app.Seal()` 冻结所有依赖 setter。`SetDatabase`/`SetRedis`/`SetCipher`/`SetLogger` 即使 Provider 阶段也只替换 `Application` getter,不会重建已构造的下游组件(cache/queue/限流器/WS bus/cookie/session);需要整体切换请使用配置/`Options` 或在 Provider 内重建相关组件。
 - **SetCache 与通知 dedup**:`SetCache` 传播到 JWT/RBAC/captcha/session/cron;通知 dedup 只在 Provider 未显式调用 `Notifier.SetDedupStore`(包括传 nil 关闭)时应用默认 cache,显式配置不会被后续 `SetCache`/Bootstrap 默认注入覆盖。

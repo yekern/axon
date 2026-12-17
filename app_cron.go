@@ -7,5 +7,5 @@ func (a *Application) Cron() *cron.Scheduler { return a.cron }
 
 // SetCron stores the assembled scheduler.
 func (a *Application) SetCron(s *cron.Scheduler) error {
-	return a.setDependency("cron", func() { a.cron = s })
+	return a.setNonCoreDependency("cron", func() { a.cron = s })
 }

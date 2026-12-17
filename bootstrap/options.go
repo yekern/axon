@@ -7,14 +7,24 @@ import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
+	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/cookie"
+	"github.com/yekern/axon/cron"
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/httpclient"
+	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/notification"
 	"github.com/yekern/axon/queue"
+	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
+	"github.com/yekern/axon/validate"
+	"github.com/yekern/axon/view"
+	"github.com/yekern/axon/websocket"
 )
 
 // Options declares how to assemble the composition root. It is the single
@@ -64,6 +74,23 @@ type Options struct {
 	// EventDispatcher overrides the default dispatcher (assembled with a queue
 	// bridge to `<app>.events`).
 	EventDispatcher *event.Dispatcher
+	// Non-core ability injection (T93). These replace the assembled defaults at
+	// construction time; Providers cannot replace them during the provider
+	// phase (the corresponding app.Set* setters return a migration error).
+	Cookie     *cookie.Manager
+	Filesystem *filesystem.Filesystem
+	HTTPClient *httpclient.Client
+	Queue      queue.Queue
+	Mailer     mail.Mailer
+	SMS        sms.Sender
+	I18n       *i18n.Manager
+	Captcha    captcha.Captcha
+	Session    *session.Manager
+	Cron       *cron.Scheduler
+	Validator  *validate.Validator
+	View       *view.Renderer
+	WebSocket  *websocket.Manager
+	Notifier   *notification.Notifier
 	// Configure runs after TOML + env load and before the built-ins are
 	// constructed, allowing code-level config that a flat TOML cannot express —
 	// notably the dynamic disk/connection maps (e.g. cfg.Storage.Disks["x"] = …).

@@ -55,7 +55,7 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 
 要点：
 
-- **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`app.SetFilesystem`；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
+- **装配**：bootstrap 读 `storage.disks.*`，按 driver 实例化全部盘并绑定 `Filesystem`；可用 `bootstrap.Options.Filesystem` 构造期注入自定义 Filesystem；未配置的盘不实例化（懒连接，避免本地开发连不上云）；T93 后 Provider `SetFilesystem` 返回迁移错误。
 - **路径安全（root-safe）**：`local` 驱动固定对象根目录 `./storage/objects`（与 SQLite `storage/app.db`、日志 `./storage/logs/` 隔离），对 key 做词法 `Clean`/`..`/绝对路径校验后，所有读写/删除/新增/复制/移动/列表操作都经 Go `os.Root`（openat 语义）执行：拒绝 symlink 逃逸、父目录解析后被替换的 TOCTOU，Delete/Move/Copy 不会触碰根目录外目标；根目录本身为合法 symlink 时正常跟随并在该真实根内受限操作。临时文件与重命名也在目标父目录的 `os.Root` 句柄内完成。
 - **原子写与校验**：`local.Put`/`Copy` 在目标同目录创建临时文件，完整成功后再 `Rename` 原子替换；失败/reader 错误/context 取消会清理临时文件并保留旧对象。`Put` 拒绝负数 size，并校验实际读取字节数严格等于声明 size（过短或过长都报错）；`Put`/`Copy` 在拷贝循环中响应 context 取消。
 - **local 选项边界**：local 不支持逐对象 ACL 与 content-type 元数据；`disk.acl`、`WithACL` 或 `WithContentType` 非空会明确报错而非静默忽略（需要 ACL 请用云驱动或文件系统权限，需要 content-type 请用云驱动）。

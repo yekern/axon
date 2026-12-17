@@ -7,5 +7,5 @@ func (a *Application) I18n() *i18n.Manager { return a.i18n }
 
 // SetI18n stores the assembled localization manager.
 func (a *Application) SetI18n(m *i18n.Manager) error {
-	return a.setDependency("i18n", func() { a.i18n = m })
+	return a.setNonCoreDependency("i18n", func() { a.i18n = m })
 }

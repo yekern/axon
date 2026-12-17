@@ -7,5 +7,5 @@ func (a *Application) SMS() sms.Sender { return a.sms }
 
 // SetSMS stores the assembled SMS sender.
 func (a *Application) SetSMS(s sms.Sender) error {
-	return a.setDependency("sms", func() { a.sms = s })
+	return a.setNonCoreDependency("sms", func() { a.sms = s })
 }

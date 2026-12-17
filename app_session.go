@@ -7,5 +7,5 @@ func (a *Application) Session() *session.Manager { return a.session }
 
 // SetSession stores the assembled session manager.
 func (a *Application) SetSession(m *session.Manager) error {
-	return a.setDependency("session", func() { a.session = m })
+	return a.setNonCoreDependency("session", func() { a.session = m })
 }

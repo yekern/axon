@@ -85,7 +85,7 @@ main.go
      -> serve：启动 cron、HTTP server、静态文件 wrapper
 ```
 
-`bootstrap` 是框架 **kernel**：内置能力的装配顺序、覆盖和关闭顺序由它保证。业务通过 Provider 在“内置能力已就绪”之后挂路由/接线；T80b 后核心依赖（database/redis/cache/jwt/authorizer/cipher/logger/config/env/router 与 Application scope）只能通过 `bootstrap.Options` 构造期注入，Provider 阶段核心 setter 会返回错误；非核心 setter 仅为 provider 阶段兼容 shim，`Seal()` 后全部冻结。多 Application 使用 `app.PolicyRegistry()/Factories()/Seeders()/CryptScope()/Location()` 避免全局默认串扰。详见 [core-architecture.md](../architecture/core-architecture.md) 与 [bootstrap-config.md](bootstrap-config.md)。
+`bootstrap` 是框架 **kernel**：内置能力的装配顺序、覆盖和关闭顺序由它保证。业务通过 Provider 在“内置能力已就绪”之后挂路由/接线；T80b/T93 后核心与非核心能力均只能通过 `bootstrap.Options` 构造期注入，Provider 阶段所有 setter 都会返回错误；手动 `axon.NewApplication` 在 `SealCore` 前的旧构造路径仍保留非核心 setter 兼容。`Seal()` 后全部冻结。多 Application 使用 `app.PolicyRegistry()/Factories()/Seeders()/CryptScope()/Location()` 避免全局默认串扰。详见 [core-architecture.md](../architecture/core-architecture.md) 与 [bootstrap-config.md](bootstrap-config.md)。
 
 ### 2.2 请求处理链（自上而下）
 
@@ -129,9 +129,9 @@ var Providers = providerList(
 - **顺序确定**：`providerList(...)` 按书写顺序执行，事件/任务/路由都在内置能力之后。
 - **自定义 provider**：`axon make provider User` 生成 `app/provider_user.go` 的 `UserServiceProvider` 骨架，实现 `Register(app *axon.Application) error` 后，把 `UserServiceProvider{}` 加入 `providerList(...)` 即可。
 - **依赖注入方式**：直接读 `app.DB()`、`app.Cache()`、`app.Queue()`、`app.Router()`、`app.Cron()` 等，或创建自己的 service 并在 handler 构造时传入；无需反射容器。
-- **覆盖默认能力（仅 Provider 阶段）**：Provider 内调用 `app.SetMailer/SetSMS/SetQueue/SetEventDispatcher/SetSession/SetNotifier/SetWebSocket/SetCaptcha...` 等 setter；内置 consumer/middleware 会在 Provider 之后重绑到最终实例。所有 setter 返回 `error`；`Bootstrap` 在 Provider 完成并 finalize 后调用 `app.Seal()`，`serve` 启动时也会执行 `Seal`，之后任何依赖 setter 都会返回明确错误并记录日志、**不会修改**运行实例。
+- **覆盖默认能力（T93 构造期 Options）**：Provider 内不应再调用 `app.SetMailer/SetSMS/SetQueue/...`；Provider 阶段这些非核心 setter 会返回明确迁移错误（提示改用 `bootstrap.Options`）。请通过 `Options.Cookie/Filesystem/HTTPClient/Queue/Mailer/SMS/I18n/Captcha/Session/Cron/Validator/View/WebSocket/Notifier/EventDispatcher` 注入；内置 consumer/middleware 会在构造后续使用最终实例。手动 `axon.NewApplication` 在 `SealCore` 前的兼容构造路径仍可调用非核心 setter；`Seal()` 后全部 setter 冻结。
 - **SetCache 与通知 dedup**：`SetCache` 在 Provider 阶段同步更新内置 JWT/RBAC/captcha/session/cron，并在 Provider**未显式调用** `Notifier.SetDedupStore` 时注入默认 cache；显式 `SetDedupStore(custom, ttl)`（包括 `SetDedupStore(nil, 0)` 关闭）优先，后续 `SetCache` 不会覆盖它。
-- **Database/Redis/Cipher/Logger 覆盖边界**：`SetDatabase`、`SetRedis`、`SetCipher`、`SetLogger` 只能在 Provider 阶段调用；它们只替换 `Application` 的 getter 返回值，**不会重建**已构造的 cache/queue/限流器/WS bus/cookie/session 等依赖，因此可能形成 split-brain。需要整体切换请优先使用 `config.toml`/`Options.Configure`/`Options.Cache` 等装配期输入，或在 Provider 内显式重建相关组件；关闭时内置实例与 override 实例都会执行 close hook。
+- **依赖注入边界（T93）**：`SetDatabase`、`SetRedis`、`SetCipher`、`SetLogger` 等核心 setter 与上述非核心 setter 均不支持在 Provider 阶段替换；需要整体切换请使用 `bootstrap.Options` 构造期注入或 `Options.Configure`/配置文件。
 
 ## 4. 新增功能该改哪
 

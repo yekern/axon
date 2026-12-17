@@ -7,5 +7,5 @@ func (a *Application) Notifier() *notification.Notifier { return a.notifier }
 
 // SetNotifier stores the assembled notification orchestrator.
 func (a *Application) SetNotifier(n *notification.Notifier) error {
-	return a.setDependency("notifier", func() { a.notifier = n })
+	return a.setNonCoreDependency("notifier", func() { a.notifier = n })
 }

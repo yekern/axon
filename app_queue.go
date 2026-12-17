@@ -7,5 +7,5 @@ func (a *Application) Queue() queue.Queue { return a.queue }
 
 // SetQueue stores the assembled queue backend.
 func (a *Application) SetQueue(q queue.Queue) error {
-	return a.setDependency("queue", func() { a.queue = q })
+	return a.setNonCoreDependency("queue", func() { a.queue = q })
 }

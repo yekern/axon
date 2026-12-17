@@ -7,5 +7,5 @@ func (a *Application) Captcha() captcha.Captcha { return a.captcha }
 
 // SetCaptcha stores the assembled captcha service.
 func (a *Application) SetCaptcha(c captcha.Captcha) error {
-	return a.setDependency("captcha", func() { a.captcha = c })
+	return a.setNonCoreDependency("captcha", func() { a.captcha = c })
 }

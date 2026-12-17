@@ -268,8 +268,8 @@ func TestBootstrapProviderMailerOverrideReachesNotifier(t *testing.T) {
 	rec := &recordingMailer{}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Mailer: rec,
 		Providers: []axon.Provider{func(a *axon.Application) error {
-			a.SetMailer(rec)
 			a.Router().GET("/notify", func(c *router.Context) {
 				if err := a.Notifier().Send(c.Request.Context(), bootstrapTestNotification{}); err != nil {
 					c.String(http.StatusInternalServerError, err.Error())

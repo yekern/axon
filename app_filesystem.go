@@ -7,5 +7,5 @@ func (a *Application) Filesystem() *filesystem.Filesystem { return a.filesystem 
 
 // SetFilesystem stores the assembled storage manager.
 func (a *Application) SetFilesystem(fs *filesystem.Filesystem) error {
-	return a.setDependency("filesystem", func() { a.filesystem = fs })
+	return a.setNonCoreDependency("filesystem", func() { a.filesystem = fs })
 }

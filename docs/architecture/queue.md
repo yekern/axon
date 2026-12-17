@@ -52,7 +52,7 @@ type Handler func(ctx context.Context, msg *Message) error
 - **database 表创建**：`app.env != production`（本地/测试）驱动打开时自动 `EnsureDatabaseQueueTable` 建表，便于直接运行；`app.env=production` **不自动建表**，由 `go run . migrate` 在跑完文件迁移后调用 `queue.EnsureDatabaseQueueTable(app.DB(), cfg.Queue.Database.Table)` 幂等建表/补列（遵循 `queue.database.table`）；生产未迁移时 Publish/Consume 返回明确错误提示运行 `go run . migrate`；`migrate:rollback` 不回滚/删除队列表，避免误删队列数据。
 - **sync 驱动（开发/测试）**：`Publish` 直接在调用方 goroutine 同步执行已通过 `Consume` 注册的 topic handler（handler panic 由 `Process` 恢复为 error），handler 错误直接返回给 `Publish`，不持久化、不重试、不写入死信；无订阅消费者时返回错误；`WithDelay` 返回 `ErrUnsupported`；`CheckProduction` 在 `app.env=production` 拒绝 `sync`。适合本地/测试不想启 worker/队列时。
 - **NSQ / RocketMQ 实验性边界**：当前版本未做真实 broker 集成验证，批量确认、连接重连与单 nsqd 故障转移语义仍需业务独立集成验收。`CheckProduction` 在 production 要求 RocketMQ 有非空 `endpoint` 且 `access_key`/`secret_key` 必须成对配置（半配置明确报错），NSQ 要求非空且合法的 `host:port` nsqd 列表；bootstrap 在 production 使用 nsq/rocketmq 时记录明确的“experimental / 未通过真实 broker 验证”警告。RocketMQ SDK 无可靠 broker 健康检查，`rocketMQQueue.Probe` 明确返回 `ErrProbeUnverified` 错误使 `/readyz` fail-closed（不静默健康）；NSQ `Probe` 仅检查首个 nsqd 的 producer 连接，不覆盖 consumer/lookupd/多 nsqd 故障转移。文档与生成配置均标记为实验性，不声称真实 broker 往返通过。
-- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；database 复用框架 GORM 默认连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `app.SetQueue`。
+- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；database 复用框架 GORM 默认连接；其余驱动各自建连接池。bootstrap 读 `queue.*` 按 `driver` 实例化并绑定 Application；可用 `bootstrap.Options.Queue` 构造期注入自定义队列（T93 后 Provider `SetQueue` 返回迁移错误）。
 - **幂等**：`Message.ID` 支持业务侧去重（消费端按 ID 判重），框架不强制，避免与业务事务边界冲突。
 
 ## 3. 配置

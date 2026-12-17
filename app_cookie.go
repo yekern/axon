@@ -7,5 +7,5 @@ func (a *Application) Cookie() *cookie.Manager { return a.cookie }
 
 // SetCookie stores the assembled cookie manager.
 func (a *Application) SetCookie(c *cookie.Manager) error {
-	return a.setDependency("cookie", func() { a.cookie = c })
+	return a.setNonCoreDependency("cookie", func() { a.cookie = c })
 }

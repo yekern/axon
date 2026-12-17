@@ -70,7 +70,7 @@ func (m *Manager) GetEncrypted(gc *gin.Context, name string) (string, bool)
 
 ### 2.3 装配与边界
 
-- bootstrap 在 `crypt.NewCipher` 之后立即构造 `cookie.New(cfg.Cookie, cipher)` 并 `app.SetCookie(...)`;`finalizeRouter` 的 per-request injector 注入 `support.CookieKey`。
+- bootstrap 在 `crypt.NewCipher` 之后构造 `cookie.New(cfg.Cookie, cipher)` 并 `app.SetCookie(...)`;可用 `bootstrap.Options.Cookie` 构造期注入自定义 Cookie Manager;`finalizeRouter` 的 per-request injector 注入 `support.CookieKey`。
 - 与 `router.Context` 内嵌 gin 的 `Cookie/SetCookie` **不重名**,业务使用 `c.Cookies()` 访问新 API;gin 原语仍可直接使用。
 - 安全边界:HttpOnly/Secure/SameSite 默认值来自配置;签名只防篡改不保密,需要保密时使用 `SetEncrypted`;签名/加密值长度受浏览器单 cookie ~4KB 限制,不用于大对象。
 

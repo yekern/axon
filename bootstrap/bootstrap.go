@@ -491,19 +491,14 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 				tracing.OnGorm(m.DB(name))
 			}
 		}
-		if q := app.Queue(); q != nil {
-			if wrapped := tracing.OnQueue(q); wrapped != q {
-				app.SetQueue(wrapped)
-			}
-		}
 		if hc := app.HTTPClient(); hc != nil {
 			tracing.OnHTTPClient(hc.HTTPClient())
 		}
 	}
 
 	// Rebind built-in orchestrators to the final ability instances so provider
-	// overrides (SetQueue/SetMailer/SetSMS/SetWebSocket) take effect. Custom
-	// dispatchers/notifiers installed by providers/options are left untouched.
+	// options (Options.Queue/Mailer/SMS/WebSocket) take effect. Custom
+	// dispatchers/notifiers installed via Options are left untouched.
 	if defaults.dispatcher != nil && app.EventDispatcher() == defaults.dispatcher {
 		if q := app.Queue(); q != nil {
 			defaults.dispatcher.SetQueue(q, cfg.App.Name+".events")
@@ -784,7 +779,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		crypt.CompareAndSwapDefault(cipher, prevCipher)
 	})
 	app.SetCipher(cipher)
-	app.SetCookie(cookie.New(cfg.Cookie, cipher))
+	cookieMgr := opts.Cookie
+	if cookieMgr == nil {
+		cookieMgr = cookie.New(cfg.Cookie, cipher)
+	}
+	app.SetCookie(cookieMgr)
 
 	// log.gorm_level is the default for connections that do not set their own.
 	if cfg.Log.GormLevel != "" {
@@ -886,18 +885,27 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 	app.SetAuthorizer(authorizer)
 
-	if err := filesystem.CheckProduction(cfg.Storage, cfg.App.Env); err != nil {
-		return err
-	}
-	fs, err := filesystem.New(cfg.Storage, cfg.App.URL, opts.FilesystemDrivers...)
-	if err != nil {
-		return fmt.Errorf("bootstrap: filesystem: %w", err)
+	var fs *filesystem.Filesystem
+	if opts.Filesystem != nil {
+		fs = opts.Filesystem
+	} else {
+		if err := filesystem.CheckProduction(cfg.Storage, cfg.App.Env); err != nil {
+			return err
+		}
+		var err error
+		fs, err = filesystem.New(cfg.Storage, cfg.App.URL, opts.FilesystemDrivers...)
+		if err != nil {
+			return fmt.Errorf("bootstrap: filesystem: %w", err)
+		}
 	}
 	app.SetFilesystem(fs)
 
 	// outbound HTTP client (timeouts/retries/pool/TLS; tracing transport is
 	// attached after providers via OnHTTPClient).
-	hc := httpclient.New(cfg.HttpClient, app.Logger())
+	hc := opts.HTTPClient
+	if hc == nil {
+		hc = httpclient.New(cfg.HttpClient, app.Logger())
+	}
 	app.SetHTTPClient(hc)
 	// Close both the built client and any provider override.
 	app.OnClose(func() {
@@ -909,7 +917,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 
 	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
 	var q queue.Queue
-	if cfg.Queue.IsEnabled() {
+	if opts.Queue != nil {
+		q = opts.Queue
+	} else if cfg.Queue.IsEnabled() {
 		if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
 			return fmt.Errorf("bootstrap: queue: %w", err)
 		}
@@ -920,10 +930,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 					zap.String("queue.driver", cfg.Queue.Driver))
 			}
 		}
+		var err error
 		q, err = queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.QueueDrivers...)
 		if err != nil {
 			return fmt.Errorf("bootstrap: queue: %w", err)
 		}
+	}
+	if q != nil {
 		// Wrap before event/notification consume the queue so those paths are
 		// traced too (no-op unchanged when tracing is disabled).
 		if traceInst != nil && traceInst.Enabled() {
@@ -959,8 +972,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.OnClose(func() { dispatcher.Close() })
 
 	// i18n (locale files; missing/malformed → startup failure).
-	var m *i18n.Manager
-	if cfg.I18n.IsEnabled() {
+	m := opts.I18n
+	if m == nil && cfg.I18n.IsEnabled() {
+		var err error
 		m, err = i18n.New(cfg.I18n)
 		if err != nil {
 			return fmt.Errorf("bootstrap: i18n: %w", err)
@@ -969,28 +983,44 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.SetI18n(m)
 
 	// validator (struct-tag validation with i18n-backed messages).
-	app.SetValidator(validate.New(m))
+	validator := opts.Validator
+	if validator == nil {
+		validator = validate.New(m)
+	}
+	app.SetValidator(validator)
 
 	// captcha (image mode; answers live in the configured cache backend).
-	captchaSvc, err := captcha.New(cfg.Captcha, c)
-	if err != nil {
-		return fmt.Errorf("bootstrap: captcha: %w", err)
+	captchaSvc := opts.Captcha
+	if captchaSvc == nil {
+		var err error
+		captchaSvc, err = captcha.New(cfg.Captcha, c)
+		if err != nil {
+			return fmt.Errorf("bootstrap: captcha: %w", err)
+		}
 	}
 	app.SetCaptcha(captchaSvc)
 
 	// sms (log driver for local development; cloud vendors are injected via
 	// Options.SmsDrivers in T21).
-	smsSender, err := sms.New(&cfg.Sms, opts.SmsDrivers...)
-	if err != nil {
-		return fmt.Errorf("bootstrap: sms: %w", err)
+	smsSender := opts.SMS
+	if smsSender == nil {
+		var err error
+		smsSender, err = sms.New(&cfg.Sms, opts.SmsDrivers...)
+		if err != nil {
+			return fmt.Errorf("bootstrap: sms: %w", err)
+		}
 	}
 	app.SetSMS(smsSender)
 
 	// mail (log driver for local development; smtp and cloud vendors are
 	// injected via Options.MailDrivers).
-	mailer, err := mail.New(&cfg.Mail, opts.MailDrivers...)
-	if err != nil {
-		return fmt.Errorf("bootstrap: mail: %w", err)
+	mailer := opts.Mailer
+	if mailer == nil {
+		var err error
+		mailer, err = mail.New(&cfg.Mail, opts.MailDrivers...)
+		if err != nil {
+			return fmt.Errorf("bootstrap: mail: %w", err)
+		}
 	}
 	app.SetMailer(mailer)
 
@@ -1028,7 +1058,10 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 
 	// session (server-side, values stored in the configured cache backend).
-	sessionMgr := session.New(c, cfg.Session)
+	sessionMgr := opts.Session
+	if sessionMgr == nil {
+		sessionMgr = session.New(c, cfg.Session)
+	}
 	app.SetSession(sessionMgr)
 	if r := app.Router(); r != nil {
 		// Fixed middleware order (middleware.md §1): Session (#7) before CSRF (#8);
@@ -1045,7 +1078,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// view renderer (server-side html/template; optional when the directory
 	// does not exist, e.g. API-only apps). Bootstrap injects the request-bound
 	// template context through Context.Render.
-	if cfg.View.Dir != "" {
+	if opts.View != nil {
+		app.SetView(opts.View)
+	} else if cfg.View.Dir != "" {
 		if _, err := os.Stat(cfg.View.Dir); err == nil {
 			var viewFuncs htmltemplate.FuncMap
 			if cfg.Vite.Enabled {
@@ -1064,16 +1099,19 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
-	if cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 {
-		if _, ok := c.(cache.DistributedLockStore); !ok {
-			if cfg.App.Env == "production" {
-				return errors.New("bootstrap: cron distributed lock requires a multi-instance cache backend (redis or database) in production")
+	scheduler := opts.Cron
+	if scheduler == nil {
+		if cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 {
+			if _, ok := c.(cache.DistributedLockStore); !ok {
+				if cfg.App.Env == "production" {
+					return errors.New("bootstrap: cron distributed lock requires a multi-instance cache backend (redis or database) in production")
+				}
+				app.Logger().Warn("cron: distributed lock requires a multi-instance cache backend (redis or database); memory/ristretto is single-instance only",
+					zap.String("cache.driver", cfg.Cache.Driver))
 			}
-			app.Logger().Warn("cron: distributed lock requires a multi-instance cache backend (redis or database); memory/ristretto is single-instance only",
-				zap.String("cache.driver", cfg.Cache.Driver))
 		}
+		scheduler = cron.NewWithLocation(cfg.Cron, app.Logger(), c, app.Location())
 	}
-	scheduler := cron.NewWithLocation(cfg.Cron, app.Logger(), c, app.Location())
 	app.SetCron(scheduler)
 	app.OnClose(func() {
 		if s := app.Cron(); s != nil && s != scheduler {
@@ -1083,8 +1121,10 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.OnClose(func() { scheduler.Stop() })
 
 	// websocket hub (redis bus when enabled and available).
-	var wsMgr *websocket.Manager
-	if cfg.WS.IsEnabled() {
+	wsMgr := opts.WebSocket
+	if wsMgr != nil {
+		app.SetWebSocket(wsMgr)
+	} else if cfg.WS.IsEnabled() {
 		var bus websocket.Bus
 		if cfg.WS.BusEnabled && app.Redis() != nil {
 			channel := strings.TrimSpace(cfg.WS.BusChannel)
@@ -1099,6 +1139,8 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		}
 		wsMgr = websocket.NewManager(cfg.WS, bus)
 		app.SetWebSocket(wsMgr)
+	}
+	if wsMgr != nil {
 		app.OnClose(func() {
 			if m := app.WebSocket(); m != nil && m != wsMgr {
 				m.Close()
@@ -1109,11 +1151,14 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 
 	// notification orchestrator (mail/sms/websocket + queue for async; cache
 	// backing per-channel delivery dedup is rebound after providers).
-	defaultNotifier := notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue())
-	app.SetNotifier(defaultNotifier)
-	if defaults != nil {
-		defaults.notifier = defaultNotifier
+	notifier := opts.Notifier
+	if notifier == nil {
+		notifier = notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue())
+		if defaults != nil {
+			defaults.notifier = notifier
+		}
 	}
+	app.SetNotifier(notifier)
 
 	return nil
 }

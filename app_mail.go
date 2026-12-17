@@ -7,5 +7,5 @@ func (a *Application) Mailer() mail.Mailer { return a.mailer }
 
 // SetMailer stores the assembled mail sender.
 func (a *Application) SetMailer(m mail.Mailer) error {
-	return a.setDependency("mailer", func() { a.mailer = m })
+	return a.setNonCoreDependency("mailer", func() { a.mailer = m })
 }

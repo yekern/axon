@@ -30,7 +30,7 @@ func (d *Dispatcher) EmitAsync(ctx context.Context, e Event)   // 异步：投 w
 
 - **panic 恢复**：每个 handler 外包 recovery 中间件，panic 记入统一日志，不击穿进程；worker pool 对任意异步 job 的 panic 也做兜底 recover；`Emit(nil)` 返回错误而不是 panic。
 - **错误语义**：`Emit` 顺序执行并在首个 error 返回；`EmitAsync` 无返回值，错误经 `onError` 记录（`WithErrorHandler(nil)` 安全忽略）；`EmitAsync` 对调用方 ctx 做 `context.WithoutCancel`，避免 HTTP 请求结束后任务拿到已取消上下文。
-- **覆盖重绑**：Provider 覆盖 `app.SetQueue` 后，bootstrap 会把默认 dispatcher 的队列桥接到最终 queue；`Dispatcher.SetQueue` 也可在启动期手动替换。
+- **覆盖重绑**：队列在构造期通过 `bootstrap.Options.Queue`/配置装配，bootstrap 会把默认 dispatcher 的队列桥接到最终 queue；Provider 阶段 `app.SetQueue` 已被 T93 拒绝（需改用 Options）。`Dispatcher.SetQueue` 可在启动期手动替换。
 - **有界并发(T86)**：异步走 worker pool（`pool size` 可配，默认上限 100），替代裸 `go func()`。Worker 在 `Submit` 时按需启动（最多 pool size 个），空闲 250ms 自动退出；空闲 Dispatcher 不常驻 100 个 goroutine，`Close()` 停止接收、排空缓冲并在 `WaitGroup` 完成后返回（幂等，无 goroutine 泄漏）。`Submit` 维持有界 backpressure，重入提交不会自锁。
 - **队列桥接**：`EmitQueue(ctx, e)` 把事件序列化后 `queue.Publish` 到约定 topic，消费端 `Consume` 回来再 `Emit`——复用 [queue.md](queue.md) 的重试/死信。
 - **序列化契约(T86)**：事件注册表 `Register(name string, ctor func() Event)` 建立「事件名 ↔ 类型」映射；`EmitQueue` 编码为 JSON envelope(`type` + `payload` + `id` + `timestamp` + 可选 `headers`)，并将同一 UUID 写入 `queue.Message.ID`；消费端按 `type` 反序列化还原具体 `Event` 再 `Emit`。`Consume` 将队列投递元数据注入 handler context:通过 `event.DeliveryFromContext(ctx)`（别名 `MessageMetaFromContext`）读取 `ID`、`EnvelopeID`、`Timestamp`、`Headers`、`Attempts`；`Message.ID` 缺失时回退 envelope ID，队列 headers 与 envelope headers 合并保留（优先保留 broker 更新后的 headers）。未知 `type` 记日志并进死信，不丢不崩。
