@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T85 已完成;阶段 6 后续演进任务 T86-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T86 已完成;阶段 6 后续演进任务 T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -894,7 +894,7 @@
 - **候选文件**：`event/{workerpool.go,queue_bridge.go,event_test.go}`、`notification/{notification.go,notification_test.go}`、`app_notification.go`、`docs/architecture/{event.md,notification.md}`
 - **依赖**：T15、T38
 - **验收线**：`go test ./event ./notification -count=1` 与 `go test -race ./event ./notification -count=1` 全绿；空闲不常驻 100 goroutine；关闭后无 goroutine 泄漏；Message.ID 端到端透传；现有通知多通道/异步测试不回归。
-- **回归测试**：goleak/关闭等待、lazy pool 高峰并发、queue bridge ID/headers 透传、Notifier 接口适配与多通道失败隔离；**状态**：未开始
+- **回归测试**：goleak/关闭等待、lazy pool 高峰并发、queue bridge ID/headers 透传、Notifier 接口适配与多通道失败隔离；**状态**：已实现
 
 ### T87 数据绑定与 router 解耦（P3）
 

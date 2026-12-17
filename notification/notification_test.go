@@ -669,3 +669,35 @@ func TestHandleSkipsAlreadyNotifiedChannels(t *testing.T) {
 		t.Fatalf("notified header = %q", hdr)
 	}
 }
+
+func TestNotifierWSSenderInterfaceAdapter(t *testing.T) {
+	var _ WSSender = (*stubWS)(nil)
+	ctx := context.Background()
+	ws1 := &stubWS{}
+	n := NewWithWS(nil, nil, ws1, nil)
+	ntf := &testNotification{channels: []string{"ws"}, wsUser: "u-1", wsPayload: map[string]any{"ok": true}}
+	if err := n.Send(ctx, ntf); err != nil {
+		t.Fatalf("Send via WSSender: %v", err)
+	}
+	if ws1.count() != 1 || ws1.calls[0].userID != "u-1" {
+		t.Fatalf("ws1 calls = %+v", ws1.calls)
+	}
+
+	ws2 := &stubWS{}
+	n.RebindWithWS(&stubMailer{}, &stubSMS{}, ws2, nil)
+	if err := n.Send(ctx, &testNotification{channels: []string{"ws"}, wsUser: "u-2", wsPayload: "x"}); err != nil {
+		t.Fatalf("Send after RebindWithWS: %v", err)
+	}
+	if ws2.count() != 1 || ws2.calls[0].userID != "u-2" {
+		t.Fatalf("ws2 calls = %+v", ws2.calls)
+	}
+
+	n.RebindWithWS(nil, nil, nil, nil)
+	if err := n.Send(ctx, &testNotification{channels: []string{"ws"}, wsUser: "u-3"}); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("nil WSSender error = %v, want not configured", err)
+	}
+	// Public constructor compatibility: concrete *websocket.Manager and nil both work.
+	if n2 := New(nil, nil, nil, nil); n2 == nil {
+		t.Fatal("New returned nil")
+	}
+}

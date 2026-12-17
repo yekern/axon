@@ -18,8 +18,62 @@ import (
 // envelope is the wire format of a bridged event: a `type` discriminator plus
 // the raw event payload, so the consumer can reconstruct the concrete Event.
 type envelope struct {
-	Type    string          `json:"type"`
-	Payload json.RawMessage `json:"payload"`
+	Type      string            `json:"type"`
+	Payload   json.RawMessage   `json:"payload"`
+	ID        string            `json:"id,omitempty"`
+	Timestamp time.Time         `json:"timestamp,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+}
+
+// Delivery carries the queue message metadata associated with an event
+// replayed through the queue bridge. Handlers can retrieve it from the
+// context with DeliveryFromContext.
+type Delivery struct {
+	ID         string
+	EnvelopeID string
+	Timestamp  time.Time
+	Headers    map[string]string
+	Attempts   int
+}
+
+type deliveryContextKey struct{}
+
+// DeliveryFromContext returns the queue delivery metadata attached by Consume.
+// The returned Headers map is a defensive copy.
+func DeliveryFromContext(ctx context.Context) (Delivery, bool) {
+	if ctx == nil {
+		return Delivery{}, false
+	}
+	d, ok := ctx.Value(deliveryContextKey{}).(Delivery)
+	if !ok {
+		return Delivery{}, false
+	}
+	d.Headers = cloneHeaders(d.Headers)
+	return d, true
+}
+
+// MessageMetaFromContext is an alias for DeliveryFromContext.
+func MessageMetaFromContext(ctx context.Context) (Delivery, bool) {
+	return DeliveryFromContext(ctx)
+}
+
+func withDelivery(ctx context.Context, d Delivery) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.Headers = cloneHeaders(d.Headers)
+	return context.WithValue(ctx, deliveryContextKey{}, d)
+}
+
+func cloneHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // EmitQueue serializes the event and publishes it to the bridged topic; the
@@ -38,14 +92,21 @@ func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
 	if err != nil {
 		return fmt.Errorf("event: marshal payload: %w", err)
 	}
-	body, err := json.Marshal(envelope{Type: e.Name(), Payload: payload})
+	msgID := uuid.NewString()
+	now := time.Now()
+	body, err := json.Marshal(envelope{
+		Type:      e.Name(),
+		Payload:   payload,
+		ID:        msgID,
+		Timestamp: now,
+	})
 	if err != nil {
 		return fmt.Errorf("event: marshal envelope: %w", err)
 	}
 	return q.Publish(ctx, topic, &queue.Message{
-		ID:        uuid.NewString(),
+		ID:        msgID,
 		Body:      body,
-		Timestamp: time.Now(),
+		Timestamp: now,
 	})
 }
 
@@ -72,7 +133,28 @@ func (d *Dispatcher) Consume(ctx context.Context, group string, opts ...queue.Co
 		if err := json.Unmarshal(env.Payload, e); err != nil {
 			return fmt.Errorf("event: decode payload %q: %w", env.Type, err)
 		}
-		return d.Emit(ctx, e)
+		delivery := Delivery{EnvelopeID: env.ID}
+		if msg != nil {
+			delivery.ID = msg.ID
+			delivery.Timestamp = msg.Timestamp
+			delivery.Headers = cloneHeaders(msg.Headers)
+			delivery.Attempts = msg.Attempts
+		}
+		if delivery.ID == "" {
+			delivery.ID = env.ID
+		}
+		if delivery.Timestamp.IsZero() {
+			delivery.Timestamp = env.Timestamp
+		}
+		for k, v := range env.Headers {
+			if _, ok := delivery.Headers[k]; !ok {
+				if delivery.Headers == nil {
+					delivery.Headers = make(map[string]string)
+				}
+				delivery.Headers[k] = v
+			}
+		}
+		return d.Emit(withDelivery(ctx, delivery), e)
 	}, opts...)
 }
 

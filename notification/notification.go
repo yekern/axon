@@ -38,9 +38,10 @@ type Notification interface {
 	Ws() (userID string, payload any) // called when Channels includes "ws"
 }
 
-// wsSender is the user-targeted websocket surface the notifier needs;
-// *websocket.Manager implements it.
-type wsSender interface {
+// WSSender is the minimal user-targeted websocket surface the notifier needs.
+// *websocket.Manager implements it; applications/tests may inject any adapter
+// without depending on the concrete websocket manager.
+type WSSender interface {
 	SendToUser(userID string, data []byte)
 }
 
@@ -49,7 +50,7 @@ type wsSender interface {
 type Notifier struct {
 	mailer mail.Mailer
 	sms    sms.Sender
-	ws     wsSender
+	ws     WSSender
 	queue  queue.Queue
 
 	dedup           cache.CacheInterface
@@ -65,11 +66,17 @@ const defaultDedupTTL = 24 * time.Hour
 // New wires the notifier with the framework abilities. Any dependency may be
 // nil; requesting its channel then fails that channel only.
 func New(mailer mail.Mailer, smsSender sms.Sender, ws *websocket.Manager, q queue.Queue) *Notifier {
-	n := &Notifier{mailer: mailer, sms: smsSender, queue: q}
+	var sender WSSender
 	if ws != nil {
-		n.ws = ws
+		sender = ws
 	}
-	return n
+	return NewWithWS(mailer, smsSender, sender, q)
+}
+
+// NewWithWS is the interface-based constructor. It accepts any WSSender
+// (including *websocket.Manager) and keeps nil dependencies safe per channel.
+func NewWithWS(mailer mail.Mailer, smsSender sms.Sender, ws WSSender, q queue.Queue) *Notifier {
+	return &Notifier{mailer: mailer, sms: smsSender, ws: ws, queue: q}
 }
 
 // SetDedupStore enables cache-backed per-channel delivery dedup for async
@@ -113,16 +120,22 @@ func (n *Notifier) DedupConfigured() bool {
 // Bootstrap calls it after business providers ran so provider overrides
 // (SetMailer/SetSMS/SetWebSocket/SetQueue) are honored by the default notifier.
 func (n *Notifier) Rebind(mailer mail.Mailer, smsSender sms.Sender, ws *websocket.Manager, q queue.Queue) {
+	var sender WSSender
+	if ws != nil {
+		sender = ws
+	}
+	n.RebindWithWS(mailer, smsSender, sender, q)
+}
+
+// RebindWithWS is the interface-based form of Rebind. Passing a nil sender
+// disables the ws channel without affecting mail/sms/queue.
+func (n *Notifier) RebindWithWS(mailer mail.Mailer, smsSender sms.Sender, ws WSSender, q queue.Queue) {
 	if n == nil {
 		return
 	}
 	n.mailer = mailer
 	n.sms = smsSender
-	if ws != nil {
-		n.ws = ws
-	} else {
-		n.ws = nil
-	}
+	n.ws = ws
 	n.queue = q
 }
 
