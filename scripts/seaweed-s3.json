@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "axon",
+      "credentials": [
+        {"accessKey": "minioadmin", "secretKey": "minioadmin"}
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

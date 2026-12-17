@@ -50,6 +50,10 @@ docker compose -f "$COMPOSE_FILE" up -d
 
 port_open() {
   local port="$1"
+  if command -v nc >/dev/null 2>&1; then
+    nc -z -w 1 127.0.0.1 "$port" >/dev/null 2>&1
+    return $?
+  fi
   (exec 3<>"/dev/tcp/127.0.0.1/$port") >/dev/null 2>&1
 }
 

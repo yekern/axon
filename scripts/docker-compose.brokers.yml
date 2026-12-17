@@ -12,7 +12,7 @@ services:
 
   nsqlookupd:
     image: nsqio/nsq:v1.3.0
-    command: /nsq/nsqlookupd
+    command: nsqlookupd
     ports:
       - "4160:4160"
       - "4161:4161"
@@ -22,7 +22,7 @@ services:
     depends_on:
       - nsqlookupd
     command: >-
-      /nsq/nsqd
+      nsqd
       --lookupd-tcp-address=nsqlookupd:4160
       --broadcast-address=127.0.0.1
     ports:
@@ -34,7 +34,7 @@ services:
     depends_on:
       - nsqlookupd
     command: >-
-      /nsq/nsqd
+      nsqd
       --lookupd-tcp-address=nsqlookupd:4160
       --broadcast-address=127.0.0.1
     ports:

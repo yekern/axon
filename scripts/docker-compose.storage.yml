@@ -1,0 +1,11 @@
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.80
+    command: >-
+      server -s3 -filer -dir=/data -s3.port=8333 -filer.port=8888 -volume.max=5
+      -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - ./seaweed-s3.json:/etc/seaweedfs/s3.json:ro
+    ports:
+      - "8333:8333"
+      - "8888:8888"

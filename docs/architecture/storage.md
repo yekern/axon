@@ -63,6 +63,7 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 - **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6；`path` 是 URL 前缀而非磁盘目录，`domain` 被忽略）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。所有云盘域名（s3/oss/cos/obs/kodo/memory mock）统一去除已有 scheme 后拼接强制 HTTPS（不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
 - **云端统一上传契约(T85)**：`filesystem/storage.go` 定义 `CloudMultipartThreshold=16 MiB`、`CloudMultipartPartSize=8 MiB`、`WithChecksum`、`WithEncryption`、`ErrChecksumMismatch`/`ErrSizeMismatch`/`ErrInvalidUpload` 与 `DriverCapabilities` 矩阵；`helpers.go` 的 `prepareCloudPut`/`uploadReader`/`runMultipartUpload` 统一做 key/reader/size/Content-Type/ACL/加密/校验和校验、16 MiB 分片阈值判断、流式 Content-Length/校验和验证、分片有界重试与失败 Abort 清理。OSS/COS/OBS 使用手动分片，S3 使用 SDK 自动分片，Kodo 表单上传不支持未知长度/超过阈值（显式 ErrUnsupported）。`FileInfo.ETag` 保留 provider 语义（多分片 ETag 不是内容 MD5）；local/memory 行为不变；测试不虚构云厂商线上往返。
 - **云盘 HTTP 边界**：OSS/COS/OBS/Kodo 的 HTTP transport 统一配置 dial/TLS/响应头超时与连接池上限（不设置整体 Client.Timeout，避免中断流式上传/下载）；生产环境 `CheckProduction` 要求所有云盘（含 s3）具备 access_key/secret_key。
+- **真实 S3 兼容验收(T90)**：`scripts/storage-integration.sh` + SeaweedFS S3 真实服务执行 `TestCloudStorageIntegration/s3` 通过小对象/校验和/Content-Type、列表复制移动删除、ACL/加密拒绝边界及 multipart；MinIO/AWS 可通过 `AXON_TEST_S3_*` 接入，OSS/COS/OBS/Kodo 仍需凭据另行执行；未把本地 S3 兼容验证写成各云厂商线上结论。
 
 ## 3. 配置
 

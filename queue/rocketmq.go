@@ -117,6 +117,9 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 		consumer.WithNameServer(primitive.NamesrvAddr{q.endpoint}),
 		consumer.WithMaxReconsumeTimes(int32(maxReconsume)),
 		consumer.WithConsumeGoroutineNums(o.Concurrency),
+		// New consumer groups should not silently skip messages published while
+		// the topic route/rebalance is still being discovered.
+		consumer.WithConsumeFromWhere(consumer.ConsumeFromFirstOffset),
 	}
 	if q.accessKey != "" || q.secretKey != "" {
 		consumerOpts = append(consumerOpts, consumer.WithCredentials(primitive.Credentials{
@@ -170,7 +173,7 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 			case Retry:
 				return consumer.ConsumeRetryLater, nil
 			case DeadLetter:
-				if err := q.Publish(ctx, topic+".dlq", msg); err != nil {
+				if err := q.Publish(ctx, rocketMQDLQTopic(topic), msg); err != nil {
 					// Failed to persist the dead letter: let the broker redeliver.
 					return consumer.ConsumeRetryLater, err
 				}
@@ -183,14 +186,48 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 	if err := c.Start(); err != nil {
 		return fmt.Errorf("queue: rocketmq consumer start: %w", err)
 	}
+	// The RocketMQ Go SDK waits for its 20s rebalance ticker (and 30s heartbeat
+	// ticker) before a new subscription begins pulling. Trigger a few bounded
+	// early rebalances after Start so pre-created topics begin consuming
+	// promptly; the SDK's normal timers continue afterwards.
+	rebalanceStop := make(chan struct{})
+	var rebalanceWG sync.WaitGroup
+	if rb, ok := c.(interface{ Rebalance() }); ok {
+		rebalanceWG.Add(1)
+		go func() {
+			defer rebalanceWG.Done()
+			for _, delay := range []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second} {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-rebalanceStop:
+					timer.Stop()
+					return
+				case <-timer.C:
+					rb.Rebalance()
+				}
+			}
+		}()
+	}
 
 	<-ctx.Done()
+	close(rebalanceStop)
+	rebalanceWG.Wait()
 	stateMu.Lock()
 	stopping = true
 	stateMu.Unlock()
 	shutdown()
 	inflight.Wait()
 	return ctx.Err()
+}
+
+// rocketMQDLQTopic derives a RocketMQ-legal dead-letter topic name. RocketMQ
+// topic names only allow [a-zA-Z0-9_-] (plus '%' and '|' for system topics),
+// so the generic "<topic>.dlq" convention cannot be published to RocketMQ.
+func rocketMQDLQTopic(topic string) string {
+	return topic + "_dlq"
 }
 
 func (q *rocketMQQueue) Close() error {

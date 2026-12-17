@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T89 已完成;阶段 6 全部完成,阶段 7 后续治理规划(T90-T95)待按优先级实施。
+> 当前进度:T44-T90 已完成;T91-T95 后续治理规划待按优先级实施。
 
 ### 任务分类总览
 
@@ -1092,7 +1092,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`queue/{integration_test.go,nsq.go,rocketmq.go,rabbitmq.go}`、`filesystem/{s3.go,oss.go,cos.go,obs.go,kodo.go,cloud_integration_test.go}`、`scripts/{broker-integration.sh,docker-compose.brokers.yml,verify-release.sh}`、CI 配置、`docs/manual/{queue.md,storage.md}`、`docs/architecture/{queue.md,storage.md}`
 - **依赖**:T81、T85
 - **验收线**:真实 broker/云环境套件全部通过并保存 CI/验收日志;无环境时所有真实用例仍逐项 skip 并打印原因;文档准确区分“mock/helper 验证”与“真实环境验证”;不把 skip 写成往返通过。
-- **回归测试**:真实 RabbitMQ/NSQ/RocketMQ 与可选云往返、故障/重连/重试/DLQ/Abort、无环境 skip 路径、驱动状态与模板文案一致性;**状态**:未开始
+- **回归测试**:真实 RabbitMQ/NSQ/RocketMQ 与可选云往返、故障/重连/重试/DLQ/Abort、无环境 skip 路径、驱动状态与模板文案一致性;**状态**:已实现(本地 Compose RabbitMQ 3.13/NSQ 1.3/RocketMQ 5.3.2 与 SeaweedFS S3 已实际执行通过;真实云厂商 OSS/COS/OBS/Kodo 无凭据显式 skip;生产故障注入/跨机网络分区仍属业务独立验收)
 
 ### T91 logger/gin 适配拆包与核心依赖图净化（P2）
 

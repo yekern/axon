@@ -30,10 +30,6 @@ type nsqEnvelope struct {
 	Timestamp time.Time         `json:"ts,omitempty"`
 }
 
-// errRetry signals NSQ to REQ (requeue) the message; nsqd bumps its attempt
-// counter, which we surface as Message.Attempts.
-var errRetry = errors.New("queue: requeue")
-
 // nsqQueue drives NSQ (topic + channel, group = channel). NSQ has no native
 // delay in this client's contract, so WithDelay returns ErrUnsupported.
 type nsqQueue struct {
@@ -58,6 +54,10 @@ func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
 	// budget and dead-lettering. A broker-side cap would silently discard a
 	// message when dead-letter publishing fails after the retry budget.
 	nsqCfg.MaxAttempts = 0
+	// Keep framework retries quick and bounded: go-nsq's default requeue delay
+	// is 90s per attempt, which makes retry_max/requeue semantics impractical.
+	nsqCfg.DefaultRequeueDelay = time.Second
+	nsqCfg.MaxRequeueDelay = 30 * time.Second
 	// Each producer is lazy-connected to one nsqd; the consumer connects to
 	// every configured nsqd/lookupd for failover.
 	q := &nsqQueue{
@@ -175,30 +175,46 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 		o.Concurrency = 1
 	}
 	consumerCfg := *q.cfg
-	consumerCfg.MaxInFlight = o.Concurrency
+	// go-nsq redistributes MaxInFlight across connections and gives a
+	// connection RDY 0 when MaxInFlight < connection count; keep at least one
+	// slot per configured nsqd so a message on any nsqd is delivered.
+	maxInFlight := o.Concurrency
+	if len(q.nsqd) > maxInFlight {
+		maxInFlight = len(q.nsqd)
+	}
+	consumerCfg.MaxInFlight = maxInFlight
 	c, err := nsq.NewConsumer(topic, group, &consumerCfg)
 	if err != nil {
 		return fmt.Errorf("queue: nsq consumer: %w", err)
 	}
 	defer c.Stop()
 
-	c.AddHandler(nsq.HandlerFunc(func(m *nsq.Message) error {
+	nsqHandler := nsq.HandlerFunc(func(m *nsq.Message) error {
+		// Disable go-nsq auto responses so Retry uses RequeueWithoutBackoff.
+		// go-nsq's automatic error requeue triggers a consumer-wide backoff
+		// and resumes only one random connection, which can strand a retried
+		// message behind a multi-nsqd consumer's other idle connection.
+		m.DisableAutoResponse()
 		msg := decodeNSQMessage(m)
 		outcome, _ := Process(ctx, msg, handler, q.retryMax)
 		switch outcome {
 		case Ack:
-			return nil // FIN
+			m.Finish()
 		case Retry:
-			return errRetry // REQ; nsqd bumps attempts
+			m.RequeueWithoutBackoff(time.Second)
 		case DeadLetter:
 			if err := q.publishMessage(topic+".dlq", msg); err != nil {
 				// Could not persist the dead letter: requeue the original.
-				return errRetry
+				m.RequeueWithoutBackoff(time.Second)
+				return nil
 			}
-			return nil // FIN the original
+			m.Finish()
+		default:
+			m.Finish()
 		}
-		return nil // FIN
-	}))
+		return nil
+	})
+	c.AddConcurrentHandlers(nsqHandler, o.Concurrency)
 
 	if len(q.lookupd) > 0 {
 		if err := c.ConnectToNSQLookupds(q.lookupd); err != nil {

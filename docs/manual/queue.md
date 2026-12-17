@@ -123,7 +123,12 @@ AXON_TEST_NSQ_NSQD=127.0.0.1:4150,127.0.0.1:4152 \
 AXON_TEST_ROCKETMQ_ENDPOINT=127.0.0.1:9876 \
 go test ./queue -run '^TestBrokerIntegration' -count=1 -v
 ```
-- 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ Probe 仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返;真实 broker 结果需在配置了 broker 的 CI 中记录。
+- 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ Probe 仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返。
+- **T90 本地真实 broker 验证记录(2026-12-17)**:`scripts/broker-integration.sh` 在 Docker Compose RabbitMQ 3.13-management + 2×nsqd 1.3.0 + RocketMQ 5.3.2 上执行,修复并验证:
+  - RabbitMQ 全部子用例(健康/优雅关闭、顺序幂等、断线重连、retry ack/DLQ)通过。
+  - NSQ 驱动改为手动 `DisableAutoResponse` + `RequeueWithoutBackoff` 避免多 nsqd 连接下 go-nsq backoff 只恢复随机单连接导致重试卡住;consumer `MaxInFlight` 至少覆盖 nsqd 连接数并按 `WithConcurrency` 开 handler;重试/DLQ/多 nsqd 故障转移通过。
+  - RocketMQ 驱动设置新 group `ConsumeFromFirstOffset`、启动后有限次早触发 `Rebalance` 并补充真实 DLQ topic 命名 `topic+"_dlq"`(RocketMQ topic 不允许 `.`);真实 broker 上客户端重建、批量/headers/幂等、retry ack、立即耗尽重试 DLQ、优雅关闭均通过(Probe 仍 fail-closed 返回 `ErrProbeUnverified`)。
+  - 该记录只代表本地真实 broker 回归;生产故障注入/跨机网络分区/长期稳定性仍需业务独立验收,production 的 NSQ/RocketMQ 实验性告警保持不变。
 
 ## 6. 注意
 

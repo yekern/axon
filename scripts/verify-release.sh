@@ -154,7 +154,23 @@ log "broker integration skip list:"
 if grep -q -- '--- SKIP:' "$TMP_DIR/brokers.log"; then
   grep -B1 -- '--- SKIP:' "$TMP_DIR/brokers.log" || true
 else
-  log "  (none)"
+  log " (none)"
+fi
+
+log "real cloud storage integration entry (S3/MinIO; optional OSS/COS/OBS/Kodo unavailable providers skip with explicit reasons)"
+set +e
+go test ./filesystem -run '^TestCloudStorageIntegration' -count=1 -v >"$TMP_DIR/storage.log" 2>&1
+STORAGE_STATUS=$?
+set -e
+cat "$TMP_DIR/storage.log"
+if [[ "$STORAGE_STATUS" -ne 0 ]]; then
+  fail "real cloud storage integration tests failed"
+fi
+log "cloud storage integration skip list:"
+if grep -q -- '--- SKIP:' "$TMP_DIR/storage.log"; then
+  grep -B1 -- '--- SKIP:' "$TMP_DIR/storage.log" || true
+else
+  log " (none)"
 fi
 
 log "all verification checks passed"

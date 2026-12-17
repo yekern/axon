@@ -53,6 +53,7 @@ domain = ""                   # local 驱动忽略 domain
 
   - 失败处理:OSS/COS/OBS 手动分片失败/取消会调用 Abort 清理远端分片;每分片有界重试(最多 3 次尝试)后失败即中止;S3 SDK 自动分片并在错误时中止;Kodo 表单上传单请求。单分片 PUT 失败由各 SDK/服务端保证不完成对象替换,框架不会在 generic 失败时误删已有对象。
   - `local` 与 `memory` 行为保持原状;测试覆盖统一校验/阈值/分片重试/取消/Abort 清理/能力矩阵和 mock 构造,不声称已验证云厂商真实线上往返。
+  - **真实 S3 兼容集成测试(T90)**:`scripts/storage-integration.sh` 使用 Docker Compose 启动 S3 兼容 SeaweedFS(受当前 registry mirror 限制,MinIO 镜像不可拉取)并创建 `axon-it` bucket,执行 `TestCloudStorageIntegration/s3`:小对象 Content-Type/checksum、Stat/List/Copy/Move/Delete、ACL/KMS 拒绝边界及 16 MiB+ multipart 上传/校验通过。也可通过 `AXON_TEST_S3_*` 指向 MinIO/AWS;OSS/COS/OBS/Kodo 仅在提供各自 `AXON_TEST_<PROVIDER>_*` 凭据时运行,否则逐项明确 skip。
 
 ## 2. 选择磁盘与基本操作
 

@@ -466,6 +466,27 @@ func TestBrokerIntegrationNSQ(t *testing.T) {
 	})
 }
 
+const rocketIntegrationWarmupID = "__axon_it_warmup__"
+
+// rocketWarmupTopic creates the topic and route before a consumer starts. The
+// RocketMQ Go SDK discovers routes/topics lazily; warming up the topic gives
+// the test a deterministic subscription instead of relying on broker-side
+// auto-create racing the consumer's initial route query.
+func rocketWarmupTopic(t *testing.T, q *rocketMQQueue, topic string) {
+	t.Helper()
+	integrationPublishRetry(t, q, topic, &Message{ID: rocketIntegrationWarmupID, Body: []byte("warmup")}, 20*time.Second)
+	time.Sleep(500 * time.Millisecond)
+}
+
+func rocketFilterWarmup(h Handler) Handler {
+	return func(ctx context.Context, m *Message) error {
+		if m.ID == rocketIntegrationWarmupID {
+			return nil
+		}
+		return h(ctx, m)
+	}
+}
+
 func TestBrokerIntegrationRocketMQ(t *testing.T) {
 	endpoint := integrationEnv("AXON_TEST_ROCKETMQ_ENDPOINT")
 	if endpoint == "" {
@@ -509,16 +530,17 @@ func TestBrokerIntegrationRocketMQ(t *testing.T) {
 		// (the SDK owns internal reconnect loops).
 		q2 := newQueue(t, 1)
 		topic := "axon_it_rocket_recreate_" + integrationSuffix()
+		rocketWarmupTopic(t, q2, topic)
 		ctx, cancel := context.WithCancel(context.Background())
 		got := make(chan *Message, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- q2.Consume(ctx, topic, "it", func(_ context.Context, m *Message) error {
+			done <- q2.Consume(ctx, topic, q2.consumerGroup, rocketFilterWarmup(func(_ context.Context, m *Message) error {
 				got <- m
 				return nil
-			}, WithConcurrency(1))
+			}), WithConcurrency(1))
 		}()
-		time.Sleep(1500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 		integrationPublishRetry(t, q2, topic, &Message{ID: "recreate", Body: []byte("ok")}, 20*time.Second)
 		m := integrationReceive(t, got, 20*time.Second)
 		if m.ID != "recreate" || string(m.Body) != "ok" {
@@ -531,17 +553,18 @@ func TestBrokerIntegrationRocketMQ(t *testing.T) {
 	t.Run("roundtrip_batch_headers_and_idempotency", func(t *testing.T) {
 		q := newQueue(t, 2)
 		topic := "axon_it_rocket_batch_" + integrationSuffix()
+		rocketWarmupTopic(t, q, topic)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		got := make(chan *Message, 32)
 		done := make(chan error, 1)
 		go func() {
-			done <- q.Consume(ctx, topic, "it", func(_ context.Context, m *Message) error {
+			done <- q.Consume(ctx, topic, q.consumerGroup, rocketFilterWarmup(func(_ context.Context, m *Message) error {
 				got <- m
 				return nil
-			}, WithConcurrency(2))
+			}), WithConcurrency(2))
 		}()
-		time.Sleep(1500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 		const total = 12
 		for i := 0; i < total; i++ {
 			msg := &Message{
@@ -572,20 +595,21 @@ func TestBrokerIntegrationRocketMQ(t *testing.T) {
 	t.Run("retry_then_ack", func(t *testing.T) {
 		q := newQueue(t, 2)
 		topic := "axon_it_rocket_retry_" + integrationSuffix()
+		rocketWarmupTopic(t, q, topic)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		retryOK := make(chan *Message, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- q.Consume(ctx, topic, "it", func(_ context.Context, m *Message) error {
+			done <- q.Consume(ctx, topic, q.consumerGroup, rocketFilterWarmup(func(_ context.Context, m *Message) error {
 				if m.Attempts == 0 {
 					return errors.New("transient")
 				}
 				retryOK <- m
 				return nil
-			}, WithConcurrency(1))
+			}), WithConcurrency(1))
 		}()
-		time.Sleep(1500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 		integrationPublishRetry(t, q, topic, &Message{ID: "retry", Body: []byte("rocket-retry")}, 20*time.Second)
 		// RocketMQ schedules ConsumeRetryLater with the broker retry delay
 		// ladder; allow up to 45s for the redelivery.
@@ -600,24 +624,26 @@ func TestBrokerIntegrationRocketMQ(t *testing.T) {
 	t.Run("dlq_on_immediate_retry_exhaustion", func(t *testing.T) {
 		q := newQueue(t, 1) // retry_max=1 -> first failure dead-letters immediately
 		topic := "axon_it_rocket_dlq_" + integrationSuffix()
-		dlq := topic + ".dlq"
+		dlq := rocketMQDLQTopic(topic)
+		rocketWarmupTopic(t, q, topic)
+		rocketWarmupTopic(t, q, dlq)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		dlqGot := make(chan *Message, 1)
 		doneMain := make(chan error, 1)
 		doneDLQ := make(chan error, 1)
 		go func() {
-			doneMain <- q.Consume(ctx, topic, "it", func(_ context.Context, _ *Message) error {
+			doneMain <- q.Consume(ctx, topic, q.consumerGroup, rocketFilterWarmup(func(_ context.Context, _ *Message) error {
 				return errors.New("always fails")
-			}, WithConcurrency(1))
+			}), WithConcurrency(1))
 		}()
 		go func() {
-			doneDLQ <- q.Consume(ctx, dlq, "it-dlq", func(_ context.Context, m *Message) error {
+			doneDLQ <- q.Consume(ctx, dlq, q.consumerGroup+"-dlq", rocketFilterWarmup(func(_ context.Context, m *Message) error {
 				dlqGot <- m
 				return nil
-			}, WithConcurrency(1))
+			}), WithConcurrency(1))
 		}()
-		time.Sleep(1500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 		integrationPublishRetry(t, q, topic, &Message{ID: "poison", Body: []byte("rocket-dlq")}, 20*time.Second)
 		dm := integrationReceive(t, dlqGot, 25*time.Second)
 		if dm.ID != "poison" || string(dm.Body) != "rocket-dlq" {
