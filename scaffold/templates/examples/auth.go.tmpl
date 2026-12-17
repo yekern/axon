@@ -1,0 +1,22 @@
+package examples
+
+import (
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/support"
+)
+
+// IssueToken shows how to sign access/refresh tokens for the default JWT guard.
+// Use `guard := app.JWT().Get("admin")` for another named guard.
+func IssueToken(app *axon.Application, userID string) (access, refresh string, err error) {
+	return app.JWT().Default().Sign(&support.Identity{
+		UserID: userID,
+		Roles:  []string{"user"},
+	})
+}
+
+// CanUpdate demonstrates resource-level Policy (registered via
+// auth.RegisterPolicy) with RBAC permission fallback.
+func CanUpdate(app *axon.Application, id *support.Identity, resource any) bool {
+	return auth.Can(id, app.Authorizer(), "update", resource)
+}

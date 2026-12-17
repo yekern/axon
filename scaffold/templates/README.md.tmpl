@@ -27,6 +27,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 
 - `app/`: 组合与接线（`providers.go` 装配 Provider/Commands/Middleware，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
 - `internal/`: 业务代码（`handlers/`、`services/`、`requests/`、`models/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
+- `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation）；随 `go build ./...` 编译校验，不影响运行入口
 - `database/`: `factories/` 模型工厂、`seeders/` 数据填充（通过 `init` 注册）
 - `migrations/`: goose 迁移文件（`make migration` 生成）
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源
@@ -39,7 +40,24 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - Console: `app/console/hello.go` 演示 `CommandProvider`、惰性 `boot()` 与自动 teardown；`app/console/worker.go` 演示异步消费者。
 - Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
 - Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
+- Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`。
 - 测试: `go test ./...`；HTTP/数据库测试可参考 Axon `testutil` 包。
+
+## examples/ 文件示例
+
+| 文件 | 演示能力 | 关键入口 |
+|---|---|---|
+| `examples/auth.go` | JWT 签发/刷新、Policy+RBAC 授权 | `IssueToken`、`CanUpdate` |
+| `examples/cache.go` | 缓存读写删、分布式锁 | `CacheDemo`、`LockDemo` |
+| `examples/crypto.go` | AES-256-GCM 加解密、gorm `crypt.Encrypted` 字段 | `CryptDemo`、`SecretRecord` |
+| `examples/notification.go` | 多通道通知（starter `notifications.Welcome`） | `NotifyDemo`（可改 `SendAsync`） |
+| `examples/queue_event.go` | 事件同步/队列桥、队列发布 | `EventDemo`、`EventQueueDemo`、`JobPublishDemo` |
+| `examples/cron.go` | 定时任务注册 | `CronDemo` |
+| `examples/storage_http.go` | 本地/对象存储、出站 HTTP 客户端 | `StorageDemo`、`HTTPGetDemo` |
+| `examples/captcha_ws.go` | 验证码生成、WebSocket 广播/定向推送 | `CaptchaDemo`、`WebSocketBroadcastDemo`、`WebSocketSendToUserDemo` |
+| `examples/validation.go` | validate tag 与 i18n 校验消息键说明 | `ValidateExample` |
+
+这些示例文件只用于演示 API 用法，不注册路由也不在启动时执行；复制到 `internal/services` 或 handler 中调用即可。
 
 ## make 命令
 
@@ -164,4 +182,4 @@ enc, _ := app.Cipher().Encrypt("secret")
 - 国际化: 文案放 `locales/*.toml`；`c.T("welcome")` / `c.SetLang("en")`；错误可用 `http.Error` 的 `MsgID`。
 - 追踪/日志: `[tracing] enabled=true` 接入 OTLP；日志由 `app.Logger()` 与 `logger.WithContext(ctx)` 统一输出（含 request_id/trace_id）。
 
-更完整的契约与配置说明见框架仓库的 `docs/architecture/`。
+更完整的配置/用法示例见框架仓库的 `docs/manual/README.md`(按能力拆分),设计契约见 `docs/architecture/`。

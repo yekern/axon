@@ -1,0 +1,24 @@
+package examples
+
+import (
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/crypt"
+	"github.com/yekern/axon/database"
+)
+
+// SecretRecord shows database.Encrypted: plaintext in Go, ciphertext in DB.
+// The cipher is installed by bootstrap via crypt.SetDefault(app.Cipher()).
+type SecretRecord struct {
+	database.Model
+	Payload crypt.Encrypted `gorm:"type:text"`
+}
+
+// CryptDemo shows AES-256-GCM Encrypt/Decrypt with app.key.
+func CryptDemo(app *axon.Application, plain string) (string, bool) {
+	enc, err := app.Cipher().Encrypt(plain)
+	if err != nil {
+		return "", false
+	}
+	dec, err := app.Cipher().Decrypt(enc)
+	return dec, err == nil
+}

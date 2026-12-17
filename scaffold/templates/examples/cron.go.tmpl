@@ -1,0 +1,17 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+)
+
+// CronDemo registers a periodic job on the application scheduler. In a normal
+// app entrypoint `serve` starts the scheduler; use `make task` for a
+// file-based task in internal/tasks.
+func CronDemo(app *axon.Application) error {
+	return app.Cron().Add("@every 1h", "examples.demo", func(ctx context.Context) error {
+		_ = ctx
+		return nil
+	})
+}

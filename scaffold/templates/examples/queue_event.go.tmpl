@@ -1,0 +1,27 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/queue"
+
+	"{{.Module}}/internal/events"
+)
+
+// EventDemo emits the starter event synchronously (listeners registered in
+// app/providers.go via internal/listeners are invoked inline).
+func EventDemo(app *axon.Application, ctx context.Context) error {
+	return app.EventDispatcher().Emit(ctx, &events.UserRegistered{UserID: "demo"})
+}
+
+// EventQueueDemo publishes the event through the queue bridge; a running
+// `go run . worker` consumes it and re-emits locally.
+func EventQueueDemo(app *axon.Application, ctx context.Context) error {
+	return app.EventDispatcher().EmitQueue(ctx, &events.UserRegistered{UserID: "demo"})
+}
+
+// JobPublishDemo publishes a message to a registered job topic (e.g. "demo").
+func JobPublishDemo(app *axon.Application, ctx context.Context, topic string, body []byte) error {
+	return app.Queue().Publish(ctx, topic, &queue.Message{Body: body})
+}

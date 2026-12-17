@@ -1,0 +1,27 @@
+package examples
+
+import (
+	"context"
+	"strings"
+
+	"github.com/yekern/axon"
+)
+
+// StorageDemo writes a file to the default configured disk ("local" by
+// default) and builds its public URL.
+func StorageDemo(app *axon.Application, ctx context.Context) error {
+	disk, err := app.Filesystem().Disk("")
+	if err != nil {
+		return err
+	}
+	if err := disk.Put(ctx, "examples/hello.txt", strings.NewReader("hello"), 5); err != nil {
+		return err
+	}
+	_ = disk.URL(ctx, "examples/hello.txt")
+	return nil
+}
+
+// HTTPGetDemo calls an external API and decodes JSON into out.
+func HTTPGetDemo(app *axon.Application, ctx context.Context, url string, out any) error {
+	return app.HTTPClient().Get(ctx, url, out)
+}

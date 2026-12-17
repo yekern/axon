@@ -1,0 +1,26 @@
+package examples
+
+import (
+	"context"
+	"time"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/lock"
+)
+
+// CacheDemo shows Set/Get/Delete on the configured cache backend.
+func CacheDemo(app *axon.Application, ctx context.Context) error {
+	c := app.Cache()
+	if err := c.Set(ctx, "examples:key", "value", time.Minute); err != nil {
+		return err
+	}
+	if _, ok := c.Get(ctx, "examples:key"); !ok {
+		return nil
+	}
+	return c.Delete(ctx, "examples:key")
+}
+
+// LockDemo runs fn while holding a distributed lock backed by the cache.
+func LockDemo(app *axon.Application, ctx context.Context, fn func() error) error {
+	return lock.New(app.Cache(), "examples:lock", 10*time.Second).Do(ctx, fn)
+}

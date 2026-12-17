@@ -1,0 +1,41 @@
+package notifications
+
+import (
+	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/notification"
+	"github.com/yekern/axon/sms"
+)
+
+// Welcome is a starter notification implementing notification.Notification.
+// Fill only the payloads for the channels returned by Channels().
+type Welcome struct {
+	ChannelsList []string
+	MailMsg      *mail.Message
+	SmsReq       *sms.SendRequest
+	WsUserID     string
+	WsPayload    any
+}
+
+var _ notification.Notification = (*Welcome)(nil)
+
+// NewWelcome constructs Welcome (defaults to the mail channel).
+func NewWelcome() *Welcome {
+	return &Welcome{ChannelsList: []string{"mail"}}
+}
+
+// Channels implements notification.Notification.
+func (n *Welcome) Channels() []string {
+	if len(n.ChannelsList) == 0 {
+		return []string{"mail"}
+	}
+	return n.ChannelsList
+}
+
+// Mail implements notification.Notification.
+func (n *Welcome) Mail() *mail.Message { return n.MailMsg }
+
+// Sms implements notification.Notification.
+func (n *Welcome) Sms() *sms.SendRequest { return n.SmsReq }
+
+// Ws implements notification.Notification.
+func (n *Welcome) Ws() (string, any) { return n.WsUserID, n.WsPayload }

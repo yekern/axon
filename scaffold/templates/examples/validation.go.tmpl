@@ -1,0 +1,15 @@
+package examples
+
+// ValidateExample shows validation tags used by router.Context.BindAndValidate.
+// Fields use json/form tags for binding and validate tags for rules; error
+// messages are translated via locales/<lang>.toml keys validation.<tag>.
+type ValidateExample struct {
+	Name  string `json:"name" form:"name" validate:"required,min=2,max=50"`
+	Email string `json:"email" form:"email" validate:"required,email"`
+}
+
+// TranslationExample lists message keys used in this starter project:
+//   - c.T("welcome") uses locales/zh.toml + locales/en.toml
+//   - c.SetLang("en") overrides the language for downstream T calls
+//   - validation errors resolve validation.required / validation.min / .email
+// See internal/handlers/ping.go + internal/requests/echo.go for a wired example.

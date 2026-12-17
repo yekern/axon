@@ -1,0 +1,23 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/mail"
+
+	"{{.Module}}/internal/notifications"
+)
+
+// NotifyDemo sends the starter Welcome notification over the mail channel
+// synchronously. Use app.Notifier().SendAsync(ctx, n) to publish it to the
+// queue (consumed by `go run . worker`).
+func NotifyDemo(app *axon.Application, ctx context.Context, to string) error {
+	n := notifications.NewWelcome()
+	n.MailMsg = &mail.Message{
+		To:      []string{to},
+		Subject: "Welcome",
+		Text:    "Hello from {{.AppName}}",
+	}
+	return app.Notifier().Send(ctx, n)
+}

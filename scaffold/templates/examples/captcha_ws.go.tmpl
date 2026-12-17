@@ -1,0 +1,25 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+)
+
+// CaptchaDemo issues a one-time captcha challenge; verify the user's answer
+// with app.Captcha().Verify(ctx, id, answer).
+func CaptchaDemo(app *axon.Application, ctx context.Context) (string, error) {
+	id, _, err := app.Captcha().Generate(ctx)
+	return id, err
+}
+
+// WebSocketBroadcastDemo broadcasts a message to all locally connected sockets
+// (cross-instance via Redis bus when [ws] bus_enabled=true).
+func WebSocketBroadcastDemo(app *axon.Application, payload []byte) {
+	app.WebSocket().Broadcast(payload)
+}
+
+// WebSocketSendToUserDemo sends to connections whose Identity.UserID matches.
+func WebSocketSendToUserDemo(app *axon.Application, userID string, payload []byte) {
+	app.WebSocket().SendToUser(userID, payload)
+}
