@@ -5,7 +5,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yekern/axon/config"
 )
+
+func TestGeneratedConfigProductionLogPreset(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	if err := Generate(dir, "example.com/demo", ""); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	t.Chdir(dir)
+	t.Setenv("AXON_APP_ENV", "production")
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.ApplyProductionLogPreset()
+	if cfg.Log.Format != "json" || cfg.Log.Output != "file" {
+		t.Fatalf("production log preset = %q/%q, want json/file", cfg.Log.Format, cfg.Log.Output)
+	}
+}
 
 func TestDirName(t *testing.T) {
 	if got := DirName("example.com/demo"); got != "demo" {
@@ -23,16 +42,21 @@ func TestGenerate(t *testing.T) {
 	}
 
 	for _, p := range []string{
-		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore",
+		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
 		"app/providers.go", "app/middleware.go", "app/configure.go",
-		"app/console/hello.go",
+		"app/console/hello.go", "app/console/worker.go",
 		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go",
 		"internal/handlers/home.go", "internal/handlers/ping.go",
 		"internal/services/greeter.go",
+		"internal/events/registry.go", "internal/events/user_registered.go",
+		"internal/listeners/registry.go", "internal/listeners/user_registered.go",
+		"internal/jobs/registry.go", "internal/jobs/demo.go",
+		"internal/policies/policies.go", "internal/requests/echo.go",
+		"internal/tasks/registry.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
-		"database/factories", "database/seeders", "internal/models",
+		"database/factories", "database/seeders", "internal/models", "internal/notifications",
 		"database/factories/factories.go", "database/seeders/seeders.go",
-		"migrations", "views", "views/home.html",
+		"migrations", "views", "views/home.html", "views/prefs.html",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("missing %s: %v", p, err)
@@ -61,10 +85,18 @@ func TestGenerate(t *testing.T) {
 	for _, want := range []string{
 		`appconsole "example.com/demo/app/console"`,
 		`appconsole.NewHello()`,
+		`appconsole.NewWorker()`,
 		`approutes "example.com/demo/app/routes"`,
+		`appevents "example.com/demo/internal/events"`,
+		`applisteners "example.com/demo/internal/listeners"`,
+		`_ "example.com/demo/internal/policies"`,
+		`apptasks "example.com/demo/internal/tasks"`,
 		`_ "example.com/demo/database/factories"`,
 		`_ "example.com/demo/database/seeders"`,
 		`approutes.Register(r)`,
+		`appevents.Bind(d)`,
+		`applisteners.Bind(d)`,
+		`apptasks.Apply(app.Cron())`,
 	} {
 		if !strings.Contains(providers, want) {
 			t.Errorf("app/providers.go missing %q:\n%s", want, providers)
@@ -84,8 +116,9 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("api.go missing starter routes:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/web.go"))
-	if !strings.Contains(string(b), `handlers.NewHomeHandler()`) || !strings.Contains(string(b), `r.GET("/", home.Index)`) {
-		t.Errorf("web.go missing home route:\n%s", b)
+	if !strings.Contains(string(b), `handlers.NewHomeHandler()`) || !strings.Contains(string(b), `r.GET("/", home.Index)`) ||
+		!strings.Contains(string(b), `r.GET("/prefs", home.Prefs)`) || !strings.Contains(string(b), `r.POST("/prefs", home.SavePrefs)`) {
+		t.Errorf("web.go missing starter routes:\n%s", b)
 	}
 
 	// Starter console command registers on the root command with lazy boot.
@@ -99,8 +132,14 @@ func TestGenerate(t *testing.T) {
 
 	// Starter handlers/service compile as a coherent example.
 	b, _ = os.ReadFile(filepath.Join(dir, "internal/handlers/ping.go"))
-	if !strings.Contains(string(b), "BindAndValidate") || !strings.Contains(string(b), "NewPingHandler(greeter *services.Greeter)") {
-		t.Errorf("ping handler missing validation/service injection example:\n%s", b)
+	if !strings.Contains(string(b), "requests.EchoRequest") || !strings.Contains(string(b), "in.Bind(c)") || !strings.Contains(string(b), "NewPingHandler(greeter *services.Greeter)") {
+		t.Errorf("ping handler missing request/service injection example:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/handlers/home.go"))
+	for _, want := range []string{"func (h *HomeHandler) Prefs", "func (h *HomeHandler) SavePrefs", "c.Session()", "c.Cookies()"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("home handler missing %q:\n%s", want, b)
+		}
 	}
 
 	// The starter view must keep its template actions (not be eaten by the
@@ -112,12 +151,35 @@ func TestGenerate(t *testing.T) {
 			t.Errorf("views/home.html missing %q:\n%s", want, view)
 		}
 	}
+	b, _ = os.ReadFile(filepath.Join(dir, "views/prefs.html"))
+	prefsView := string(b)
+	for _, want := range []string{`{{define "content"}}`, `name="_csrf"`, `{{csrf}}`, `name="theme"`} {
+		if !strings.Contains(prefsView, want) {
+			t.Errorf("views/prefs.html missing %q:\n%s", want, prefsView)
+		}
+	}
 
 	// secrets live in the gitignored .env, not the tracked config.toml
 	b, _ = os.ReadFile(filepath.Join(dir, "config.toml"))
 	cfg := string(b)
 	if !strings.Contains(cfg, `key = "${AXON_APP_KEY}"`) || !strings.Contains(cfg, `secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"`) {
 		t.Errorf("config.toml must reference secrets via env placeholders:\n%s", cfg)
+	}
+	for _, want := range []string{"[queue]", "[cron]", "[storage]", "[mail]", "[sms]", "[session]", "[csrf]", "[cors]", "[ratelimit]", "[tracing]", "[cookie]"} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config.toml missing section %q", want)
+		}
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "README.md"))
+	readme := string(b)
+	for _, want := range []string{"go run . serve", "go run . worker", "make event", "make job", "make notification", "make middleware"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md missing %q", want)
+		}
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/console/worker.go"))
+	if !strings.Contains(string(b), "func NewWorker()") || !strings.Contains(string(b), "EventDispatcher().Consume") || !strings.Contains(string(b), "Notifier().Consume") {
+		t.Errorf("worker command missing consumers:\n%s", b)
 	}
 	env, err := os.ReadFile(filepath.Join(dir, ".env"))
 	if err != nil {

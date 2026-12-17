@@ -178,6 +178,91 @@ func TestMakeCommand(t *testing.T) {
 	}
 }
 
+func TestMakeMiddleware(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "middleware", "Auth", ""); err != nil {
+		t.Fatalf("Make middleware: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "app/middleware_auth.go"))
+	if err != nil {
+		t.Fatalf("middleware file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{"package app", "func AuthMiddleware() router.MiddlewareFunc"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("middleware file missing %q:\n%s", want, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "app/middleware/auth.go")); !os.IsNotExist(err) {
+		t.Errorf("old app/middleware/ target should not be used: %v", err)
+	}
+}
+
+func TestMakeEventRequest(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "event", "OrderPaid", "order_id:string paid_at:time.Time"); err != nil {
+		t.Fatalf("Make event: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/events/order_paid.go"))
+	if err != nil {
+		t.Fatalf("event file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package events", `"time"`, "type OrderPaid struct", "OrderId string", `json:"order_id"`,
+		"func (*OrderPaid) Name() string { return \"order_paid\" }", `Register("order_paid"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("event file missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "request", "CreateUser", "name:string created_at:time.Time"); err != nil {
+		t.Fatalf("Make request: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "internal/requests/create_user.go"))
+	if err != nil {
+		t.Fatalf("request file missing: %v", err)
+	}
+	got = string(b)
+	for _, want := range []string{
+		"package requests", `"time"`, "type CreateUserRequest struct", "CreatedAt time.Time", `validate:"required"`,
+		"func (r *CreateUserRequest) Bind(c *router.Context) bool", "BindAndValidate(r)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("request file missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestMakeEventingGenerators(t *testing.T) {
+	dir := projectDir(t)
+	cases := []struct {
+		kind, name, path string
+		wants            []string
+	}{
+		{"listener", "OrderPaid", "internal/listeners/order_paid.go", []string{"package listeners", `Handle("order_paid"`, "func HandleOrderPaid(ctx context.Context, e event.Event) error"}},
+		{"notification", "Welcome", "internal/notifications/welcome.go", []string{"package notifications", "type Welcome struct", "var _ notification.Notification = (*Welcome)(nil)", "func (n *Welcome) Channels() []string"}},
+		{"policy", "Post", "internal/policies/post.go", []string{"package policies", "type PostPolicy struct", "func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any) bool", `auth.RegisterPolicy("post"`}},
+		{"job", "SendMail", "internal/jobs/send_mail.go", []string{"package jobs", "type SendMailJob struct", "func (j *SendMailJob) Handle(ctx context.Context, msg *queue.Message) error", `Register("send_mail"`}},
+		{"task", "Cleanup", "internal/tasks/cleanup.go", []string{"package tasks", `s.Add("@every 1h", "cleanup"`, "func(ctx context.Context) error"}},
+	}
+	for _, tc := range cases {
+		if err := Make(dir, tc.kind, tc.name, ""); err != nil {
+			t.Fatalf("Make %s: %v", tc.kind, err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, tc.path))
+		if err != nil {
+			t.Fatalf("%s file missing: %v", tc.kind, err)
+		}
+		got := string(b)
+		for _, want := range tc.wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s file missing %q:\n%s", tc.kind, want, got)
+			}
+		}
+	}
+}
+
 func TestMakeProvider(t *testing.T) {
 	dir := projectDir(t)
 	if err := Make(dir, "provider", "User", ""); err != nil {
