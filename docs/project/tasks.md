@@ -404,13 +404,13 @@
 
 ---
 
-## 阶段 5 · 两轮架构审查整改（T44–T68）
+## 阶段 5 · 两轮架构审查整改与二次审核补齐（T44–T74）
 
 > 整改纪律：不新增业务能力；每个任务一个提交；只修改任务「文件」清单；先补回归测试再改实现；必须修复项完成后再进入建议修复项。严禁把多个无关模块合入同一任务。
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T68 已完成。
+> 当前进度：T44–T68 已完成；T69–T74 为二次审核纳入的当前版本最小修复，待实施。
 
 ### 任务分类总览
 
@@ -441,6 +441,12 @@
 | T66 文档、任务索引与测试示例同步 | 建议修复 · P2 | T45、T61（其余文档变更随各任务入库） | D-4 / D-6 / F-30 |
 | T67 Scaffold 生成事务与升级元数据 | 建议修复 · P2 | T9、T45 | F-29 / P-5 |
 | T68 Provider 覆盖契约守卫与 SetCache 去重保护 | 建议修复 · P2 | T48、T49 | F-05 / P-6 / D-5 |
+| T69 Lock/Cron/Session 租约失权与并发 Stop 最小修复 | 必须修复 · P1 | T18、T25、T37、T48、T57、T59 | F-22 |
+| T70 Cache unavailable/miss 区分与安全路径 fail-closed 最小修复 | 必须修复 · P1 | T3、T25、T55、T63、T69 | F-23 |
+| T71 Filesystem 本地路径竞争/原子写与 S3 TTL 最小修复 | 必须修复 · P1 | T10、T11、T44 | F-27 |
+| T72 HTTPClient 响应硬上限与 SSRF 信任边界最小修复 | 必须修复 · P1 | T31 | F-25 |
+| T73 进程全局状态所有权/回滚与多 Application 限制 | 必须修复 · P1 | T46、T47、T48、T49 | F-03b |
+| T74 NSQ/RocketMQ 未验证边界与生产配置校验 | 建议修复 · P2 | T13、T14、T58 | F-14b |
 
 ---
 
@@ -698,9 +704,69 @@
 - **回归测试**：Provider 阶段 setter 允许、serve 后拒绝、SetCache 保留 dedup、SetDatabase/SetRedis 覆盖边界测试；并发 serve + setter 的 `-race` 测试（验证错误路径而非竞态）。
 - **状态**：已实现
 
+### T69 Lock/Cron/Session 租约失权与并发 Stop 最小修复（必须修复 · P1）
+
+- **来源**：F-22（cron 并发 Stop 提前释放租约、Start-during-Stop 泄漏旧租约、续租错误无限忽略；`lock.Do` 失权不取消临界区；session 分布式锁固定 TTL 无续租）
+- **行为**：不引入统一 fencing/lease 大重构，只修当前正确性边界：cron 用明确的 stopping/draining 状态共享同一次 Stop 等待，禁止第二个 Stop 在在途任务结束前 `closeLeases`，Start 与 Stop 的代数/旧租约交接串行化，续租/释放使用有界 context，续租失败达到租约 TTL 时标记 lost、取消 job context 并停止错误释放；明确 job 内同步 Stop 的处理（安全支持或明确拒绝/文档限制）。`lock` 续租/释放加有界 context、跟踪 lost，并新增 additive context-aware `DoContext(ctx, fn func(context.Context) error)`（保留现有 `Do` 签名；失权/超时取消传入 fn 的 context 并返回 `ErrLost`；`Do` 的短临界区限制写入文档）。session 分布式锁使用有界 TTL/心跳并对齐等待与 TTL，续锁失权或解锁错误向上返回，不能静默继续 Save。统一 lease 公共 API/fencing 语义留未来 F-22。
+- **文件**：`lock/lock.go`、`lock/lock_test.go`、`lock/regression_test.go`、`cron/scheduler.go`、`cron/scheduler_test.go`、`cron/review_scheduler_test.go`、`session/manager.go`、`session/session_test.go`、`docs/architecture/lock.md`、`docs/architecture/cron.md`、`docs/manual/cache-redis-lock.md`、`docs/manual/cron.md`
+- **依赖**：T18、T25、T37、T48、T57、T59
+- **验收线**：`go test ./lock ./cron ./session -count=1` 与 `go test -race ./lock ./cron ./session -count=1` 全绿；并发两个 Stop 时 job 结束前租约不被释放、Stop 等待语义一致；Stop 期间 Start 不留下旧续租 goroutine；续租错误达到 TTL 后 job context 被取消且不会重复执行租约；`DoContext` 失权立即取消 critical section 并返回 `ErrLost`；session 锁获取超时、续锁失败和解锁错误均可观察、不无界阻塞；self-Stop 的约定有测试/文档且不静默死锁。
+- **回归测试**：注入失败/阻塞 `AtomicLockStore` 的续租错误、慢临界区、并发 Stop、Start-during-drain、job 超时/ctx 取消、`lock.DoContext` 失权取消、session 慢 store 锁 TTL/等待对齐、解锁 CompareAndDelete 错误；保留现有 cron/lock/session 套件。
+- **状态**：未开始
+
+### T70 Cache unavailable/miss 区分与安全路径 fail-closed 最小修复（必须修复 · P1）
+
+- **来源**：F-23（Redis/database cache 读错误被当作 miss，导致 session 误建/误失效并提前发 cookie、JWT refresh 误判重放撤销家族；`CacheInterface` 签名变更仍延期）
+- **行为**：不改变 `CacheInterface` 公开签名；在 `cache` 增加可选错误感知读取能力（内置 memory/ristretto/redis/database 后端实现，能区分 miss、后端错误与损坏 payload；损坏 payload 仍按现有删除/miss 策略，后端故障返回 error）。session 的 load/From/Save/SyncCookie 改用错误感知路径：后端读错误不得伪造新匿名 session、不得丢弃 pending delta 或误标 invalid；middleware 在存储不可用时 fail-closed（拒绝请求或明确 503，不进入业务 handler）且在新 cookie 成功持久化前不写 `Set-Cookie`；Save/锁错误向上传播。JWT Refresh 遇到 cache 后端错误返回不可用，不触发 reuse-family 撤销；真正 miss 仍触发重放检测；`RevokeAll`/`InvalidateUser` 错误继续上抛。permission cache 读错误回退 provider（provider error 仍 deny）、limit/captcha/lock 安全策略复核 fail-closed；全量错误返回接口改造留未来 F-23。
+- **文件**：`cache/cache.go`、`cache/redis.go`、`cache/database.go`、`cache/memory.go`、`cache/ristretto.go`、`cache/review_test.go`、`session/manager.go`、`session/session.go`、`session/session_test.go`、`middleware/session.go`、`middleware/session_test.go`、`auth/jwt.go`、`auth/regression_test.go`、`docs/architecture/cache.md`、`docs/architecture/session.md`、`docs/manual/session.md`
+- **依赖**：T3、T25、T55、T63、T69
+- **验收线**：`go test ./cache ./session ./middleware ./auth ./lock -count=1` 与 `go test -race ./cache ./session ./middleware ./auth ./lock -count=1` 全绿；错误注入下 `Get/GetAndDelete/Has` 可区分 unavailable 与 miss；关闭 Redis/DB cache 时已有 session cookie 的请求不被当作新 session、不产生未持久化 cookie、不执行 handler；Save 重读故障返回错误；JWT refresh 后端超时/断开不调用 family 撤销，真实缺失 key 仍撤销；正常 miss 行为回归不变。
+- **回归测试**：失败 cache wrapper 的 Get/GetAndDelete/Has；Redis 关闭与 database cache 表关闭；已有 session 读/保存失败及 cookie header 断言；JWT cache 故障 vs 真实重放；permission provider 错误 deny 与 cache 故障 fallback；保留现有 session/auth/cache 套件。
+- **状态**：未开始
+
+### T71 Filesystem 本地路径竞争/原子写与 S3 TTL 最小修复（必须修复 · P1）
+
+- **来源**：F-27（local resolve→open TOCTOU、Put 非原子且忽略 size/ACL/context、Delete/Move/Copy 越权风险；S3 presign 未调用 validateTTL；T44 仅覆盖静态根目录隔离）
+- **行为**：local 所有读写/删除/复制/移动改用 root-safe 文件操作（Go 1.27 `os.Root` 或等价 openat/不跟随 symlink 的实现），拒绝 symlink 逃逸及解析后替换的 TOCTOU，Delete/Move/Copy 不触碰根目录外目标；保留并验证合法 symlink 根目录行为。Put/Copy 使用同目录临时文件 + 原子 rename，失败/取消保留旧对象并清理临时文件；校验已知 size（负数拒绝、实际写入字节不等于声明 size 返回错误）、响应 context 取消；ACL/content-type 不再静默忽略（不支持的 ACL 明确报错或实现明确私有权限语义，文档写清）。S3 `SignedURL`/`UploadURL` 调用 `validateTTL` 并返回一致的非法 TTL 错误，修复仅覆盖 local 的伪 presign TTL 测试。不改变驱动接口，multipart/云加密留未来。
+- **文件**：`filesystem/local.go`、`filesystem/s3.go`、`filesystem/helpers.go`、`filesystem/storage_test.go`、`filesystem/regression_test.go`、`filesystem/cloud_test.go`、`docs/manual/storage.md`、`docs/architecture/storage.md`
+- **依赖**：T10、T11、T44
+- **验收线**：`go test ./filesystem -count=1` 与 `go test -race ./filesystem -count=1` 全绿；symlink 逃逸/解析后替换/删除根外路径均被拒绝；Put/Copy 失败或取消时旧对象保留、无临时残留、size 不匹配报错；ACL 不支持场景明确失败而非静默；S3 presign TTL 非正/超长在 SDK 调用前报错；现有根目录隔离测试保持通过。
+- **回归测试**：本地 symlink 逃逸与替换竞态、Delete/Move/Copy 边界、失败/取消原子写与旧对象保护、size 校验、ACL 契约、context 取消、S3 presign TTL 离线测试、既有 storage/cloud 套件。
+- **状态**：未开始
+
+### T72 HTTPClient 响应硬上限与 SSRF 信任边界最小修复（必须修复 · P1）
+
+- **来源**：F-25（无 URL/IP 校验、默认跟随跨主机/降级重定向、DNS rebinding、无响应体上限；文档未明确警告）
+- **行为**：新增 `http_client.max_response_bytes`（默认有限值，如 10 MiB，<=0 校验拒绝），通过 resty `SetResponseBodyLimit` 对普通响应与错误响应统一生效；超限返回明确错误、不得把完整 body 读入内存或重试；保留现有超时/重试/URL 脱敏/context 行为。SSRF 完整 SafeURL/allowlist/重定向/DNS 钉扎留在未来 F-25；当前版本必须在 `docs/manual/httpclient.md`、`docs/architecture/httpclient.md` 与生成项目 `examples/storage_http.go` 标注**HTTPClient 仅用于服务端可信目标，禁止直接请求用户提供的 URL**，否则应用层必须自行做 scheme/host/IP/重定向/DNS 校验；不得再把 HTTPClient 宣称为不可信 URL 安全客户端。
+- **文件**：`httpclient/client.go`、`httpclient/client_test.go`、`config/http.go`、`config/defaults.go`、`docs/manual/httpclient.md`、`docs/architecture/httpclient.md`、`scaffold/templates/examples/storage_http.go.tmpl`
+- **依赖**：T31
+- **验收线**：`go test ./httpclient ./config ./scaffold -count=1` 与 `go test -race ./httpclient -count=1` 全绿；2xx/4xx/5xx 超大响应在限制处中止且不重试，错误包含明确上限信息；配置默认值/覆盖/非法值校验通过；文档与生成示例均有可信 URL 边界警告，现有 client/retry/timeout/redaction 测试保持通过。
+- **回归测试**：httptest 超大成功/错误 body、请求次数断言、自定义 max bytes、配置默认与非法值、既有 URL 脱敏/重试/超时测试、生成项目示例注释检查。
+- **状态**：未开始
+
+### T73 进程全局状态所有权/回滚与多 Application 限制（必须修复 · P1）
+
+- **来源**：F-03b/F-46/F-47/F-49（`activeApp` 单槽、`database.SetEnv/SetIDStrategy/SetNodeID`、tracing/logger 全局、policy/factory/seeder 全局注册表、`time.Local`/Gin、`config.Load` `.env` 写进程环境；失败回滚与多 Application 串扰）
+- **行为**：不进行全量 per-Application DI；先做当前版本最小归属/回滚修复：`bootstrap` 对全局快照 apply/restore 增加所有权/代数校验与序列化，失败启动不得回滚覆盖新 Application 状态，`activeApp` 正确恢复/拒绝已关闭目标；`tracing.Init(disabled)` 不得禁用既有 provider，初始化失败/关闭必须 owner-checked 恢复；`logger` 恢复与延迟文件关闭具备所有权、失败回滚不恢复已关闭 sink；`database` 雪花节点切换保留各节点最后 ID，避免切回旧节点重复 ID，并恢复 env/strategy/node 所有权；`config.Load` 的 `.env` 读入不污染后续 Application/子进程（或记录归属并在结束时精确恢复）。文档明确当前运行时契约：一个进程只支持一个运行时 Application；多 Application 仅限顺序、无冲突内核配置的生命周期/测试场景，policy/factory/seeder/crypt 默认全局仍需未来 F-03b 实例化，禁止并发异构启动与依赖全局注册表隔离。全量 per-App 注入留未来 F-03b。
+- **文件**：`bootstrap/bootstrap.go`、`logger/logger.go`、`tracing/tracing.go`、`database/model.go`、`config/config.go`、`bootstrap/bootstrap_test.go`、`bootstrap/regression_test.go`、`logger/logger_test.go`、`tracing/tracing_test.go`、`config/config_test.go`、`database/model_test.go`（新增）、`docs/manual/bootstrap-config.md`、`docs/architecture/core-architecture.md`
+- **依赖**：T46、T47、T48、T49
+- **验收线**：`go test ./bootstrap ./tracing ./logger ./database ./config -count=1` 与 `go test -race ./bootstrap ./logger ./tracing ./config -count=1` 全绿；`tracing.Init(enabled=false)` 保留已有 provider，失败启动不破坏旧 provider/logger；并发/重叠启动按所有权明确串行化或返回错误，失败回滚不覆盖新 app；雪花节点 A→B→A 不产生重复 ID；`.env` 不泄漏到其它 Application 环境；关闭 active app 不使包级 shim 命中已关闭 app；现有 life cycle/hook 测试及文档限制通过。
+- **回归测试**：连续/并发 bootstrap 与失败回滚、tracing 禁用/失败归属、logger 延迟关闭与恢复、雪花节点切换 ID 单调性、`.env` 隔离、`activeApp` 关闭后路由/探针、文档契约断言；不执行全量依赖注入重构。
+- **状态**：未开始
+
+### T74 NSQ/RocketMQ 未验证边界与生产配置校验（建议修复 · P2）
+
+- **来源**：F-14b（NSQ/RocketMQ 未做真实 broker 验证、RocketMQ 无 Prober 使 queue readyz 静默通过、NSQ producer 单点、`CheckProduction` 仅检查 endpoint 未校验凭据配对）
+- **行为**：真实 broker 集成与连接重连/批处理语义继续留未来 F-14b；当前版本先消除误导性生产假设：`queue.CheckProduction` 校验 RocketMQ `Endpoint` 与 AccessKey/SecretKey 配对（半配置明确报错；NSQ 要求有效 nsqd 列表），bootstrap 在 production 使用 nsq/rocketmq 时记录明确“未通过真实 broker 验证/实验性”警告；RocketMQ 补齐可验证的 Probe 契约（若 SDK 无法提供健康检查则明确返回未验证错误，`/readyz` 不静默健康；NSQ Probe 仅覆盖 producer 的边界写入文档）；文档/架构/生成配置注释将 NSQ/RocketMQ 标记为实验性/需业务独立集成验收，并明确批确认、单 nsqd 故障转移未验证。
+- **文件**：`queue/drivers.go`、`queue/nsq.go`、`queue/rocketmq.go`、`queue/cloud_test.go`、`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`docs/manual/queue.md`、`docs/architecture/queue.md`、`scaffold/templates/config.toml.tmpl`
+- **依赖**：T13、T14、T58
+- **验收线**：`go test ./queue ./bootstrap -count=1` 全绿；RocketMQ endpoint 缺失/凭据半配置在 production 启动失败；NSQ 空 nsqd 失败；RocketMQ queue 探针不再被误报健康（按实现返回真实错误或明确未验证错误）；production nsq/rocketmq 警告可断言；文档与生成配置明确未验证边界；不声称真实 broker 往返通过。
+- **回归测试**：`CheckProduction` 各驱动/凭据配对测试、bootstrap readyz queue 探针测试、production 警告日志测试、文档/模板静态检查；不新增真实 broker 依赖。
+- **状态**：未开始
+
 ---
 
-## 暂不纳入本轮修改的清单
+## 暂不纳入本轮修改的清单（二次审核修订）
 
 ### 暂时不需要修改
 
@@ -710,21 +776,111 @@
 | Event WorkerPool 默认 eager 100 goroutine、队列桥接 envelope 丢失 Message.ID、Notification 构造参数为具体 `*websocket.Manager` | `event/workerpool.go:28-38`、`event/queue_bridge.go`、`notification/notification.go:41-73`（F-31） | 当前无已证实的核心功能故障；属于长期 API/资源形态优化 | 后续用 `goleak`/事件 ID 透传契约测试专项评估 |
 | `Raw()` 健康探针存在的必要性 | `bootstrap/bootstrap.go:759-776`、`router/route.go:108-111` | 健康检查绕过 session/CSRF/限流是有意设计，已在 T50 限制 Raw 与安全元数据的危险组合 | 保留 `/healthz`、`/readyz` 现有契约测试 |
 
-### 需要未来版本再考虑
+### 二次审核结论总表
 
-| 问题 | 来源与位置 | 暂缓原因 | 未来任务/验证方法 |
-|---|---|---|---|
-| 拆分全部云驱动为子包、按需/惰性启动完整能力栈 | `app.go:8-28`、`bootstrap/bootstrap.go:412-686`、`go.mod`（F-04） | 涉及公共模块布局、Options 和构建产物，属于大范围架构重构；本轮仅由 T45 解决生成项目可构建、T65 缩小 CLI 启动范围 | 未来任务 `F-04`：建立驱动注册表/子包边界；验收最小 API 应用无需 Redis/JWT/locale 可启动，依赖图/二进制体积下降 |
-| Application 运行期依赖完全不可变、移除所有 setter、统一依赖注入 | `app.go:31-37,84-108`、`app_*.go`（F-05/D-5） | 会破坏现有 Provider/测试公开契约，需单独版本设计；T68 先做阶段守卫与去重保护 | 未来任务 `F-05`：`Options` 构造期注入全部核心依赖；`Set*` 移除/弃用；验收并发两个 Application 无全局串扰 |
-| 其余全局注册表/服务（`database.SetEnv/SetIDStrategy/SetNodeID`、tracing、factory/seeder/policy 全局等）完全实例化 | `database/model.go:18-42`、`database/env.go:7-15`、`tracing/tracing.go`、`auth/policy.go`、`factory/factory.go`、`seed/seeder.go`（F-03） | 需要 GORM 回调与多个包 API 的长期迁移；T46/T47/T48/T49 先覆盖启动回滚、logger 并发和 lifecycle/cipher | 未来任务 `F-03b`：按能力引入 per-Application injection；验收多实例并发启动和关闭无串扰 |
-| Viper `Config` 与 `Section[T]` 两套加载/优先级/校验管线合并 | `config/config.go`、`config/section_loader.go`、`config/section.go`（F-20） | 当前功能可用；合并会改变配置扩展/兼容契约；T62 只修复大小写/env 可发现性 | 未来 `F-20`：单一配置加载器/快照；验收所有既有配置优先级与错误路径回归 |
-| Session/Cron/Lock 分布式锁 TTL 续期、Stop 重入与失权回调重构 | `cron/scheduler.go:262-288`、`session/manager.go:300-323`、`lock/lock.go:100-200`（F-22） | 需要统一 lock/lease API，影响多个并发组件；当前先通过 T48/T57/T59 修生命周期和队列边界 | 未来 `F-22`：增加 lease heartbeat/lost context 契约；验收慢临界区、并发 Stop、多实例租约测试 |
-| Cache 接口区分 unavailable 与 miss、返回副本的统一接口改造 | `cache/redis.go:57-101`、`cache/cache.go`（F-23） | 会改变公共 `CacheInterface` 签名，属于 API 演进；T63 先处理保留键空间/清理/值语义 | 未来 `F-23`：错误类型/上下文超时；验收 Redis 故障不误判 miss，跨后端副本语义一致 |
-| HTTPClient SSRF allowlist、重定向策略、响应体硬上限 | `httpclient/client.go`（F-25） | 需要新增安全配置/API，超出本轮既有缺陷修复范围；当前先通过文档警示 | 未来 `F-25`：SafeURL/私网/元数据拒绝与响应上限；验收恶意 URL/重定向/超大响应测试 |
-| RBAC Authorizer `Check` 向 context/error 返回迁移、version bump 管理 API | `auth/authorizer.go:13-58`、`auth/policy.go`（F-26） | 公开接口变更影响 middleware/用户自定义实现；当前 T55/T61 先修 JWT/策略键 | 未来 `F-26`：`Check(ctx,...) (bool,error)` 或 context-aware 变体；验收 provider 超时/故障 fail-closed，全量失效测试 |
-| Filesystem local Put size/ACL/原子写、symlink TOCTOU、S3 presign TTL 统一校验 | `filesystem/local.go:40-160`、`filesystem/s3.go`、`filesystem/helpers.go`（F-27） | T44 先解决 P0 根目录隔离；其余涉及驱动接口/安全策略，单独任务避免扩散 | 未来 `F-27`：统一 `validateTTL`、size/atomic/ACL 契约；验收保留路径、超大上传、symlink race、presign 过期测试 |
-| Crypt keyring/多代密钥 id、cookie HMAC previous key 兼容、批量重加密工具 | `crypt/cipher.go`、`crypt/encrypted.go`、`cookie/cookie.go`（F-28） | 属于密钥管理能力演进和 CLI 新功能，非本轮缺陷修复 | 未来 `F-28`：key id/ciphertext metadata/轮换 reencrypt 命令；验收多代轮换/旧 cookie 兼容/重加密 |
-| NSQ 多 nsqd 故障转移、RocketMQ 真实 broker Probe/批量确认语义 | `queue/nsq.go`、`queue/rocketmq.go`（F-14 剩余部分） | T58 先修 RabbitMQ；NSQ/RocketMQ 需要真实 broker 契约和后续接口变化 | 未来 `F-14b`：RabbitMQ/NSQ/RocketMQ 统一连接健康/重连 contract test，验收断线/节点故障/批量重试 |
+> 审核方式：基于当前源码、既有测试和调用链的静态核验；本次未执行真实 NSQ/RocketMQ broker、多进程或故障注入测试，未把未运行结果写成通过。分类：**A=可真正延期的架构演进**；**B=公共 API 改造可延期，但当前必须满足正确性条件**；**C=涉及安全/数据一致性/跨实例串扰，不能无条件延期（已拆出 T69–T74）**。
+
+| F 编号 | 事项 | 最终分类 | 当前版本处置 | 未来任务 |
+|---|---|---|---|---|
+| F-04 | 拆分云驱动子包、按需/惰性启动完整能力栈 | A | 保持 T65 的 CLI 最小 profile；不得宣称完整栈可惰性启动 | F-04 |
+| F-05/D-5 | 移除 Application setter、统一依赖注入 | B | T68 已冻结运行期 setter；保留 Provider 阶段覆盖契约与测试 | F-05 |
+| F-03b | 全局注册表/服务完全实例化 | C | 当前新增 **T73** 修归属/回滚；明确单运行时 Application 限制；全量 per-App DI 留后 | F-03b |
+| F-20 | Viper `Config` 与 `Section[T]` 双管线合并 | A | 保留双管线及 T62 键大小写/环境变量契约 | F-20 |
+| F-22 | Session/Cron/Lock 租约续期、并发 Stop 与失权 | C | 当前新增 **T69** 修最小正确性缺陷；统一 lease/fencing API 留后 | F-22 |
+| F-23 | Cache 读错误与 miss 区分、安全路径 fail-closed | B/C | 公共 `CacheInterface` 签名改造可延期；当前新增 **T70** 保证 fail-closed | F-23 |
+| F-25 | HTTPClient SSRF、重定向/响应上限 | C | 当前新增 **T72** 响应硬上限与可信 URL 边界；完整 SSRF/USRF 策略留后 | F-25 |
+| F-26 | Authorizer `Check` 迁移到 context/error | B | 现状 provider 错误/nil deny；明确 provider 自超时与测试条件 | F-26 |
+| F-27 | Filesystem symlink race/原子写/size/ACL/S3 TTL | C | 当前新增 **T71** 修本地安全写入与 S3 presign TTL | F-27 |
+| F-28 | Crypt keyring/多代 key id/旧 cookie 兼容/重加密工具 | A | 保留 current+previous 两密钥轮换流程与文档限制 | F-28 |
+| F-14b | NSQ/RocketMQ 真实 broker 可靠性边界 | C | 当前新增 **T74** 消除未验证生产假设/补配置校验；真实 broker 集成留后 | F-14b |
+
+### 逐项审核结论
+
+#### F-04 拆分全部云驱动为子包、按需/惰性启动完整能力栈
+
+- **最终分类**：A 可真正延期（架构演进，非当前安全/正确性缺陷）。
+- **判断依据**：`bootstrap/assemble` 当前仍按依赖顺序构造内置 DB/Redis/cache/JWT/queue/sms/mail/cron/websocket 等完整单例（`bootstrap/bootstrap.go` assemble 调用链）；注册在 `app.go`/`go.mod` 的驱动依赖集中。T65 已为 `migrate/seed/routes:list` 提供最小 profile，但 `serve` 仍是完整启动。没有发现需通过拆分立即修复的错误路径。
+- **当前版本必须满足的条件**：不把完整 `serve` 启动描述为按需/惰性；`migrate/migrate:* / seed / routes:list` 必须继续走 T65 最小 profile 且不连接 Redis/启动无关组件；生成项目独立编译测试和 T65 回归保持通过。
+- **未来任务与验收标准**：F-04 建立驱动注册表/可选子包边界；验收最小 API 应用无需 Redis/JWT/locale 可启动，依赖图/二进制体积下降，现有全量能力测试不回归。
+
+#### F-05/D-5 Application 运行期依赖完全不可变、移除 setter、统一依赖注入
+
+- **最终分类**：B 可延期公共 API/架构改造；当前正确性契约已由 T68 满足。
+- **判断依据**：T68 已有 `Application.Seal` + 并发安全 `setDependency` 守卫（`app.go`），Provider 完成后/`serve` 启动后所有依赖 setter 返回带组件名的错误并记录日志，不修改运行实例；`SetCache` 使用 `notification.SetDefaultDedupStore` 保留 Provider 显式 `SetDedupStore`（包括 `nil` 关闭）。Provider 阶段 `SetDatabase/SetRedis/SetCipher/SetLogger` 的 split-brain 边界已在 T68 文档明确。
+- **当前版本必须满足的条件**：保留 T68 的 `TestBootstrapProviderOverridesBeforeSeal...`、`TestBootstrapSetCachePreservesExplicitNotifierDedup`、`TestConcurrentDependencySetters...` 回归；Provider 阶段后不得重新开放 setter；`SetDatabase/SetRedis/SetCipher/SetLogger` 的适用范围必须在文档中保持明确，业务整体切换须使用配置/`Options` 或 Provider 重建相关组件。
+- **未来任务与验收标准**：F-05 将全部核心依赖改为 `Options` 构造期注入、移除/弃用 setter；验收并发两个 Application 无全局串扰，Provider 无运行期替换入口；不以此任务为借口跳过 F-03b/T73 的当前归属修复。
+
+#### F-03b 其余全局注册表/服务完全实例化
+
+- **最终分类**：C 不能无条件延期；全量 per-Application 注入延后，当前必须做最小归属/回滚修复并写明限制。
+- **判断依据**：仓库已支持/测试同进程多个 Application 的 lifecycle（`bootstrap/bootstrap_test.go` 多应用测试、`docs/manual/bootstrap-config.md`），但多个运行态仍是进程全局：`bootstrap/bootstrap.go:54-96` 单槽 `activeApp` + fallback；`database/model.go:18-42`、`database/env.go:7-15` 的 env/ID 策略/雪花节点；`logger` 与 `tracing` 全局；`config.Load` 的 `.env` 写入进程环境；`auth/policy.go`、`factory/factory.go`、`seed/seeder.go` 注册表；`time.Local`/Gin mode/默认 cipher 亦为进程级。既有失败路径还有：`tracing.Init(enabled=false)` 可关闭已有 provider，延迟文件 logger 的恢复可能指向已关闭 sink，雪花节点切换可能重复 ID，`closeApplication` 未恢复前一个 active app，`.env` 泄漏到后续 App。T46–T49/T68 只覆盖部分快照/生命周期，不等于并发隔离。
+- **当前版本必须满足的条件**：实施 **T73** 的所有权/代数快照、tracing/logger 归属回滚、雪花节点切换唯一性、`.env` 隔离与关闭后 activeApp 处理；文档明确**生产/运行时一个进程只运行一个 Application**，多 Application 仅限顺序、无冲突内核配置的生命周期/测试，不得声称 `auth.Policy`/factory/seeder/crypt 全局注册表可隔离，也不得并发启动不同时区/env/node/logger/tracing 的 Application。
+- **未来任务与验收标准**：F-03b 按能力引入 per-Application injection（含 policy/factory/seeder/ID/env/tracing/logger/config）；验收多实例并发启动、运行、关闭无串扰，A/B 的时区/env/node/logger/tracing/注册表互不影响，失败启动不覆盖已运行实例。
+
+#### F-20 Viper `Config` 与 `Section[T]` 两套加载/优先级/校验管线合并
+
+- **最终分类**：A 可真正延期（配置架构演进，无当前安全/正确性阻塞）。
+- **判断依据**：`config/config.go`（Viper）与 `config/section_loader.go`/`section.go`（Section 类型化段）仍为双管线但职责清晰；T62 已规范内置动态 map key（大写显式报错）、Section 类型推导 env 路径、空/动态 map env 拒绝并补充测试，未发现当前可通过合并修复的故障。
+- **当前版本必须满足的条件**：保留 T62 的大小写报错、`${VAR}`/duration/未知 section/嵌套合并测试；文档明确内置 `Config` 与业务 `Section[T]` 的合并优先级和 env 覆盖边界，不宣称单一加载器。
+- **未来任务与验收标准**：F-20 统一为单一配置加载器/快照，兼容所有既有来源优先级、Section API 与错误路径；验收既有 config/section 套件全绿及迁移说明。
+
+#### F-22 Session/Cron/Lock 分布式锁续租、Stop 重入与失权回调重构
+
+- **最终分类**：C 不能无条件延期；统一 lease/fencing API 可延期，当前正确性缺陷必须由 **T69** 修复。
+- **判断依据**：`cron/scheduler.go:262-288` 在 `Stop #1` 等待 `wait.Done()` 期间先置 `running=false`，第二个并发 `Stop` 会进入 `!running` 分支直接 `closeLeases`，在在途 job 未结束时释放 leader 锁；`Start` 与 `Stop` 的交接也可能留下旧续租租约；`acquireLease`（:305-335）不关闭已取消/失权旧租约；续租错误被日志后无限重试，超过 TTL 后旧实例可能继续执行而新实例已获锁；job 内同步 `Stop` 存在自等待风险。`lock/lock.go:100-200` 的 `startRenew` 忽略续租错误且失权只影响最终释放，`Do` 的临界区无法被取消/通知。`session/manager.go:24-26,300-323` 固定 30s 锁 TTL 无心跳，5s 等待与 TTL 未对齐，解锁错误被忽略；多实例重复执行/丢更新风险成立。
+- **当前版本必须满足的条件**：实施 **T69** 的并发 Stop/Start 状态机、续租错误到 TTL 的 lost/取消、bounded renew/release、`DoContext` 失权取消与 session 锁续期/等待对齐；完成前不得把长于 TTL 的 critical section 或并发 `Stop/Start` 作为安全用法，job 必须响应 context 取消，self-Stop 行为须明确测试/文档。
+- **未来任务与验收标准**：F-22 统一 lease heartbeat/lost context/fencing token 公共契约，覆盖所有消费者；验收慢临界区、并发 Stop/Start、Redis 断链与多实例租约测试。
+
+#### F-23 Cache 接口区分 unavailable 与 miss、返回副本的统一接口改造
+
+- **最终分类**：B/C：公共 `CacheInterface` 签名/统一错误返回可延期；当前安全与正确性缺陷不能无条件延期，必须由 **T70** 先修。
+- **判断依据**：`cache/cache.go:66-74` 的 `Get/Has/GetAndDelete` 没有 error 通道；`cache/redis.go:57-61,86-95` 将连接/解码错误统一返回 miss，`cache/database.go:147-155,207-243` 同样把读故障当 miss。`session/manager.go:93-128,243-252` 读故障会创建新匿名 session；`session/session.go:114-164` 在非 fresh session 的 `load` 失败时置 `invalid` 并丢弃 pending delta 返回 nil；`middleware/session.go` 的 writer/SyncCookie 可在 Save 成功前写 `Set-Cookie`。`auth/jwt.go` 的 Refresh 用 `GetAndDelete` miss 做 reuse 检测，瞬时 Redis 故障可能误撤销 family。已确认限流 Redis 失败返回 503（`middleware/ratelimit_test.go`/bootstrap followup 测试），lock SetNX 错误返回错误，captcha 失败 deny，permission cache 读 miss 回退 provider（provider error deny）；这些路径需保持 fail-closed。
+- **当前版本必须满足的条件**：实施 **T70** 的错误感知可选读取接口（不改变 `CacheInterface` 签名）：后端错误 vs 真 miss 可区分；session 故障时拒绝进入 handler/不伪造新 session/不提前发 cookie，Save 错误上抛；JWT 故障不撤销 family、真 miss 仍检测重放；permission provider/limit/captcha/lock 失败保持 fail-closed。
+- **未来任务与验收标准**：F-23 将公共接口迁移为无歧义 error/context 返回并统一跨后端副本语义；验收 Redis/DB 故障不误判 miss、所有安全消费者 fail-closed、跨后端值拷贝一致。
+
+#### F-25 HTTPClient SSRF allowlist、重定向策略、响应体硬上限
+
+- **最终分类**：C 安全边界不能无条件延期；完整 SafeURL/重定向/DNS 公共策略留未来，当前必须由 **T72** 加响应硬上限并写明可信 URL 限制。
+- **判断依据**：`httpclient/client.go:103-129` 使用 plain `http.Transport`/默认 `http.Client`，无 scheme/host/私网/回环/链路本地/云元数据校验，也没有 `CheckRedirect`/resty 重定向策略；`do`（:212-264）直接请求任意 URL，Go 默认最多跟随 10 次跨主机/HTTPS→HTTP 降级重定向且无 DNS 钉扎，用户 URL 可触发 SSRF/元数据访问/凭据转发。响应体在 `resp.Body()` 后只做 `bodySnippet` 截断（:245-252,355-365），完整 body 已进内存，无硬上限；`R(ctx)` 逃逸口无默认响应/URL 限制。现有文档没有明确的“不可信 URL 禁止”警告，当前延期理由“先通过文档警示”未落实。
+- **当前版本必须满足的条件**：实施 **T72** 的 `max_response_bytes` 硬上限（超限快速失败、不重试、错误不读全量体）及 `docs/manual/httpclient.md`/架构/生成示例的**可信 URL 边界**：HTTPClient 仅允许服务端可信目标，禁止直接请求用户提供的 URL；若业务需要不可信 URL，必须由应用实现 allowlist/重定向/私网与 DNS 钉扎或等 F-25 完整策略。不得将当前客户端宣传为 SSRF-safe。
+- **未来任务与验收标准**：F-25 增加 SafeURL/私网、回环、链路本地/云元数据拒绝，重定向逐跳校验/禁止降级，dial-time DNS 钉扎与敏感 header 策略，覆盖 `R()`；验收恶意 URL、重定向、DNS rebinding、超大响应测试。
+
+#### F-26 RBAC Authorizer `Check` 向 context/error 返回迁移、version bump 管理 API
+
+- **最终分类**：B 可延期公共 API 迁移；当前 fail-closed 行为必须保持，provider 自超时是当前约束。
+- **判断依据**：`auth/authorizer.go:51-76` 对 nil identity/provider 返回 false；`permissions`（:101-119）provider 返回 error 时 `perms=nil` 导致 `Check` deny；cache 读错误当前落入 provider（以 provider 结果为权威），cache Set 失败被忽略但本次决策仍来自 provider；`middleware/auth.go:60-80` 的 Require 在 false 时中止；HTTP 链的 Recovery 捕获 provider panic 并返回 500 而不进入 handler。没有发现 provider 错误/缓存故障被当成 allow；限制是 `Check` 无请求 context/超时，使用 `context.Background()`，provider 可阻塞请求且错误与 403 不可区分，version 无运行时 bump API。
+- **当前版本必须满足的条件**：保持以上 fail-closed 语义；业务 `PermissionProvider` 必须自行设置超时/取消边界，不能依赖 Authorizer 传入的 request context；自定义 `Authorizer` 必须在错误/异常时返回 false；补充 provider error/cache failure/panic 的 fail-closed 回归测试（纳入 F-26 或现有 auth 测试维护）。
+- **未来任务与验收标准**：F-26 增加 context-aware `CheckContext`/`Check(ctx,...)(bool,error)`（兼容旧接口或按版本迁移）、middleware 区分 403 与 unavailable/503、缓存错误管理及 version bump/全量失效 API；验收 provider 超时/取消/错误均 fail-closed、全量失效正确。
+
+#### F-27 Filesystem local Put size/ACL/原子写、symlink TOCTOU、S3 presign TTL 统一校验
+
+- **最终分类**：C 不能无条件延期；T44 仅解决静态根目录隔离，当前必须由 **T71** 修复路径竞争、非原子写和 TTL。
+- **判断依据**：`filesystem/local.go` 的 `resolve` 先做路径检查再 `os.OpenFile/Create/Remove/Rename`，检查与操作之间存在 symlink 替换竞态；`Put` 直接写目标文件（非临时文件+rename），忽略 `size`、`ctx`、ACL/content-type opts，失败会截断/丢旧对象；`Delete/Move/Copy` 受同类竞态影响。`filesystem/cos.go/kodo.go/obs.go/oss.go` 调用 `validateTTL`，但 `filesystem/s3.go` 的 `SignedURL/UploadURL` 未校验；`filesystem/regression_test.go` 对 local SignedURL 的 sub-second TTL 断言实际只是 `ErrUnsupported`，未覆盖 S3 TTL 边界。
+- **当前版本必须满足的条件**：实施 **T71**：local 使用 root-safe 操作（`os.Root`/openat、不跟随 symlink）消除 TOCTOU；Put/Copy 临时文件+原子 rename、校验 size/context、失败保留旧对象；Delete/Move/Copy 不越界；local ACL 不支持时明确报错或实现明确权限语义而非静默；S3 presign 调用 `validateTTL` 并补真实离线 TTL 测试。完成前 local 不得作为不可信路径/并发攻击者下的安全存储边界。
+- **未来任务与验收标准**：F-27 统一云驱动/本地 TTL、流式上传、multipart/校验和/内容类型与加密策略；验收 symlink race、越权删除、超大上传、失败保留、presign 过期测试。
+
+#### F-28 Crypt keyring/多代密钥 id、cookie HMAC previous key 兼容、批量重加密工具
+
+- **最终分类**：A 可真正延期（密钥管理能力演进，非当前缺陷）。
+- **判断依据**：`crypt/cipher.go` 仅支持 current key + `AXON_APP_PREVIOUS_KEY` 两把密钥；密文前缀仅有 `v1`/`v2`，多代轮换后旧 key 不在 current/previous 时无法解密；`cookie/cookie.go` 的 HMAC 仅用当前 cipher，无 previous key 兼容；没有批量重加密工具。当前流程可以完成一次两阶段轮换，但不是无停机多代 keyring。
+- **当前版本必须满足的条件**：轮换必须按“新 key 设为 current + 旧 key 设为 previous → 完成所有数据/Encrypted 字段重加密和业务 cookie 重新签发 → 确认无旧密文/旧 cookie 后再移除 previous”执行；不得在旧数据未迁移时连续旋转或丢弃旧 key；备份/回滚 key；文档明确 cookie 轮换会失效签名 cookie。
+- **未来任务与验收标准**：F-28 增加 key id/ciphertext metadata、密钥环、cookie previous key 验证、批量 reencrypt CLI；验收多代轮换、旧 cookie 兼容、重加密幂等/回滚。
+
+#### F-14b NSQ 多 nsqd 故障转移、RocketMQ 真实 broker Probe/批量确认语义
+
+- **最终分类**：C 不能无条件延期“生产级可靠”假设；真实 broker 集成测试可延期，当前必须由 **T74** 明确未验证边界并补最小配置/就绪校验。
+- **判断依据**：`queue/nsq.go` producer 仅创建单 nsqd 配置连接（无多 nsqd 故障转移契约），consumer 的 lookupd/nsqd 行为未做真实 broker 验证；`queue/rocketmq.go` 没有 `Probe` 方法，而 `bootstrap/bootstrap.go:471-481` 对非 `queue.Prober` 直接返回 nil，导致 RocketMQ 的 `/readyz` queue 检查静默健康；RocketMQ 消费批量确认/重试/断线语义只有 mock/构造测试；`queue/drivers.go:90-109` 的 production 校验对 RocketMQ 只检查 Endpoint，未校验 AccessKey/SecretKey 配对；`queue/cloud_test.go` 仅构造/配置/mock，没有真实 broker 往返。`docs/manual/queue.md` 已有“生产前集成验证”提示，但生产启动与 readiness 行为仍可能误导。
+- **当前版本必须满足的条件**：实施 **T74**：RocketMQ production 校验 Endpoint + 凭据配对，NSQ 校验有效 nsqd 列表；production 使用 NSQ/RocketMQ 记录实验性/未验证警告；RocketMQ 不得被 `/readyz` 误报健康（实现可验证 Probe 或明确返回未验证错误）；文档/架构/生成配置标注实验性与未验证项（多 nsqd 故障转移、RocketMQ 批确认/DLQ/重连）。未通过业务独立真实 broker 验收不得宣称生产级可靠；不伪造真实 broker 测试结果。
+- **未来任务与验收标准**：F-14b 在 CI/环境提供真实 RabbitMQ/NSQ/RocketMQ broker，增加连接健康/重连/节点故障/批量重试/DLQ/关闭契约测试；验收多 nsqd failover、RocketMQ Probe 与批量确认语义、断线重连；RabbitMQ 已在 T58 验证的边界保持不回归。
+
+### 新增当前版本任务索引
+
+- **T69（F-22，P1）**：文件 `lock/lock.go`、`cron/scheduler.go`、`session/manager.go` 及对应测试/文档；依赖 T18、T25、T37、T48、T57、T59；验收 `go test ./lock ./cron ./session -count=1` 与 `go test -race ./lock ./cron ./session -count=1`；回归并发 Stop/Start、续租失权、`DoContext`、session 锁。
+- **T70（F-23，P1）**：文件 `cache/`、`session/`、`middleware/session.go`、`auth/jwt.go` 及测试/文档；依赖 T3、T25、T55、T63、T69；验收 `go test ./cache ./session ./middleware ./auth ./lock -count=1` 与 `-race`；回归错误感知 cache、session/cookie fail-closed、JWT family 保留。
+- **T71（F-27，P1）**：文件 `filesystem/local.go`、`s3.go`、`helpers.go` 及测试/文档；依赖 T10、T11、T44；验收 `go test ./filesystem -count=1` 与 `-race`；回归 symlink race、原子写、size/ACL、S3 TTL。
+- **T72（F-25，P1）**：文件 `httpclient/client.go`、`config/http.go`、`config/defaults.go`、测试/文档及 `scaffold/templates/examples/storage_http.go.tmpl`；依赖 T31；验收 `go test ./httpclient ./config ./scaffold -count=1` 与 `go test -race ./httpclient -count=1`；回归超大响应、配置校验、可信 URL 边界警示。
+- **T73（F-03b，P1）**：文件 `bootstrap/bootstrap.go`、`logger/logger.go`、`tracing/tracing.go`、`database/model.go`、`config/config.go` 及测试/文档；依赖 T46、T47、T48、T49；验收 `go test ./bootstrap ./tracing ./logger ./database ./config -count=1` 与 `go test -race ./bootstrap ./logger ./tracing ./config -count=1`；回归所有权回滚、tracing/logger、雪花节点、`.env` 和 activeApp。
+- **T74（F-14b，P2）**：文件 `queue/drivers.go`、`nsq.go`、`rocketmq.go`、`bootstrap/bootstrap.go`、测试/文档及配置模板；依赖 T13、T14、T58；验收 `go test ./queue ./bootstrap -count=1`；回归凭据配对、production 警告、readyz Probe、模板/文档边界。
 
 ---
 
@@ -741,8 +897,8 @@ go build ./... && go vet ./... && go test ./... && go test -race ./...
 #    启动 serve（独立端口）验证 /healthz /api/ping /openapi.json，SIGTERM 退出 0
 
 # 3. 整改专项回归
-go test ./bootstrap ./router ./session ./middleware ./config ./queue ./auth ./sms ./notification ./websocket ./cache ./scaffold -count=1
-go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./auth ./notification ./websocket -count=1
+go test ./bootstrap ./router ./session ./middleware ./config ./queue ./auth ./sms ./notification ./websocket ./cache ./scaffold ./lock ./cron ./filesystem ./httpclient ./tracing ./database -count=1
+go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./auth ./notification ./websocket ./lock ./cron ./filesystem ./httpclient ./tracing ./database -count=1
 
 # 4. 多实例集成测试（CI 专用，Redis/DB/broker 可用时执行；不可用时必须跳过并记录原因）
 #    2+ 进程：Redis Streams 重复/stream 长度、DB queue lease、cron/session 共享 Redis、WS bus、SIGTERM drain
