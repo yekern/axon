@@ -25,6 +25,7 @@ func TestGenerate(t *testing.T) {
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore",
 		"app/providers.go", "app/middleware.go", "app/configure.go",
+		"app/console/hello.go",
 		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go",
 		"internal/handlers/home.go", "internal/handlers/ping.go",
 		"internal/services/greeter.go",
@@ -58,6 +59,8 @@ func TestGenerate(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(dir, "app/providers.go"))
 	providers := string(b)
 	for _, want := range []string{
+		`appconsole "example.com/demo/app/console"`,
+		`appconsole.NewHello()`,
 		`approutes "example.com/demo/app/routes"`,
 		`_ "example.com/demo/database/factories"`,
 		`_ "example.com/demo/database/seeders"`,
@@ -83,6 +86,15 @@ func TestGenerate(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/web.go"))
 	if !strings.Contains(string(b), `handlers.NewHomeHandler()`) || !strings.Contains(string(b), `r.GET("/", home.Index)`) {
 		t.Errorf("web.go missing home route:\n%s", b)
+	}
+
+	// Starter console command registers on the root command with lazy boot.
+	b, _ = os.ReadFile(filepath.Join(dir, "app/console/hello.go"))
+	consoleCmd := string(b)
+	for _, want := range []string{"package console", "func NewHello()", "Register(root *cobra.Command, boot func() (*axon.Application, error)) error", "boot()"} {
+		if !strings.Contains(consoleCmd, want) {
+			t.Errorf("hello command missing %q:\n%s", want, consoleCmd)
+		}
 	}
 
 	// Starter handlers/service compile as a coherent example.

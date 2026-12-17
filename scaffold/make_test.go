@@ -156,6 +156,28 @@ func TestMakeMigration(t *testing.T) {
 	}
 }
 
+func TestMakeCommand(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "command", "Backup", ""); err != nil {
+		t.Fatalf("Make command: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "app/console/backup.go"))
+	if err != nil {
+		t.Fatalf("command file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package console",
+		"func NewBackup() *BackupCommand",
+		"Register(root *cobra.Command, boot func() (*axon.Application, error)) error",
+		"boot()",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("command file missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestMakeProvider(t *testing.T) {
 	dir := projectDir(t)
 	if err := Make(dir, "provider", "User", ""); err != nil {
