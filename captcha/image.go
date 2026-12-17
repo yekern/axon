@@ -14,7 +14,7 @@ import (
 )
 
 // imageKeyPrefix namespaces image captcha answers in the shared cache.
-const imageKeyPrefix = "captcha:image:"
+const imageKeyPrefix = cache.KeyPrefixCaptchaImage
 
 // imageCaptcha implements image mode with base64Captcha and a cache-backed
 // store so the challenge lives in whatever backend [cache] selects.

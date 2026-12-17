@@ -14,6 +14,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	axhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/logger"
@@ -229,7 +230,7 @@ func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error)
 	return true, 0, nil
 }
 
-const rateLimitKeyPrefix = "axon:ratelimit:"
+const rateLimitKeyPrefix = cache.KeyPrefixRateLimit
 
 // remoteHost returns the host portion of a TCP remote address.
 func remoteHost(remoteAddr string) string {

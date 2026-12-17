@@ -25,7 +25,7 @@ import (
 )
 
 // behaviorKeyPrefix namespaces behavior captcha challenges in the shared cache.
-const behaviorKeyPrefix = "captcha:behavior:"
+const behaviorKeyPrefix = cache.KeyPrefixCaptchaBehavior
 
 // behaviorAnswer is the server-side challenge record stored in the cache.
 // Only the fields relevant to the configured behavior type are set.

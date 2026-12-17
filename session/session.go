@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	sessionKeyPrefix   = "session:"
+	sessionKeyPrefix   = cache.KeyPrefixSession
 	sessionIDBytes     = 32
 	sessionInstanceKey = "axon:session:current"
 )

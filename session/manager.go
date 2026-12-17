@@ -21,7 +21,7 @@ const (
 	defaultCookieName = "axon_session"
 	defaultCookiePath = "/"
 
-	sessionLockPrefix = "session:lock:"
+	sessionLockPrefix = cache.KeyPrefixSessionLock
 	sessionLockTTL    = 30 * time.Second
 	sessionLockWait   = 5 * time.Second
 )

@@ -339,7 +339,7 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 			}
 		}
 	}
-	dedupKey := func(ch string) string { return "axon:notification:delivered:" + env.ID + ":" + ch }
+	dedupKey := func(ch string) string { return cache.KeyPrefixNotification + "delivered:" + env.ID + ":" + ch }
 	if n.dedup != nil && env.ID != "" {
 		for _, raw := range uniqueChannels(env.ChannelList) {
 			ch := normalizeChannel(raw)

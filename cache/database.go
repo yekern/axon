@@ -276,7 +276,13 @@ func (c *databaseCache) Clear(ctx context.Context) error {
 		return err
 	}
 	ctx = normalizeCtx(ctx)
-	if err := c.db.WithContext(ctx).Table(c.table).Where("1 = 1").Delete(&cacheEntry{}).Error; err != nil {
+	q := c.db.WithContext(ctx).Table(c.table)
+	for _, prefix := range ReservedKeyPrefixes() {
+		// Keep framework runtime state (locks/session/refresh/permission/
+		// captcha/notification/rate-limit namespaces) during Clear.
+		q = q.Where("substr(cache_key, 1, ?) <> ?", utf8.RuneCountInString(prefix), prefix)
+	}
+	if err := q.Delete(&cacheEntry{}).Error; err != nil {
 		return fmt.Errorf("cache: database Clear: %w", err)
 	}
 	return nil

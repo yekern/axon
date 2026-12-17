@@ -26,7 +26,7 @@ const ownerBytes = 16
 
 // lockKeyPrefix namespaces lock keys inside the shared cache keyspace so an
 // ordinary cache key with the same name cannot overwrite or clear a held lock.
-const lockKeyPrefix = "axon:lock:"
+const lockKeyPrefix = cache.KeyPrefixLock
 
 // Lock is a named mutual-exclusion primitive with a TTL. A fresh owner token
 // is generated for every successful Acquire and Renew/Release are bound to

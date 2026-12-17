@@ -640,11 +640,11 @@
 
 - **来源**：F-23、P-7（`Clear` 可能删除锁键；组件前缀混杂；memory/ristretto 返回可变引用）
 - **行为**：定义并保护锁/session 等保留键前缀，`Clear` 不删除锁和运行期安全键；统一关键 key 命名空间常量；对 memory/ristretto 的 `Get` 返回值提供一致副本或明确不可变契约测试；不改变 CacheInterface 的公开签名（接口错误返回改造留未来版本）。
-- **文件**：`cache/cache.go`、`cache/redis.go`、`cache/memory.go`、`cache/ristretto.go`、`cache/database.go`、`cache/cache_test.go`、`cache/review_test.go`（新增）、`docs/manual/cache-redis-lock.md`
+- **文件**：`cache/cache.go`、`cache/redis.go`、`cache/memory.go`、`cache/ristretto.go`、`cache/database.go`、`cache/review_test.go`（新增）、`lock/lock.go`、`session/session.go`、`session/manager.go`、`auth/jwt.go`、`auth/authorizer.go`、`captcha/image.go`、`captcha/behavior.go`、`notification/notification.go`、`middleware/ratelimit.go`、`docs/manual/cache-redis-lock.md`、`docs/architecture/cache.md`
 - **依赖**：T3、T25
 - **验收线**：`go test ./cache ./lock ./session` 全绿；`Clear` 后持有的 lock/session 锁键仍存在且可释放；memory/ristretto 的 map/slice 修改不污染缓存值或按契约明确失败；键命名空间测试通过。
 - **回归测试**：新增 Clear 保留前缀、lock key 保护、跨后端值拷贝语义、命名空间一致性测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T64 WebSocket Origin、连接生命周期与 bus 边界（建议修复 · P2）
 

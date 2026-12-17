@@ -72,7 +72,10 @@ func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {
 		}
 		c.mu.Unlock()
 	}
-	return v, ok
+	if ok {
+		return cloneCacheValue(v), true
+	}
+	return nil, false
 }
 
 func (c *ristrettoCache) recordKeyLocked(key string, ttl time.Duration) {
@@ -101,6 +104,7 @@ func (c *ristrettoCache) pruneLocked(now time.Time) {
 }
 
 func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
+	value = cloneCacheValue(value)
 	ttl = c.normalizeTTL(ttl)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -138,8 +142,9 @@ func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool)
 		c.client.Del(key)
 		c.client.Wait()
 		delete(c.keys, key)
+		return cloneCacheValue(v), true
 	}
-	return v, ok
+	return nil, false
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------
@@ -237,8 +242,14 @@ func (c *ristrettoCache) DeleteByPrefix(_ context.Context, prefix string) error 
 func (c *ristrettoCache) Clear(_ context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.client.Clear()
-	c.keys = make(map[string]time.Time)
+	for key := range c.keys {
+		if IsReservedKey(key) {
+			continue
+		}
+		c.client.Del(key)
+		delete(c.keys, key)
+	}
+	c.client.Wait()
 	return nil
 }
 

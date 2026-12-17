@@ -193,7 +193,18 @@ func escapeGlob(s string) string {
 }
 
 func (c *redisCache) Clear(ctx context.Context) error {
-	return c.DeleteByPrefix(ctx, "")
+	prefix := c.key("")
+	iter := c.client.Scan(ctx, 0, escapeGlob(prefix)+"*", 0).Iterator()
+	for key := range iter.Vals(ctx) {
+		logical := strings.TrimPrefix(key, prefix)
+		if IsReservedKey(logical) {
+			continue
+		}
+		if err := c.client.Del(ctx, key).Err(); err != nil {
+			return err
+		}
+	}
+	return iter.Err()
 }
 
 // encode gob-encodes a cache value. Primitives, slices of primitives, time.Time,

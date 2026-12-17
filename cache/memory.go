@@ -57,7 +57,7 @@ func (c *memoryCache) Get(_ context.Context, key string) (any, bool) {
 		delete(c.items, key)
 		return nil, false
 	}
-	return it.value, true
+	return cloneCacheValue(it.value), true
 }
 
 // sweepThreshold bounds map growth: when the map exceeds this many entries,
@@ -67,6 +67,7 @@ func (c *memoryCache) Get(_ context.Context, key string) (any, bool) {
 const sweepThreshold = 10000
 
 func (c *memoryCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
+	value = cloneCacheValue(value)
 	if ttl == 0 {
 		ttl = c.ttl
 	}
@@ -115,7 +116,7 @@ func (c *memoryCache) GetAndDelete(_ context.Context, key string) (any, bool) {
 	if !it.expire.IsZero() && time.Now().After(it.expire) {
 		return nil, false
 	}
-	return it.value, true
+	return cloneCacheValue(it.value), true
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------
@@ -204,7 +205,11 @@ func (c *memoryCache) DeleteByPrefix(_ context.Context, prefix string) error {
 
 func (c *memoryCache) Clear(_ context.Context) error {
 	c.mu.Lock()
-	c.items = make(map[string]memoryItem)
+	for key := range c.items {
+		if !IsReservedKey(key) {
+			delete(c.items, key)
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }

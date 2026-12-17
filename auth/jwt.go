@@ -27,7 +27,7 @@ const (
 
 // refreshKeyPrefix namespaces refresh tokens by guard/user/family so RevokeAll
 // can delete every family for a user and reuse detection can delete one family.
-const refreshKeyPrefix = "axon:refresh:"
+const refreshKeyPrefix = cache.KeyPrefixRefresh
 
 // JWTManager signs and validates HS-family JWTs (algorithm whitelist) and
 // manages refresh tokens in the shared cache (auth.md §3–4).

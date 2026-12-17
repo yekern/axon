@@ -86,7 +86,7 @@ func (a *RBACAuthorizer) InvalidateUser(tenantID, userID string) error {
 	}
 	// Key layout puts the encoded user last-prefix before the guard, so a
 	// prefix delete invalidates every guard's cached permissions for the user.
-	prefix := fmt.Sprintf("perm:%s:v%d:%s:", encodeComponent(tenantID), a.version, encodeComponent(userID))
+	prefix := fmt.Sprintf(cache.KeyPrefixPermission+"%s:v%d:%s:", encodeComponent(tenantID), a.version, encodeComponent(userID))
 	return a.cache.DeleteByPrefix(context.Background(), prefix)
 }
 
@@ -95,7 +95,7 @@ func permKey(tenantID, guard string, version int, userID string) string {
 	// identities' cached permission entries. The guard namespaces independent
 	// account systems so two guards with the same numeric user ID never share
 	// cached permissions.
-	return fmt.Sprintf("perm:%s:v%d:%s:%s", encodeComponent(tenantID), version, encodeComponent(userID), encodeComponent(guard))
+	return fmt.Sprintf(cache.KeyPrefixPermission+"%s:v%d:%s:%s", encodeComponent(tenantID), version, encodeComponent(userID), encodeComponent(guard))
 }
 
 func (a *RBACAuthorizer) permissions(id *support.Identity) []string {

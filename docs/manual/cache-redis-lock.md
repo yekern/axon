@@ -53,7 +53,8 @@ v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
 ```
 
 - 自定义复杂类型存入 redis/database 前需在业务初始化时 `gob.Register(MyStruct{})`。
-- `redis`/`database` 后端 `Get` 返回反序列化副本;`memory`/`ristretto` 返回存储值的引用,修改 map/slice 会影响缓存内容且可能产生并发读写竞争——请把缓存值视为只读,更新时整体 `Set` 新值。
+- `redis`/`database` 后端 `Get` 返回 gob 反序列化副本;`memory`/`ristretto` 在 `Set` 与 `Get`/`GetAndDelete` 时对 map、slice、数组、指针和导出字段 struct 做复制，修改原值或返回的 map/slice 不会污染缓存内容。含未导出字段的 struct（如 `time.Time`）按不可变值/引用处理，调用方仍不应并发修改缓存中的可变对象；更新时整体 `Set` 新值。
+- **键命名空间与 Clear 保护**:框架内部使用统一常量（`cache.KeyPrefixLock`=`axon:lock:`、`KeyPrefixSession`=`session:`、`KeyPrefixSessionLock`=`session:lock:`、`KeyPrefixRefresh`=`axon:refresh:`、`KeyPrefixPermission`=`perm:`、`KeyPrefixCaptcha`=`captcha:`、`KeyPrefixNotification`=`axon:notification:`、`KeyPrefixRateLimit`=`axon:ratelimit:`）。`Clear` 会跳过 `cache.ReservedKeyPrefixes()` 中的保留前缀：锁、session 数据/锁、refresh token、权限缓存、验证码、通知去重和限流键不会被清空，普通业务键照常删除；`Delete`/`DeleteByPrefix` 仍按显式键操作，业务不要占用这些保留前缀。
 
 ## 3. 分布式锁
 
