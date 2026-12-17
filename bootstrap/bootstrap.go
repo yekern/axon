@@ -397,7 +397,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	sessionMgr := session.New(c, cfg.Session)
 	app.SetSession(sessionMgr)
 	if r := app.Router(); r != nil {
+		// Fixed middleware order (middleware.md §1): Session (#7) before CSRF (#8).
 		r.Use(middleware.Session(sessionMgr))
+		r.Use(middleware.CSRF(cfg.Csrf))
 	}
 
 	// cron scheduler (started by the serve command; lock uses the cache

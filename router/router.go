@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yekern/axon/i18n"
+	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
 )
@@ -240,6 +241,13 @@ func (r *Router) add(method, path string, h HandlerFunc, groupMW []MiddlewareFun
 // mountContext → global → (group+route) middleware → auth → perm → handler.
 func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 	chain := []gin.HandlerFunc{r.mountContext()}
+	if route.noCSRF {
+		// Mark the request before global middleware runs so CSRF middleware can
+		// honor Route.NoCSRF() opt-outs (core-architecture §4.3).
+		chain = append(chain, func(c *gin.Context) {
+			c.Set(string(support.NoCSRFKey), true)
+		})
+	}
 	chain = append(chain, r.wrapMW(r.global...)...)
 	chain = append(chain, r.wrapMW(route.middleware...)...)
 	if route.auth != AuthNone && r.authFactory != nil {

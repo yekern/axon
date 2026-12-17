@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -157,6 +158,16 @@ func Random(n int) (string, error) {
 // Random returns n random bytes base64url-encoded (tokens/ids).
 func (c *Cipher) Random(n int) (string, error) {
 	return Random(n)
+}
+
+// RandomHex returns n random bytes hex-encoded (2n hex characters), used for
+// CSRF tokens and other hex identifiers.
+func RandomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // RandomBytes returns n cryptographically random bytes.
