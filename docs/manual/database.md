@@ -32,7 +32,7 @@ log_level = "warn"             # 覆盖 [log] gorm_level
 ```
 
 - 多数据源:定义 `[database.connections.reporting]` 等额外连接;`app.DB("reporting")` 获取。
-- `app.env=production` 时禁止启动时 `AutoMigrate`,只允许版本化 `migrate` 命令。
+- `app.env=production` 时禁止启动时 `AutoMigrate`,只允许版本化 `migrate` 命令。`database.AutoMigrate(db, ...)` 优先使用该连接绑定的 `database.Scope.Env`(由 `bootstrap`/`Manager.SetScope`/`ApplyScope` 应用),无 scope 时回退进程级 `database.CurrentEnv` 兼容值;不同 Application scope 的 env 互不覆盖。
 - 密码等敏感值会经 logger `Mask` 脱敏;不要在业务日志里打印完整 DSN。
 
 ## 2. 模型

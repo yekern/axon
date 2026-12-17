@@ -17,6 +17,7 @@ lock_ttl = 60              # 秒;leader 租约/故障接管窗口(启用共享�
 - `lock_ttl > 0` 且启用时,每个任务持有跨周期的 leader 租约(`cron:lock:<name>`),只有 leader 实例执行;短任务不会在 release 后被另一实例因调度/时钟偏移重复执行;租约每 `lock_ttl/3` 续期且单次续期/释放有界,持有者崩溃后最多 `lock_ttl` 过期由其它实例接管;续租返回失权或错误持续达到 `lock_ttl` 时标记 lost、当前 job ctx 会被取消并跳过错误释放。`cache` 后端必须实现 `AtomicLockStore`(内置后端都实现),跨实例要求 `redis`/`database`;`memory`/`ristretto` 在 local/dev 下仅单实例互斥并输出告警,production 启动会直接拒绝;`Add` 也会在后端不支持原子锁时返回错误。
 - 两台机器部署要求:`app.env=production`、`[cache] driver=redis`(或 database,共享同一后端)且 `[cron] enabled=true`、`lock_ttl>0`;生成项目默认 `cache.driver=memory` 仅适合单机,生产多实例启动会因该组合报错。
 - scheduler 在 `serve` 启动时 `Start()`,优雅关闭时 `Stop()`(取消运行中 job ctx/等待完成并释放 leader 租约)。
+- **时区继承(T88)**:bootstrap 通过 `cron.NewWithLocation(..., app.Location())` 构造调度器;`cron.timezone` 非空时优先使用该 IANA 时区,为空时继承所属 Application 的 `app.timezone`(`app.Location()`),不再依赖进程全局 `time.Local`。直接调用旧 `cron.New` 且不传 location 时仍保留 `time.Local` 兼容回退;`Scheduler.Location()` 可查询生效时区。显式 `cron.timezone` 非法会在配置校验/构造阶段告警并保留 fallback location。
 
 ## 2. 注册任务
 

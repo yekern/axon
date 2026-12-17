@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T87 已完成;阶段 6 后续演进任务全部完成。阶段 7 后续治理规划(T88-T95)已排期,待按优先级实施。
+> 当前进度:T44-T88 已完成;阶段 6 全部完成,阶段 7 后续治理规划(T89-T95)待按优先级实施。
 
 ### 任务分类总览
 
@@ -1074,7 +1074,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`cron/{scheduler.go,scheduler_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`database/{migrate.go,scope.go,env.go,manager.go}`、`util/{datetime.go,datetime_test.go}`、`docs/manual/{cron.md,database.md}`、`docs/architecture/{cron.md,database.md,core-architecture.md}`
 - **依赖**:T80
 - **验收线**:`go test ./cron ./database ./bootstrap ./util -count=1` 与 `go test -race ./cron ./database ./bootstrap -count=1` 全绿;两个 Application 不同 `app.timezone` 下 cron 空时区按各自 location 调度、DB AutoMigrate/env 校验按各自 scope 工作,不依赖全局 `time.Local`;旧单应用/显式 `cron.timezone` 行为兼容。
-- **回归测试**:cron 空/显式/非法时区、多应用时区交替、DB scope env/migrate guard、`util` location 默认与显式传入、失败回滚不污染其他应用;**状态**:未开始
+- **回归测试**:cron 空/显式/非法时区、多应用时区交替、DB scope env/migrate guard、`util` location 默认与显式传入、失败回滚不污染其他应用;**状态**:已实现
 
 ### T89 `crypt.Encrypted` 与 DB/App cipher 作用域绑定（P1/P2）
 

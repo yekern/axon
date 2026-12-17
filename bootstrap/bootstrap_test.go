@@ -1339,6 +1339,10 @@ func TestTwoApplicationsScopedStateIsolation(t *testing.T) {
 	if appA.Location().String() != "UTC" || appB.Location().String() != "Asia/Shanghai" {
 		t.Fatalf("location isolation: A=%s B=%s", appA.Location(), appB.Location())
 	}
+	if appA.Cron() == nil || appB.Cron() == nil ||
+		appA.Cron().Location().String() != "UTC" || appB.Cron().Location().String() != "Asia/Shanghai" {
+		t.Fatalf("cron location isolation: A=%v B=%v", appA.Cron().Location(), appB.Cron().Location())
+	}
 	if appA.SnowflakeNode() != 11 || appB.SnowflakeNode() != 22 {
 		t.Fatalf("node isolation: A=%d B=%d", appA.SnowflakeNode(), appB.SnowflakeNode())
 	}

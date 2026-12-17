@@ -677,7 +677,7 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 	app.SetEventDispatcher(dispatcher)
 	app.OnClose(dispatcher.Close)
 
-	scheduler := cron.New(cfg.Cron, app.Logger(), memCache)
+	scheduler := cron.NewWithLocation(cfg.Cron, app.Logger(), memCache, app.Location())
 	app.SetCron(scheduler)
 	app.OnClose(scheduler.Stop)
 	return nil
@@ -1001,7 +1001,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 				zap.String("cache.driver", cfg.Cache.Driver))
 		}
 	}
-	scheduler := cron.New(cfg.Cron, app.Logger(), c)
+	scheduler := cron.NewWithLocation(cfg.Cron, app.Logger(), c, app.Location())
 	app.SetCron(scheduler)
 	app.OnClose(func() {
 		if s := app.Cron(); s != nil && s != scheduler {

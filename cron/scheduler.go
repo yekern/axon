@@ -57,6 +57,7 @@ type Scheduler struct {
 	cfg       config.CronConfig
 	logger    *zap.Logger
 	cron      *robfig.Cron
+	location  *time.Location
 	lockCache cache.CacheInterface
 	lockTTL   time.Duration
 
@@ -127,21 +128,30 @@ func (l *jobLease) shutdown(s *Scheduler, name string) {
 	})
 }
 
-// New builds a scheduler from cfg. A nil logger becomes a no-op logger. The
-// cache backs the distributed lock when lock_ttl > 0; backends without
-// cache.AtomicLockStore support make Add fail while locks are enabled. An
-// empty timezone follows the process timezone (app.timezone, applied by
-// bootstrap).
+// New builds a scheduler from cfg using the process timezone as the fallback
+// when cron.timezone is empty. Prefer NewWithLocation when an Application
+// location is available.
 func New(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface) *Scheduler {
+	return NewWithLocation(cfg, logger, store, nil)
+}
+
+// NewWithLocation builds a scheduler from cfg. A non-empty cron.timezone always
+// wins; an empty cron.timezone inherits fallbackLoc (bootstrap passes
+// Application.Location()), and nil fallbackLoc preserves the legacy
+// time.Local compatibility behavior. A nil logger becomes a no-op logger.
+func NewWithLocation(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface, fallbackLoc *time.Location) *Scheduler {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	loc := time.Local
+	loc := fallbackLoc
+	if loc == nil {
+		loc = time.Local
+	}
 	if cfg.Timezone != "" {
 		l, err := time.LoadLocation(cfg.Timezone)
 		if err != nil {
-			logger.Warn("cron: invalid timezone, using local time",
-				zap.String("timezone", cfg.Timezone), zap.Error(err))
+			logger.Warn("cron: invalid timezone, using fallback location",
+				zap.String("timezone", cfg.Timezone), zap.String("fallback", loc.String()), zap.Error(err))
 		} else {
 			loc = l
 		}
@@ -151,8 +161,9 @@ func New(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface) 
 	parser := robfig.NewParser(robfig.SecondOptional | robfig.Minute | robfig.Hour |
 		robfig.Dom | robfig.Month | robfig.Dow | robfig.Descriptor)
 	s := &Scheduler{
-		cfg:    cfg,
-		logger: logger,
+		cfg:      cfg,
+		logger:   logger,
+		location: loc,
 		cron: robfig.New(
 			robfig.WithLocation(loc),
 			robfig.WithParser(parser),
@@ -171,6 +182,15 @@ func New(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface) 
 		}
 	}
 	return s
+}
+
+// Location returns the effective scheduling location (cron.timezone when set,
+// otherwise the Application/process fallback).
+func (s *Scheduler) Location() *time.Location {
+	if s == nil || s.location == nil {
+		return time.Local
+	}
+	return s.location
 }
 
 // SetCache replaces the lock backend when the new store supports atomic locks.

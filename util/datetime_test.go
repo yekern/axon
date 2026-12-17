@@ -88,3 +88,32 @@ func TestUnixHelpers(t *testing.T) {
 		t.Fatalf("UnixMilliToTime = %v", got)
 	}
 }
+
+func TestLocationOrDefaultAndExplicitApplicationTimezone(t *testing.T) {
+	oldLocal := time.Local
+	t.Cleanup(func() { time.Local = oldLocal })
+	time.Local = time.FixedZone("LocalShim", -7*3600)
+
+	if LocationOrDefault(nil) != time.Local {
+		t.Fatal("nil location should preserve time.Local compatibility shim")
+	}
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if LocationOrDefault(shanghai) != shanghai {
+		t.Fatal("explicit location was not returned")
+	}
+	utcParsed, err := ParseDate("2024-01-01", time.UTC)
+	if err != nil || utcParsed.Location() != time.UTC {
+		t.Fatalf("ParseDate UTC = %v, %v", utcParsed, err)
+	}
+	shParsed, err := ParseDateTime("2024-01-01 08:30:00", shanghai)
+	if err != nil || shParsed.Location() != shanghai || shParsed.Hour() != 8 {
+		t.Fatalf("ParseDateTime Asia/Shanghai = %v, %v", shParsed, err)
+	}
+	defaultParsed, err := ParseDate("2024-01-01", nil)
+	if err != nil || defaultParsed.Location() != time.Local {
+		t.Fatalf("nil location should follow time.Local shim: %v, %v", defaultParsed, err)
+	}
+}

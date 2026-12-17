@@ -102,9 +102,11 @@ util.FormatDateTime(t)           // "2024-03-15 13:45:56"
 util.Format(t, time.RFC3339)     // 自定义布局；空 layout 默认 DateTimeLayout
 util.Format(t, "")               // "2024-03-15 13:45:56"
 
-parsed, err := util.ParseDate("2024-03-15", nil)          // nil 使用 time.Local
+parsed, err := util.ParseDate("2024-03-15", nil)          // nil 使用 time.Local 兼容回退
 parsed, err = util.ParseDateTime("2024-03-15 13:45:56", time.UTC)
 parsed, err = util.ParseLayout("2024/03/15", "2006/01/02", time.UTC)
+// 多 Application/业务时区请显式传入 app.Location()(或 util.LocationOrDefault):
+parsed, err = util.ParseDate("2024-03-15", app.Location())
 
 start := util.StartOfDay(t)      // 00:00:00
 end := util.EndOfDay(t)          // 23:59:59.999999999

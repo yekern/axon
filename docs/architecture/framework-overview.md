@@ -160,7 +160,7 @@ type AppConfig struct {
     Env      string `mapstructure:"env"`      // local|dev|production
     URL      string `mapstructure:"url"`      // 对外 base URL，生成绝对/签名 URL 用（core-architecture.md §4）
     Key      string `mapstructure:"key"`      // 应用密钥（唯一必需），base64 32 字节，key:generate 生成
-    Timezone string `mapstructure:"timezone"`    // 全局时区，默认 UTC；bootstrap 设 time.Local，cron/logger 缺省跟随
+    Timezone string `mapstructure:"timezone"`    // 全局时区，默认 UTC；保存到 Application.Location()，cron 空时区缺省继承，DB scope/NowFunc 使用
     IDStrategy string `mapstructure:"id_strategy"` // snowflake|auto（database.Model 主键策略，默认 snowflake；uuid 用 UUIDModel）
     SnowflakeNode int64 `mapstructure:"snowflake_node"` // 雪花节点号 0..1023（默认 1；多实例必须各自不同）
 }
@@ -259,7 +259,7 @@ name = "myapp"
 env = "production"
 url = "https://api.example.com"   # 对外 base URL，绝对/签名 URL 用
 key = "base64:..."      # key:generate 生成，勿硬编码；生产用 AXON_APP_KEY
-timezone = "UTC"        # 全局时区，bootstrap 设 time.Local
+timezone = "UTC"        # 全局时区，保存到 Application.Location()(不再修改全局 time.Local)
 id_strategy = "snowflake"  # snowflake | auto（Model 基类主键策略）
 snowflake_node = 1         # 雪花节点号 0..1023；多实例部署每个实例必须不同
 

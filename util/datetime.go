@@ -33,21 +33,31 @@ func Format(t time.Time, layout string) string {
 	return t.Format(layout)
 }
 
-// ParseDate parses YYYY-MM-DD in loc (nil uses time.Local).
+// LocationOrDefault returns loc when non-nil, otherwise time.Local. Application
+// code should pass app.Location() explicitly for Application-scoped timezone;
+// nil remains a compatibility shim for process-local callers.
+func LocationOrDefault(loc *time.Location) *time.Location {
+	if loc == nil {
+		return time.Local
+	}
+	return loc
+}
+
+// ParseDate parses YYYY-MM-DD in loc (nil uses time.Local compatibility shim;
+// pass app.Location() for Application-scoped timezone).
 func ParseDate(value string, loc *time.Location) (time.Time, error) {
 	return ParseLayout(strings.TrimSpace(value), DateLayout, loc)
 }
 
-// ParseDateTime parses YYYY-MM-DD HH:mm:ss in loc (nil uses time.Local).
+// ParseDateTime parses YYYY-MM-DD HH:mm:ss in loc (nil uses time.Local
+// compatibility shim; pass app.Location() for Application-scoped timezone).
 func ParseDateTime(value string, loc *time.Location) (time.Time, error) {
 	return ParseLayout(strings.TrimSpace(value), DateTimeLayout, loc)
 }
 
 // ParseLayout parses value using layout in loc (nil uses time.Local).
 func ParseLayout(value, layout string, loc *time.Location) (time.Time, error) {
-	if loc == nil {
-		loc = time.Local
-	}
+	loc = LocationOrDefault(loc)
 	t, err := time.ParseInLocation(layout, value, loc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("util: parse time %q with layout %q: %w", value, layout, err)

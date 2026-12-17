@@ -18,7 +18,14 @@ import (
 // AutoMigrate is the development fast-path: gorm AutoMigrate creates tables
 // from model structs. Production uses migrations only (database.md §4).
 func AutoMigrate(db *gorm.DB, models ...any) error {
-	if CurrentEnv() == "production" {
+	if db == nil {
+		return errors.New("database: nil AutoMigrate db")
+	}
+	env := CurrentEnv()
+	if scope, ok := ScopeForDB(db); ok && scope.Env != "" {
+		env = scope.Env
+	}
+	if env == "production" {
 		return errors.New("database: AutoMigrate is disabled in production; use versioned migrations")
 	}
 	return db.AutoMigrate(models...)
