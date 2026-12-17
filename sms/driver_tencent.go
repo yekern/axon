@@ -2,6 +2,9 @@
 
 package sms
 
-func TencentDriver() Driver { return tencentDriver{} }
+import "github.com/yekern/axon/sms/drivers"
+
+// TencentDriver returns the built-in Tencent SMS driver for explicit registration.
+func TencentDriver() Driver { return drivers.TencentDriver() }
 
 func init() { registerBuiltin(TencentDriver()) }

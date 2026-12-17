@@ -1,6 +1,6 @@
 //go:build !axon_core && !axon_no_sms_aliyun && !axon_no_sms_tencent && !axon_no_sms_huawei
 
-package sms
+package drivers
 
 import (
 	"context"

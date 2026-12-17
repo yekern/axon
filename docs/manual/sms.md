@@ -1,7 +1,7 @@
 # 短信(sms)
 
 > 状态:已确认|日期:2026-12-17
-> 关联代码:`sms/`、`config/message.go`、`app_sms.go`
+> 关联代码:`sms/{sms.go,helpers.go,driver_*.go,log.go}`、`sms/driver/*`、`sms/drivers/*`、`sms/internal/smsutil/*`、`config/message.go`、`app_sms.go`
 > 契约:[sms.md](../architecture/sms.md)
 > 取代:无|被取代:无
 
@@ -43,6 +43,8 @@ _ = res // *sms.SendResult:Success 数量、BizID、厂商原始信息等
 - 手机号为空返回 `sms: no recipient phones`;多个手机号一次请求由各驱动批量发送。
 - 结果契约:全成功 `(res, nil)`;部分号码失败返回 `(res, *sms.PartialError)`(可用 `errors.As` 识别,`res.Failures` 含失败 `Phone/Code/Message`);全部失败返回 `(res, *sms.AllFailedError)`;SDK/网络错误返回 `(nil, error)`。阿里云同步批量 API 无逐号码状态,`Code=OK` 按整批接受,非 `OK` 按全部失败并填 `Failures`。
 - 自定义厂商通过 `bootstrap.Options.SmsDrivers` 注入(实现 `sms.Driver`: `Name() string` + `Open(cfg *config.SmsConfig) (Sender, error)`);自定义 `Send` 在部分失败时应返回 `*sms.PartialError`。
+
+- **可选云驱动边界（T120）**：aliyun/tencent/huawei 实现位于 `sms/drivers` 子包,公开契约在 `sms/driver`,共享参数/结果 helper 在 `sms/internal/smsutil`;默认完整构建自动注册全部驱动,细粒度标签 `axon_sms_aliyun/axon_sms_tencent/axon_sms_huawei` 或 `axon_no_sms_*` 可按需编译;`sms.AliyunDriver()` 等显式构造器与 `bootstrap.Options.SmsDrivers` 注入兼容,`log` production 拒绝与凭据校验行为不变。
 
 ## 3. 示例与验证
 

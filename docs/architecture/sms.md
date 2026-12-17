@@ -1,7 +1,7 @@
 # 短信（sms）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`sms/`
+> 关联代码：`sms/{sms.go,helpers.go,drivers_core.go,driver_*.go,log.go}`、`sms/driver/*`、`sms/drivers/*`、`sms/internal/smsutil/*`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -69,6 +69,8 @@ func New(cfg *config.SmsConfig, drivers ...Driver) (Sender, error) // 按 [sms] 
 - **参数归一**：`Params`（顺序）与 `ParamsMap`（键值）二选一，驱动按厂商要求转成对应模板变量格式。
 - **统一结果/错误契约**：全成功返回 `(res, nil)`；部分收件人失败返回 `(res, *PartialError)`（`res.Success>0 && res.Fail>0`，`res.Failures` 含逐号码 `Phone/Code/Message`）；全部失败或厂商整批拒绝返回 `(res, *AllFailedError)`；网络/SDK 错误返回 `(nil, error)`。调用方用 `errors.As` 识别 typed error。
 - **厂商差异**：腾讯 `SendStatusSet` 与华为 `Result` 提供逐号码同步状态，驱动填充 `Failures`；阿里云同步 `SendSms` 只返回整批 `Code/BizId`（逐号码结果需 `QuerySendDetails` 异步查询），因此 `Code=OK` 视为整批接受，非 `OK` 视为全部失败并填充 `Failures`/`Fail=len(Phones)`。异步送达回执仍由各厂商回调推送，不在 `Send` 内。
+
+- **可选云驱动子包（T120）**：`sms/driver` 是公开叶子 contract(Sender/SendRequest/SendResult/失败错误/Driver);阿里云/腾讯云/华为云实现迁入 `sms/drivers`(各自细粒度 build tags、显式构造器),共享 Params/ParamsMap 校验、参数归一、结果聚合与错误构造在 `sms/internal/smsutil`;public `sms` 保留 `Sender/SendRequest/SendResult/PartialError/AllFailedError/Driver/New/CheckProduction` 别名与注册 wrapper;log 留核心包,driver 不反向 import public sms。
 
 ## 3. 配置
 

@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_sms_aliyun) || axon_sms_aliyun
 
-package sms
+package drivers
 
 import (
 	"context"

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T119 已完成,T120-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T120 已完成,T121-T122 待实施。
 
 ### 任务分类总览
 
@@ -1397,7 +1397,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`sms/{sms.go,drivers*.go,aliyun.go,tencent.go,huawei.go,*_test.go}`、`sms/driver/*`、`sms/drivers/*`、`docs/architecture/sms.md`、`docs/manual/sms.md`
 - **依赖**：T108
 - **验收线**：`go test ./sms ./bootstrap -count=1` 与 `-race` 全绿；`go test -tags axon_core ./sms`、full/selected/no-driver 构建通过；log 核心与云 driver、生产校验、build tag 注册不回归。
-- **回归测试**：log/云 driver 构造与发送 mock、Params/ParamsMap 校验、凭据/生产保护、build tag 矩阵、默认注册与显式注入；**状态**:未开始
+- **回归测试**:log/云 driver 构造与发送 mock、Params/ParamsMap 校验、凭据/生产保护、build tag 矩阵、默认注册与显式注入;**状态**:已实现
 
 ### T121 `cache` 高 fan-in facade 内部实现整理（P3）
 - **来源**：`cache` 1841 行/8 文件，约 96 个导出函数；高 fan-in(11) 且 `cache/database.go` 460 行、多种 backend/选项/fetch 语义集中在公开包中。

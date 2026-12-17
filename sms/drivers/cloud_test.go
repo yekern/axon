@@ -1,11 +1,12 @@
 //go:build !axon_core && !axon_no_sms_aliyun && !axon_no_sms_tencent && !axon_no_sms_huawei
 
-package sms
+package drivers
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -434,5 +435,20 @@ func TestHuawei(t *testing.T) {
 	}
 	if got := opened.(*huaweiSender).defaultSign; got != "" {
 		t.Fatalf("defaultSign = %q, want empty (SignID is not a signature name)", got)
+	}
+}
+
+// New is a drivers-package test helper mapping cloud SMS configs without
+// importing the public sms facade.
+func New(cfg *config.SmsConfig) (Sender, error) {
+	switch cfg.Driver {
+	case "aliyun":
+		return aliyunDriver{}.Open(cfg)
+	case "tencent":
+		return tencentDriver{}.Open(cfg)
+	case "huawei":
+		return huaweiDriver{}.Open(cfg)
+	default:
+		return nil, fmt.Errorf("sms: unsupported test driver %q", cfg.Driver)
 	}
 }

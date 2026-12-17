@@ -2,6 +2,9 @@
 
 package sms
 
-func AliyunDriver() Driver { return aliyunDriver{} }
+import "github.com/yekern/axon/sms/drivers"
+
+// AliyunDriver returns the built-in Aliyun SMS driver for explicit registration.
+func AliyunDriver() Driver { return drivers.AliyunDriver() }
 
 func init() { registerBuiltin(AliyunDriver()) }

@@ -150,7 +150,8 @@ queue/drivers/nsq.go
 
 ### 3.7 `mail` / `sms`
 
-- T119 已落地 `mail`:公开 leaf contract `mail/driver`(Mailer/Message/Attachment/Driver),可选 aliyun/tencent/sendcloud 实现迁入 `mail/drivers` 并保留细粒度 build tags/显式构造器,共享校验/头编码/地址解析在 `mail/internal/mailutil`;public `mail` 保留类型别名、`New`/`CheckProduction`/log/smtp 核心与注册 wrapper,driver 不反向 import public mail;`sms` 待 T120。
+- T119 已落地 `mail`:公开 leaf contract `mail/driver`(Mailer/Message/Attachment/Driver),可选 aliyun/tencent/sendcloud 实现迁入 `mail/drivers` 并保留细粒度 build tags/显式构造器,共享校验/头编码/地址解析在 `mail/internal/mailutil`;public `mail` 保留类型别名、`New`/`CheckProduction`/log/smtp 核心与注册 wrapper,driver 不反向 import public mail。
+- T120 已落地 `sms`:公开 leaf contract `sms/driver`(Sender/SendRequest/SendResult/PartialError/AllFailedError/Driver),可选 aliyun/tencent/huawei 实现迁入 `sms/drivers` 并保留细粒度 build tags/显式构造器,共享参数/结果 helper 在 `sms/internal/smsutil`;public `sms` 保留类型别名、`New`/`CheckProduction`/log 核心与注册 wrapper,driver 不反向 import public sms。
 - log/smtp 保留核心包；aliyun/tencent/sendcloud 与 aliyun/tencent/huawei 按 driver tag 独立编译。
 - 保留 `CheckProduction`、凭据校验、错误文案与 T90/T96 的验证边界。
 

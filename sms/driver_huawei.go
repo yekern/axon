@@ -2,6 +2,9 @@
 
 package sms
 
-func HuaweiDriver() Driver { return huaweiDriver{} }
+import "github.com/yekern/axon/sms/drivers"
+
+// HuaweiDriver returns the built-in Huawei SMS driver for explicit registration.
+func HuaweiDriver() Driver { return drivers.HuaweiDriver() }
 
 func init() { registerBuiltin(HuaweiDriver()) }
