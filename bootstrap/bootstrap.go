@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
 	"net/http"
 	"os"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	"github.com/yekern/axon/tracing"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/view"
+	"github.com/yekern/axon/vite"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -448,7 +450,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	// template context through Context.Render.
 	if cfg.View.Dir != "" {
 		if _, err := os.Stat(cfg.View.Dir); err == nil {
-			renderer, err := view.New(cfg.View.Dir, nil)
+			var viewFuncs htmltemplate.FuncMap
+			if cfg.Vite.Enabled {
+				viewFuncs = view.ViteFuncs(vite.New(cfg.Vite))
+			}
+			renderer, err := view.New(cfg.View.Dir, viewFuncs)
 			if err != nil {
 				return fmt.Errorf("bootstrap: view: %w", err)
 			}

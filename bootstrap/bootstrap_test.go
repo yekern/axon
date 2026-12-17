@@ -427,6 +427,61 @@ func TestBootstrapView(t *testing.T) {
 	})
 }
 
+func TestBootstrapViteAsset(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	viewsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(viewsDir, "page.html"), []byte(`{{define "content"}}{{asset "resources/js/app.js"}}{{end}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publicDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(publicDir, "build", ".vite"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(publicDir, "build", ".vite", "manifest.json"),
+		[]byte(`{"resources/js/app.js":{"file":"assets/app-123.js","isEntry":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.View.Dir = viewsDir
+			cfg.Vite = config.ViteConfig{Enabled: true, PublicDir: publicDir, BuildDir: "build", HotFile: "hot"}
+			return nil
+		},
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/v", func(c *router.Context) { c.Render("page", nil) })
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	do := func() string {
+		w := httptest.NewRecorder()
+		app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /v = %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if got := do(); got != `<script type="module" src="/build/assets/app-123.js"></script>` {
+		t.Fatalf("prod asset = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(publicDir, "hot"), []byte("http://localhost:5173"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hot := do()
+	if !strings.Contains(hot, `src="http://localhost:5173/@vite/client"`) ||
+		!strings.Contains(hot, `src="http://localhost:5173/resources/js/app.js"`) {
+		t.Fatalf("hot asset = %q", hot)
+	}
+	bootstrap.RunCloseHooks()
+}
+
 func TestBootstrapHealthAndReady(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)

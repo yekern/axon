@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	textparse "text/template/parse"
@@ -28,6 +29,39 @@ type Request struct {
 type entry struct {
 	tpl  *template.Template
 	name string
+}
+
+// AssetTagger is the Vite asset-pipeline surface delegated to by the asset()
+// template function when Vite is enabled (vite.md).
+type AssetTagger interface {
+	Tags(entries ...string) template.HTML
+}
+
+// ViteFuncs returns the template funcs map that makes asset() delegate to
+// tagger (a *vite.Vite when enabled). A nil tagger yields nil so view.New
+// keeps the static-path default.
+func ViteFuncs(tagger AssetTagger) template.FuncMap {
+	if isNilTagger(tagger) {
+		return nil
+	}
+	return template.FuncMap{
+		"asset": func(entries ...string) template.HTML { return tagger.Tags(entries...) },
+	}
+}
+
+// isNilTagger reports whether tagger is nil, including a typed-nil pointer
+// stored in the interface (matches the repo's typed-nil handling elsewhere).
+func isNilTagger(tagger any) bool {
+	if tagger == nil {
+		return true
+	}
+	rv := reflect.ValueOf(tagger)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }
 
 type tplFile struct {

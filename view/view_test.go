@@ -222,6 +222,54 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+type fakeTagger struct{ got []string }
+
+func (f *fakeTagger) Tags(entries ...string) template.HTML {
+	f.got = append([]string(nil), entries...)
+	return template.HTML(`<script type="module" src="/built/` + entries[0] + `"></script>`)
+}
+
+func TestRenderViteFuncs(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "vite.html", `{{asset "resources/js/app.js"}}`)
+	tagger := &fakeTagger{}
+	r, err := view.New(dir, view.ViteFuncs(tagger))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := r.Render(&buf, "vite.html", nil); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if got := buf.String(); got != `<script type="module" src="/built/resources/js/app.js"></script>` {
+		t.Fatalf("vite asset output = %q", got)
+	}
+	if len(tagger.got) != 1 || tagger.got[0] != "resources/js/app.js" {
+		t.Fatalf("tagger entries = %v", tagger.got)
+	}
+	if view.ViteFuncs(nil) != nil {
+		t.Fatal("ViteFuncs(nil) should be nil")
+	}
+	var typedNil *fakeTagger
+	if view.ViteFuncs(typedNil) != nil {
+		t.Fatal("ViteFuncs(typed-nil) should be nil")
+	}
+	// Typed-nil tagger keeps the static asset() fallback.
+	dir2 := t.TempDir()
+	writeFile(t, dir2, "static.html", `{{asset "css/app.css"}}`)
+	r2, err := view.New(dir2, view.ViteFuncs(typedNil))
+	if err != nil {
+		t.Fatalf("New static: %v", err)
+	}
+	buf.Reset()
+	if err := r2.Render(&buf, "static.html", nil); err != nil {
+		t.Fatalf("Render static: %v", err)
+	}
+	if buf.String() != "/css/app.css" {
+		t.Fatalf("static fallback = %q", buf.String())
+	}
+}
+
 func TestRenderURLParams(t *testing.T) {
 	req := &view.Request{URL: func(name string, params map[string]string) (string, error) {
 		if name == "home" {
