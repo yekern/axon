@@ -62,6 +62,12 @@ func (w *RotateWriter) Write(p []byte) (int, error) {
 	return w.lj.Write(p)
 }
 
+// Sync flushes/closes the active file (satisfies zapcore.WriteSyncer so
+// logger.Sync releases the descriptor).
+func (w *RotateWriter) Sync() error {
+	return w.lj.Close()
+}
+
 // runDaily rotates the active file at each local midnight.
 func (w *RotateWriter) runDaily() {
 	defer close(w.done)
@@ -80,9 +86,11 @@ func (w *RotateWriter) runDaily() {
 }
 
 func (w *RotateWriter) close() {
-	if !w.daily {
-		return
-	}
-	w.closeOnce.Do(func() { close(w.stop) })
-	<-w.done
+	w.closeOnce.Do(func() {
+		if w.daily {
+			close(w.stop)
+			<-w.done
+		}
+		_ = w.lj.Close()
+	})
 }

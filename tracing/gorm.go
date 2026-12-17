@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -93,8 +94,9 @@ func wrapGorm(op string, next func(*gorm.DB)) func(*gorm.DB) {
 			}
 			setGormAttrs(db, span)
 			if db.Error != nil {
-				span.RecordError(db.Error)
-				span.SetStatus(codes.Error, db.Error.Error())
+				masked := logger.Mask(db.Error.Error())
+				span.RecordError(errors.New(masked))
+				span.SetStatus(codes.Error, masked)
 			}
 			span.End()
 		}()

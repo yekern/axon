@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -100,18 +101,34 @@ func (q *tracedQueue) Consume(ctx context.Context, topic, group string, handler 
 		hctx, span := Tracer().Start(hctx, "queue.consume",
 			trace.WithSpanKind(trace.SpanKindConsumer),
 			trace.WithAttributes(attrs...))
-		defer span.End()
+		defer func() {
+			if p := recover(); p != nil {
+				perr := fmt.Errorf("panic: %v", p)
+				span.RecordError(perr)
+				span.SetStatus(codes.Error, perr.Error())
+				span.End()
+				panic(p)
+			}
+		}()
 		err := handler(hctx, msg)
 		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
 		}
+		span.End()
 		return err
 	}
 	return q.next.Consume(ctx, topic, group, wrapped, opts...)
 }
 
 func (q *tracedQueue) Close() error { return q.next.Close() }
+
+func (q *tracedQueue) Probe(ctx context.Context) error {
+	if p, ok := q.next.(queue.Prober); ok {
+		return p.Probe(ctx)
+	}
+	return nil
+}
 
 func headerValue(headers map[string]string, key string) string {
 	if v := headers[key]; v != "" {

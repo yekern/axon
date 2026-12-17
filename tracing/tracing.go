@@ -135,14 +135,13 @@ func setupProvider(cfg config.TracingConfig, serviceName string, opts ...sdktrac
 	prev := activeShutdown
 	activeProvider = tp
 	activeShutdown = shutdown
-	providerMu.Unlock()
-
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
 	))
 	enabled.Store(true)
+	providerMu.Unlock()
 
 	// Shut down an overlapping previous provider after installing the new one;
 	// its shutdown sees it is no longer the owner and leaves globals untouched.
@@ -168,11 +167,15 @@ func makeShutdown(tp *sdktrace.TracerProvider) func() {
 			defer cancel()
 			_ = tp.Shutdown(ctx)
 
-			if owner {
+			providerMu.Lock()
+			// Only clear globals if no newer provider was installed while this
+			// shutdown was flushing (concurrent Init must win).
+			if owner && activeProvider == nil {
 				enabled.Store(false)
 				otel.SetTracerProvider(noop.NewTracerProvider())
 				otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
 			}
+			providerMu.Unlock()
 		})
 	}
 }
@@ -182,11 +185,10 @@ func disableTracing() {
 	prev := activeShutdown
 	activeProvider = nil
 	activeShutdown = nil
-	providerMu.Unlock()
-
 	enabled.Store(false)
 	otel.SetTracerProvider(noop.NewTracerProvider())
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	providerMu.Unlock()
 	if prev != nil {
 		prev()
 	}

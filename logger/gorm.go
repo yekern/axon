@@ -26,6 +26,12 @@ func NewGormAdapter(level string, slowSQLMS int) (*GormAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
+	// gorm's Scan() swaps to a Recorder logger whose ParamsFilter delegates to
+	// this package-global hook; keep it parameterized so scan paths cannot log
+	// interpolated values even though our adapter implements ParamsFilter.
+	gormlogger.RecorderParamsFilter = func(_ context.Context, sql string, _ ...any) (string, []any) {
+		return sql, nil
+	}
 	return &GormAdapter{
 		level:         lvl,
 		slowThreshold: time.Duration(slowSQLMS) * time.Millisecond,
@@ -42,21 +48,21 @@ func (g *GormAdapter) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
 // Info logs an informational message from gorm.
 func (g *GormAdapter) Info(ctx context.Context, msg string, data ...any) {
 	if g.level >= gormlogger.Info {
-		WithContext(ctx).Info(fmt.Sprintf(msg, data...))
+		WithContext(ctx).Info(Mask(fmt.Sprintf(msg, data...)))
 	}
 }
 
 // Warn logs a warning from gorm.
 func (g *GormAdapter) Warn(ctx context.Context, msg string, data ...any) {
 	if g.level >= gormlogger.Warn {
-		WithContext(ctx).Warn(fmt.Sprintf(msg, data...))
+		WithContext(ctx).Warn(Mask(fmt.Sprintf(msg, data...)))
 	}
 }
 
 // Error logs an error from gorm.
 func (g *GormAdapter) Error(ctx context.Context, msg string, data ...any) {
 	if g.level >= gormlogger.Error {
-		WithContext(ctx).Error(fmt.Sprintf(msg, data...))
+		WithContext(ctx).Error(Mask(fmt.Sprintf(msg, data...)))
 	}
 }
 
@@ -81,7 +87,7 @@ func (g *GormAdapter) Trace(ctx context.Context, begin time.Time, fc func() (str
 			zap.String("sql", Mask(sql)),
 			zap.Int64("rows", rows),
 			zap.Duration("elapsed", elapsed),
-			zap.Error(err))
+			zap.String("error", Mask(err.Error())))
 	case g.slowThreshold > 0 && elapsed > g.slowThreshold && g.level >= gormlogger.Warn:
 		sql, rows := fc()
 		WithContext(ctx).Warn("slow sql",
