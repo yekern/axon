@@ -466,11 +466,11 @@
 
 - **来源**：I-3、F-03、D-2（`applyEnv` 修改 `time.Local`/Gin mode 后校验失败不恢复）
 - **行为**：将纯配置校验与全局运行环境应用分离；在任何 `time.Local`、Gin mode、数据库/日志全局修改之前建立失败清理或保存旧值；确保校验失败、`Configure` 失败和资源装配失败路径不改变原有全局状态；不重构整个全局服务容器。
-- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`docs/manual/bootstrap-config.md`
+- **文件**：`bootstrap/bootstrap.go`、`bootstrap/bootstrap_test.go`、`logger/logger.go`、`database/model.go`、`docs/manual/bootstrap-config.md`
 - **依赖**：—
 - **验收线**：`go test ./bootstrap -run 'TestBootstrap|TestValidate'` 全绿；用无效 `session`/时区配置触发失败后，`time.Local`、`gin.Mode`、日志/数据库全局状态与调用前一致；失败时不打开 DB/Redis。
 - **回归测试**：在 `bootstrap/bootstrap_test.go` 增加启动前记录 `time.Local`/`gin.Mode`、失败后恢复断言；覆盖 `Configure` 失败和校验失败路径。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T47 Logger 并发初始化安全（必须修复 · P1）
 

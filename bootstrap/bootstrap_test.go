@@ -3,6 +3,7 @@ package bootstrap_test
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,7 +25,9 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/cookie"
+	"github.com/yekern/axon/database"
 	axonhttp "github.com/yekern/axon/http"
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
@@ -747,5 +750,169 @@ secret = "0123456789abcdef0123456789abcdef"
 	}
 	if !strings.Contains(err.Error(), "database") {
 		t.Fatalf("expected database error, got: %v", err)
+	}
+}
+
+// prepareBootstrapGlobals sets distinctive process-global values and restores
+// the caller's state after the test. A concrete logger is initialized so
+// pointer identity can verify failed boot rollback.
+func prepareBootstrapGlobals(t *testing.T) {
+	t.Helper()
+	oldLocal := time.Local
+	oldMode := gin.Mode()
+	oldDBEnv := database.CurrentEnv()
+	oldDBStrategy := database.IDStrategy()
+	oldDBNode := database.SnowflakeNodeID()
+	oldLogger := logger.Snapshot()
+	t.Cleanup(func() {
+		time.Local = oldLocal
+		gin.SetMode(oldMode)
+		database.SetEnv(oldDBEnv)
+		database.SetIDStrategy(oldDBStrategy)
+		_ = database.SetNodeID(oldDBNode)
+		logger.Sync()
+		logger.Restore(oldLogger)
+	})
+	if err := logger.Init(config.LogConfig{Level: "error", Format: "console", Output: "stdout"}); err != nil {
+		t.Fatalf("logger.Init: %v", err)
+	}
+	time.Local = time.UTC
+	gin.SetMode(gin.TestMode)
+	database.SetEnv("previous-env")
+	database.SetIDStrategy("auto")
+	if err := database.SetNodeID(37); err != nil {
+		t.Fatalf("SetNodeID: %v", err)
+	}
+}
+
+func TestBootstrapInvalidConfigLeavesRuntimeEnvUntouched(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldLocal, oldMode := time.Local, gin.Mode()
+	t.Cleanup(func() {
+		time.Local = oldLocal
+		gin.SetMode(oldMode)
+	})
+	cases := []struct {
+		name   string
+		mutate func(string) string
+		want   string
+	}{
+		{
+			name: "invalid_session",
+			mutate: func(s string) string {
+				return s + "\n[session]\nsame_site = \"none\"\nsecure = false\n"
+			},
+			want: "session.same_site",
+		},
+		{
+			name: "invalid_timezone",
+			mutate: func(s string) string {
+				return strings.Replace(s, "name = \"test\"", "name = \"test\"\ntimezone = \"Not/A_Zone\"", 1)
+			},
+			want: "app.timezone",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			cfgPath := testConfig(t, mr.Addr())
+			raw, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cfgPath, []byte(tc.mutate(string(raw))), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			time.Local = time.UTC
+			gin.SetMode(gin.TestMode)
+			_, err = bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: cfgPath})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Bootstrap error = %v, want %q", err, tc.want)
+			}
+			if time.Local != time.UTC {
+				t.Fatalf("time.Local mutated on config failure: got %q", time.Local)
+			}
+			if gin.Mode() != gin.TestMode {
+				t.Fatalf("gin.Mode mutated on config failure: got %q", gin.Mode())
+			}
+			if _, statErr := os.Stat(filepath.Join(filepath.Dir(cfgPath), "app.db")); !os.IsNotExist(statErr) {
+				t.Fatalf("database file opened before validation failed: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestBootstrapConfigureFailureLeavesRuntimeEnvUntouched(t *testing.T) {
+	prepareBootstrapGlobals(t)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	prevLogger := logger.L()
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.App.Timezone = "Asia/Tokyo"
+			return errors.New("configure failed")
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "configure failed") {
+		t.Fatalf("Bootstrap error = %v, want configure failure", err)
+	}
+	if time.Local != time.UTC {
+		t.Fatalf("time.Local mutated on Configure failure: got %q", time.Local)
+	}
+	if gin.Mode() != gin.TestMode {
+		t.Fatalf("gin.Mode mutated on Configure failure: got %q", gin.Mode())
+	}
+	if logger.L() != prevLogger {
+		t.Fatal("logger global mutated on Configure failure")
+	}
+	if database.CurrentEnv() != "previous-env" || database.IDStrategy() != "auto" || database.SnowflakeNodeID() != 37 {
+		t.Fatalf("database globals mutated on Configure failure: env=%q strategy=%q node=%d",
+			database.CurrentEnv(), database.IDStrategy(), database.SnowflakeNodeID())
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(cfgPath), "app.db")); !os.IsNotExist(err) {
+		t.Fatalf("database file opened before Configure failed: %v", err)
+	}
+}
+
+func TestBootstrapProviderFailureRestoresRuntimeGlobals(t *testing.T) {
+	prepareBootstrapGlobals(t)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(string(raw), "name = \"test\"", "name = \"test\"\ntimezone = \"Asia/Tokyo\"", 1))
+	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevLogger := logger.L()
+	called := false
+	_, err = bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(*axon.Application) error {
+			called = true
+			return errors.New("provider failed")
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "provider failed") {
+		t.Fatalf("Bootstrap error = %v, want provider failure", err)
+	}
+	if !called {
+		t.Fatal("provider was not invoked")
+	}
+	if time.Local != time.UTC {
+		t.Fatalf("time.Local not restored after provider failure: got %q", time.Local)
+	}
+	if gin.Mode() != gin.TestMode {
+		t.Fatalf("gin.Mode not restored after provider failure: got %q", gin.Mode())
+	}
+	if logger.L() != prevLogger {
+		t.Fatal("logger global not restored after provider failure")
+	}
+	if database.CurrentEnv() != "previous-env" || database.IDStrategy() != "auto" || database.SnowflakeNodeID() != 37 {
+		t.Fatalf("database globals not restored after provider failure: env=%q strategy=%q node=%d",
+			database.CurrentEnv(), database.IDStrategy(), database.SnowflakeNodeID())
 	}
 }

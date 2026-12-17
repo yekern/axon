@@ -75,6 +75,33 @@ func buildWriter(cfg config.LogConfig) (io.Writer, func(), error) {
 	}
 }
 
+// State is an opaque snapshot of the package-level logger. Bootstrap uses
+// Snapshot/Restore to roll back a failed startup without leaking the previous
+// process-global logger configuration.
+type State struct {
+	global *zap.Logger
+	skip   *zap.Logger
+	stopFn func()
+}
+
+// Snapshot captures the current global logger state.
+func Snapshot() State {
+	return State{global: global, skip: skip, stopFn: stopFn}
+}
+
+// Restore stops the current logger's background writer, if any, and restores
+// the captured state. Callers that want to flush the current logger should
+// call Sync before Restore.
+func Restore(s State) {
+	if stopFn != nil {
+		stopFn()
+		stopFn = nil
+	}
+	global = s.global
+	skip = s.skip
+	stopFn = s.stopFn
+}
+
 // L returns the global logger. Before Init it returns a no-op logger.
 func L() *zap.Logger {
 	if global == nil {

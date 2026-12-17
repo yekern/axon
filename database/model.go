@@ -30,6 +30,12 @@ func init() { snowNodeID.Store(1) }
 // or "auto" (DB auto-increment). Any other value falls back to snowflake.
 func SetIDStrategy(s string) { idStrategy.Store(s) }
 
+// IDStrategy returns the currently effective primary-key strategy.
+func IDStrategy() string { return currentStrategy() }
+
+// SnowflakeNodeID returns the configured snowflake node ID.
+func SnowflakeNodeID() int64 { return snowNodeID.Load() }
+
 // SetNodeID configures the snowflake node ID (0..1023) used by new
 // snowflake IDs. Multi-instance deployments MUST give each instance a distinct
 // node ID so IDs generated in the same millisecond cannot collide.

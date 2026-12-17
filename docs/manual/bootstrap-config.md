@@ -67,15 +67,15 @@ if err := bootstrap.Run(opts); err != nil { ... }
 
 ## 3. 生命周期(固定顺序)
 
-1. 加载配置(.env → TOML → env)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`。
-2. 初始化统一 logger / gin 日志桥;设置时区、gin mode、ID 策略与雪花 node、database env。
+1. 加载配置(.env → TOML → env)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`（纯配置校验，不改动全局运行环境）。
+2. 快照旧全局运行环境，初始化统一 logger / gin 日志桥并设置时区、gin mode、ID 策略与雪花 node、database env；失败时恢复旧值。
 3. 初始化 tracing(可选);创建 router 并装配固定中间件(AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang)。
 4. assemble 按依赖顺序构造内置单例:cipher → cookie → database → redis → cache → jwt/authorizer → filesystem → httpclient → queue → event dispatcher → i18n → validator → captcha → sms → mail → 限流(ip 维度) → session → view(可选) → cron → websocket → notifier;每建一个资源即注册 close hook,失败时逆序清理。
 5. 运行业务 `Providers`;tracing 对 provider 覆盖/构造的 gorm/queue/httpclient 补埋点;内置 dispatcher/notifier/session 中间件重绑到 Provider 覆盖后的最终实例;`app.SetCache` 传播到 JWT/默认 RBAC/captcha/session/cron/通知去重组件。
 6. `finalizeRouter`:auth/permission factories、user/ip+user 限流(post-auth,并与 `.Auth()` 失败路径共享同一 limiter 的 IP 回退桶)、websocket hub、i18n/validator、per-request service injector、health 路由。
 7. `serve`:启动 HTTP、静态文件 wrapper、cron;SIGINT/SIGTERM 时优雅关闭:停接收 → 等待在途请求 → 逆序执行 close hooks → `logger.Sync()`。
 
-启动中途失败会自动执行已注册 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),不留半启动状态。`OnClose(fn)` / `RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
+启动中途失败会自动执行已注册 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并恢复启动前快照的 `time.Local`、Gin mode、logger 与 database 全局状态,不留半启动状态。`OnClose(fn)` / `RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
 
 ## 4. 在业务代码里使用配置
 

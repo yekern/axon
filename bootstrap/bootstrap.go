@@ -155,11 +155,60 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	cfg.ApplyProductionLogPreset()
 	app.SetConfig(cfg)
 	app.SetEnv(cfg.App.Env)
-	if err := applyEnv(cfg); err != nil {
+	// Config-only safety checks run before any process-global state changes or
+	// resource opens (fail fast).
+	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
-	// Config-only safety checks run before any resource is opened (fail fast).
-	if err := validateConfig(cfg); err != nil {
+
+	// Snapshot process-global state before mutating it so a failed boot restores
+	// the previous runtime environment.
+	prevLocal := time.Local
+	prevGinMode := gin.Mode()
+	prevGinWriter, prevGinErrWriter := gin.DefaultWriter, gin.DefaultErrorWriter
+	prevLogger := logger.Snapshot()
+	prevDBEnv := database.CurrentEnv()
+	prevDBStrategy := database.IDStrategy()
+	prevDBNode := database.SnowflakeNodeID()
+	var (
+		envApplied     bool
+		ginRedirected  bool
+		loggerInited   bool
+		dbChanged      bool
+		resourcesArmed bool
+		success        bool
+	)
+	defer func() {
+		if success {
+			return
+		}
+		if resourcesArmed {
+			crypt.SetDefault(nil)
+			RunCloseHooks()
+		}
+		if loggerInited {
+			logger.Sync()
+		}
+		if ginRedirected {
+			gin.DefaultWriter = prevGinWriter
+			gin.DefaultErrorWriter = prevGinErrWriter
+		}
+		if envApplied {
+			time.Local = prevLocal
+			gin.SetMode(prevGinMode)
+		}
+		if dbChanged {
+			database.SetIDStrategy(prevDBStrategy)
+			database.SetEnv(prevDBEnv)
+			_ = database.SetNodeID(prevDBNode)
+		}
+		if loggerInited {
+			logger.Restore(prevLogger)
+		}
+	}()
+
+	envApplied = true
+	if err := applyEnv(cfg); err != nil {
 		return nil, err
 	}
 
@@ -167,24 +216,18 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	if err := logger.Init(cfg.Log); err != nil {
 		return nil, err
 	}
+	loggerInited = true
 	logger.RedirectGin() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
+	ginRedirected = true
 	app.SetLogger(logger.L())
+	dbChanged = true
 	database.SetIDStrategy(cfg.App.IDStrategy)
 	database.SetEnv(cfg.App.Env)
 	if err := database.SetNodeID(cfg.App.SnowflakeNode); err != nil {
 		return nil, fmt.Errorf("bootstrap: %w", err)
 	}
+	resourcesArmed = true
 
-	// Defer teardown from here on: any later failure (router, assembly, provider)
-	// runs the close hooks that assemble already registered and flushes logs.
-	success := false
-	defer func() {
-		if !success {
-			crypt.SetDefault(nil)
-			RunCloseHooks()
-			logger.Sync()
-		}
-	}()
 	// Config section TTL timers/watchers stop with the app lifecycle.
 	OnClose(app.Config().Close)
 	cleanupCfg = false
@@ -787,6 +830,11 @@ func validateConfig(cfg *config.Config) error {
 	}
 	if cfg.App.SnowflakeNode < 0 || cfg.App.SnowflakeNode > 1023 {
 		return fmt.Errorf("bootstrap: invalid app.snowflake_node %d (want 0..1023)", cfg.App.SnowflakeNode)
+	}
+	if cfg.App.Timezone != "" {
+		if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
+			return fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
+		}
 	}
 	for _, o := range cfg.Cors.AllowedOrigins {
 		if o == "*" && cfg.Cors.AllowCredentials {
