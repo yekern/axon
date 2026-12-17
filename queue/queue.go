@@ -20,6 +20,12 @@ type Queue interface {
 	Close() error
 }
 
+// Prober is the optional readiness capability: /readyz reports an error from
+// Probe as a failed "queue" check.
+type Prober interface {
+	Probe(ctx context.Context) error
+}
+
 // Message is a queue payload. ID supports business-side dedup; Attempts is the
 // delivery count, used by the retry/dead-letter policy.
 type Message struct {

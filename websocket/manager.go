@@ -5,13 +5,16 @@ package websocket
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	gorilla "github.com/gorilla/websocket"
+	"go.uber.org/zap"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/support"
 )
 
@@ -61,7 +64,9 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 		CheckOrigin: m.checkOrigin,
 	}
 	if bus != nil {
-		_ = bus.Subscribe(m.handleBusMessage)
+		if err := bus.Subscribe(m.handleBusMessage); err != nil {
+			logger.Error("websocket: bus subscribe failed", zap.Error(err))
+		}
 	}
 	return m
 }
@@ -89,13 +94,42 @@ func (m *Manager) checkOrigin(r *http.Request) bool {
 // Upgrade upgrades the HTTP request to a WebSocket connection and registers
 // it. The caller runs Run to start the pumps.
 func (m *Manager) Upgrade(w http.ResponseWriter, r *http.Request, id *support.Identity) (*Connection, error) {
-	wsConn, err := m.upgrader.Upgrade(w, r, nil)
+	var responseHeader http.Header
+	if proto := m.selectAuthSubprotocol(r); proto != "" {
+		responseHeader = http.Header{"Sec-Websocket-Protocol": []string{proto}}
+	}
+	wsConn, err := m.upgrader.Upgrade(w, r, responseHeader)
 	if err != nil {
 		return nil, err
 	}
 	c := newConnection(wsConn, m, id)
 	m.register(c)
 	return c, nil
+}
+
+// selectAuthSubprotocol picks the Sec-WebSocket-Protocol value to echo in the
+// 101 response so browser WebSocket handshakes that authenticate via
+// subprotocol ("Bearer", "<token>" or a single JWT token) succeed.
+func (m *Manager) selectAuthSubprotocol(r *http.Request) string {
+	var protocols []string
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, p := range strings.Split(line, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				protocols = append(protocols, p)
+			}
+		}
+	}
+	for _, p := range protocols {
+		if strings.EqualFold(p, "Bearer") {
+			return p
+		}
+	}
+	for _, p := range protocols {
+		if strings.Count(p, ".") == 2 && !strings.Contains(p, " ") {
+			return p
+		}
+	}
+	return ""
 }
 
 // Run starts the connection's read/write pumps and blocks until it closes.
@@ -177,7 +211,9 @@ func (m *Manager) deliver(msg Message) {
 	m.route(msg)
 	if m.bus != nil {
 		msg.Origin = m.instanceID
-		_ = m.bus.Publish(context.Background(), msg)
+		if err := m.bus.Publish(context.Background(), msg); err != nil {
+			logger.Error("websocket: bus publish failed", zap.Error(err))
+		}
 	}
 }
 

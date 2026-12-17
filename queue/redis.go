@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -100,18 +101,30 @@ func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler H
 	// Delay pump: move due delayed messages into the stream.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go q.delayPump(ctx, topic)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		q.delayPump(ctx, topic)
+	}()
 
 	for i := 0; i < o.Concurrency; i++ {
-		go q.consumeLoop(ctx, topic, group, i, handler)
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			q.consumeLoop(ctx, topic, group, idx, handler)
+		}(i)
 	}
 
 	<-ctx.Done()
+	wg.Wait()
 	return ctx.Err()
 }
 
 func (q *redisQueue) ensureGroup(ctx context.Context, topic, group string) error {
-	err := q.client.XGroupCreateMkStream(ctx, topic, group, "$").Err()
+	// Start at "0" so messages published before the consumer group existed are
+	// delivered rather than silently skipped.
+	err := q.client.XGroupCreateMkStream(ctx, topic, group, "0").Err()
 	if err != nil && !strings.HasPrefix(err.Error(), "BUSYGROUP") {
 		return fmt.Errorf("queue: create group %q: %w", group, err)
 	}
@@ -119,16 +132,24 @@ func (q *redisQueue) ensureGroup(ctx context.Context, topic, group string) error
 }
 
 func (q *redisQueue) consumeLoop(ctx context.Context, topic, group string, idx int, handler Handler) {
+	consumer := fmt.Sprintf("%s-consumer-%d", group, idx)
+	lastReclaim := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
+		// Reclaim entries abandoned by crashed consumers (PEL entries left
+		// unacked). Runs every 15s with a 30s idle threshold.
+		if time.Since(lastReclaim) >= 15*time.Second {
+			lastReclaim = time.Now()
+			q.reclaimPending(ctx, topic, group, consumer, handler)
+		}
 
 		streams, err := q.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
 			Group:    group,
-			Consumer: fmt.Sprintf("%s-consumer-%d", group, idx),
+			Consumer: consumer,
 			Streams:  []string{topic, ">"},
 			Count:    10,
 			Block:    time.Second,
@@ -142,27 +163,84 @@ func (q *redisQueue) consumeLoop(ctx context.Context, topic, group string, idx i
 
 		for _, s := range streams {
 			for _, entry := range s.Messages {
-				var m Message
-				if err := json.Unmarshal([]byte(entry.Values["data"].(string)), &m); err != nil {
-					// Poisoned/unreadable entry: dead-letter it rather than loop.
-					q.client.XAck(ctx, topic, group, entry.ID)
-					continue
-				}
-				outcome, _ := Process(ctx, &m, handler, q.retryMax)
-				switch outcome {
-				case Ack:
-					q.client.XAck(ctx, topic, group, entry.ID)
-				case Retry:
-					m.Attempts++
-					_ = q.xadd(ctx, topic, &m)
-					q.client.XAck(ctx, topic, group, entry.ID)
-				case DeadLetter:
-					_ = q.xadd(ctx, topic+".dlq", &m)
-					q.client.XAck(ctx, topic, group, entry.ID)
-				}
+				q.handleEntry(ctx, topic, group, entry, handler)
 			}
 		}
 	}
+}
+
+// reclaimPending claims stream entries idle longer than 30s and processes
+// them like normal deliveries, so a consumer crash never strands messages.
+func (q *redisQueue) reclaimPending(ctx context.Context, topic, group, consumer string, handler Handler) {
+	msgs, _, err := q.client.XAutoClaim(ctx, &goredis.XAutoClaimArgs{
+		Stream:   topic,
+		Group:    group,
+		Consumer: consumer,
+		MinIdle:  30 * time.Second,
+		Start:    "0-0",
+		Count:    10,
+	}).Result()
+	if err != nil {
+		return
+	}
+	for _, entry := range msgs {
+		q.handleEntry(ctx, topic, group, entry, handler)
+	}
+}
+
+func (q *redisQueue) handleEntry(ctx context.Context, topic, group string, entry goredis.XMessage, handler Handler) {
+	rawVal, ok := entry.Values["data"]
+	var data string
+	if ok {
+		switch v := rawVal.(type) {
+		case string:
+			data = v
+		case []byte:
+			data = string(v)
+		default:
+			ok = false
+		}
+	}
+	if !ok {
+		if q.deadLetterRaw(ctx, topic, entry.ID, nil, "missing or invalid data field") {
+			q.client.XAck(ctx, topic, group, entry.ID)
+		}
+		return
+	}
+	var m Message
+	if err := json.Unmarshal([]byte(data), &m); err != nil {
+		if q.deadLetterRaw(ctx, topic, entry.ID, []byte(data), "invalid message json") {
+			q.client.XAck(ctx, topic, group, entry.ID)
+		}
+		return
+	}
+	outcome, _ := Process(ctx, &m, handler, q.retryMax)
+	switch outcome {
+	case Ack:
+		q.client.XAck(ctx, topic, group, entry.ID)
+	case Retry:
+		m.Attempts++
+		if err := q.xadd(ctx, topic, &m); err == nil {
+			q.client.XAck(ctx, topic, group, entry.ID)
+		}
+		// Requeue failed: leave the entry pending for XAUTOCLAIM (at-least-once).
+	case DeadLetter:
+		if err := q.xadd(ctx, topic+".dlq", &m); err == nil {
+			q.client.XAck(ctx, topic, group, entry.ID)
+		}
+	}
+}
+
+// deadLetterRaw wraps an unparseable payload in a Message envelope and stores
+// it on <topic>.dlq. It reports whether the dead letter was stored.
+func (q *redisQueue) deadLetterRaw(ctx context.Context, topic, id string, body []byte, reason string) bool {
+	err := q.xadd(ctx, topic+".dlq", &Message{
+		ID:        id,
+		Body:      body,
+		Headers:   map[string]string{"error": reason},
+		Timestamp: time.Now(),
+	})
+	return err == nil
 }
 
 func (q *redisQueue) delayPump(ctx context.Context, topic string) {
@@ -182,19 +260,38 @@ func (q *redisQueue) delayPump(ctx context.Context, topic string) {
 			continue
 		}
 		for _, member := range due {
-			var m Message
-			if err := json.Unmarshal([]byte(member), &m); err != nil {
-				q.client.ZRem(ctx, delayKey(topic), member)
+			// ZREM is the atomic claim: only the pump that removed the member
+			// promotes it, so concurrent instances cannot duplicate the message.
+			removed, err := q.client.ZRem(ctx, delayKey(topic), member).Result()
+			if err != nil || removed == 0 {
 				continue
 			}
-			_ = q.xadd(ctx, topic, &m)
-			q.client.ZRem(ctx, delayKey(topic), member)
+			var m Message
+			if err := json.Unmarshal([]byte(member), &m); err != nil {
+				q.deadLetterRaw(ctx, topic, "", []byte(member), "invalid delayed payload")
+				continue
+			}
+			if err := q.xadd(ctx, topic, &m); err != nil {
+				// Restore the delayed entry for a later attempt instead of losing it.
+				_ = q.client.ZAdd(ctx, delayKey(topic), goredis.Z{
+					Score:  float64(time.Now().Add(time.Second).UnixNano()),
+					Member: member,
+				}).Err()
+			}
 		}
 	}
 }
 
 func (q *redisQueue) Close() error {
 	return nil // shares the framework go-redis client; no separate pool
+}
+
+// Probe checks the shared Redis connection for /readyz.
+func (q *redisQueue) Probe(ctx context.Context) error {
+	if q.client == nil {
+		return errors.New("queue: redis client unavailable")
+	}
+	return q.client.Ping(ctx).Err()
 }
 
 func resolvePublishOptions(opts []PublishOption) PublishOptions {

@@ -42,10 +42,29 @@ func (m *memoryQueue) deliver(topic string, msg *Message) {
 	defer m.mu.Unlock()
 	for _, ch := range m.subs[topic] {
 		select {
-		case ch <- msg:
+		case ch <- cloneMessage(msg):
 		default: // drop for slow consumers (at-least-once is the real drivers' job)
 		}
 	}
+}
+
+// cloneMessage copies a Message (and its mutable slices/maps) so concurrent
+// subscribers never share state on retry/attempt increments.
+func cloneMessage(msg *Message) *Message {
+	if msg == nil {
+		return nil
+	}
+	cp := *msg
+	if msg.Body != nil {
+		cp.Body = append([]byte(nil), msg.Body...)
+	}
+	if msg.Headers != nil {
+		cp.Headers = make(map[string]string, len(msg.Headers))
+		for k, v := range msg.Headers {
+			cp.Headers[k] = v
+		}
+	}
+	return &cp
 }
 
 func (m *memoryQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
@@ -67,7 +86,7 @@ func (m *memoryQueue) Consume(ctx context.Context, topic, group string, handler 
 	return ctx.Err()
 }
 
-func (m *memoryQueue) consumeLoop(ctx context.Context, topic string, ch <-chan *Message, handler Handler) {
+func (m *memoryQueue) consumeLoop(ctx context.Context, topic string, ch chan *Message, handler Handler) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -79,7 +98,10 @@ func (m *memoryQueue) consumeLoop(ctx context.Context, topic string, ch <-chan *
 				// delivered once
 			case Retry:
 				msg.Attempts++
-				m.deliver(topic, msg)
+				select {
+				case ch <- cloneMessage(msg):
+				default:
+				}
 			case DeadLetter:
 				m.deliver(topic+".dlq", msg)
 			}
@@ -100,3 +122,6 @@ func (m *memoryQueue) unsubscribe(topic string, ch chan *Message) {
 }
 
 func (m *memoryQueue) Close() error { return nil }
+
+// Probe always succeeds (in-process mock).
+func (m *memoryQueue) Probe(context.Context) error { return nil }

@@ -97,3 +97,6 @@ func (q *syncQueue) Publish(ctx context.Context, topic string, msg *Message, opt
 }
 
 func (q *syncQueue) Close() error { return nil }
+
+// Probe always succeeds (in-process sync driver).
+func (q *syncQueue) Probe(context.Context) error { return nil }

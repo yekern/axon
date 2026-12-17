@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/apache/rocketmq-client-go/v2"
@@ -91,8 +92,15 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 
 	if err := c.Subscribe(topic, consumer.MessageSelector{}, func(ctx context.Context, msgs ...*primitive.MessageExt) (consumer.ConsumeResult, error) {
 		for _, m := range msgs {
+			id := ""
+			if keys := strings.Fields(m.GetKeys()); len(keys) > 0 {
+				id = strings.TrimSpace(keys[0])
+			}
+			if id == "" {
+				id = m.MsgId
+			}
 			msg := &Message{
-				ID:        m.MsgId,
+				ID:        id,
 				Body:      m.Body,
 				Headers:   m.GetProperties(),
 				Timestamp: time.Now(),
@@ -105,7 +113,10 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 			case Retry:
 				return consumer.ConsumeRetryLater, nil
 			case DeadLetter:
-				_ = q.Publish(ctx, topic+".dlq", msg)
+				if err := q.Publish(ctx, topic+".dlq", msg); err != nil {
+					// Failed to persist the dead letter: let the broker redeliver.
+					return consumer.ConsumeRetryLater, err
+				}
 			}
 		}
 		return consumer.ConsumeSuccess, nil

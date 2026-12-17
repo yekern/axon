@@ -2,6 +2,8 @@ package queue
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,7 @@ type queueJob struct {
 	Payload     []byte     `gorm:"not null"`
 	AvailableAt time.Time  `gorm:"not null;index"`
 	LockedUntil *time.Time `gorm:"index"`
+	LockedBy    *string    `gorm:"size:64;index"` // lease owner token
 }
 
 // databaseQueue stores messages in a SQL table and polls for work. It uses a
@@ -224,20 +227,51 @@ func (q *databaseQueue) pollOnce(ctx context.Context, topic string, handler Hand
 	}
 	var msg Message
 	if err := json.Unmarshal(job.Payload, &msg); err != nil {
-		return false, fmt.Errorf("queue: database decode job %d: %w", job.ID, err)
+		// Poisoned payload: move it to the DLQ instead of failing every poll and
+		// wedging the whole topic.
+		if derr := q.deadLetterPoison(ctx, job, topic); derr != nil {
+			return false, derr
+		}
+		return true, nil
 	}
 
+	token := ""
+	if job.LockedBy != nil {
+		token = *job.LockedBy
+	}
 	stopRenew := make(chan struct{})
 	renewDone := make(chan struct{})
-	go q.renewLease(job.ID, stopRenew, renewDone)
+	go q.renewLease(job.ID, token, stopRenew, renewDone)
 	outcome, _ := Process(ctx, &msg, handler, q.retryMax)
 	close(stopRenew)
 	<-renewDone
 
-	if err := q.finish(ctx, job.ID, topic, &msg, outcome); err != nil {
+	if err := q.finish(ctx, job.ID, token, topic, &msg, outcome); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// deadLetterPoison moves an undecodable row to <topic>.dlq atomically.
+func (q *databaseQueue) deadLetterPoison(ctx context.Context, job *queueJob, topic string) error {
+	token := ""
+	if job.LockedBy != nil {
+		token = *job.LockedBy
+	}
+	return q.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Table(q.table).Where("id = ? AND locked_by = ?", job.ID, token).Delete(&queueJob{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil // lost ownership; another consumer handles it
+		}
+		return tx.Table(q.table).Create(&queueJob{
+			Topic:       topic + ".dlq",
+			Payload:     job.Payload,
+			AvailableAt: time.Now(),
+		}).Error
+	})
 }
 
 func (q *databaseQueue) claim(ctx context.Context, topic string) (*queueJob, bool, error) {
@@ -257,19 +291,32 @@ func (q *databaseQueue) claim(ctx context.Context, topic string) (*queueJob, boo
 		return nil, false, nil
 	}
 	job := jobs[0]
+	token, err := newLeaseToken()
+	if err != nil {
+		return nil, false, err
+	}
 	res := q.db.WithContext(ctx).Table(q.table).
 		Where("id = ? AND (locked_until IS NULL OR locked_until < ?)", job.ID, now).
-		Updates(map[string]any{"locked_until": now.Add(q.lease)})
+		Updates(map[string]any{"locked_until": now.Add(q.lease), "locked_by": token})
 	if res.Error != nil {
 		return nil, false, fmt.Errorf("queue: database lock: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return nil, false, nil // another consumer won the race
 	}
+	job.LockedBy = &token
 	return &job, true, nil
 }
 
-func (q *databaseQueue) renewLease(id uint64, stop <-chan struct{}, done chan<- struct{}) {
+func newLeaseToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("queue: lease token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (q *databaseQueue) renewLease(id uint64, token string, stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	interval := q.lease / 3
 	if interval <= 0 {
@@ -283,14 +330,15 @@ func (q *databaseQueue) renewLease(id uint64, stop <-chan struct{}, done chan<- 
 			return
 		case <-ticker.C:
 			now := time.Now()
+			// Only the current lease owner may extend the row.
 			_ = q.db.WithContext(context.Background()).Table(q.table).
-				Where("id = ?", id).
+				Where("id = ? AND locked_by = ?", id, token).
 				Update("locked_until", now.Add(q.lease)).Error
 		}
 	}
 }
 
-func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg *Message, outcome Outcome) error {
+func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic string, msg *Message, outcome Outcome) error {
 	finCtx := ctx
 	if finCtx == nil || finCtx.Err() != nil {
 		finCtx = context.Background()
@@ -298,7 +346,7 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg
 	db := q.db.WithContext(finCtx).Table(q.table)
 	switch outcome {
 	case Ack:
-		if err := db.Where("id = ?", id).Delete(&queueJob{}).Error; err != nil {
+		if err := db.Where("id = ? AND locked_by = ?", id, token).Delete(&queueJob{}).Error; err != nil {
 			return fmt.Errorf("queue: database ack: %w", err)
 		}
 		return nil
@@ -308,10 +356,11 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg
 		if err != nil {
 			return fmt.Errorf("queue: marshal retry: %w", err)
 		}
-		if err := db.Where("id = ?", id).Updates(map[string]any{
+		if err := db.Where("id = ? AND locked_by = ?", id, token).Updates(map[string]any{
 			"payload":      payload,
 			"available_at": time.Now(),
 			"locked_until": nil,
+			"locked_by":    nil,
 		}).Error; err != nil {
 			return fmt.Errorf("queue: database requeue: %w", err)
 		}
@@ -322,14 +371,18 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg
 			return fmt.Errorf("queue: marshal dead-letter: %w", err)
 		}
 		err = q.db.WithContext(finCtx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Table(q.table).Create(&queueJob{
+			res := tx.Table(q.table).Where("id = ? AND locked_by = ?", id, token).Delete(&queueJob{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil // lost ownership; do not duplicate the DLQ row
+			}
+			return tx.Table(q.table).Create(&queueJob{
 				Topic:       topic + ".dlq",
 				Payload:     payload,
 				AvailableAt: time.Now(),
-			}).Error; err != nil {
-				return err
-			}
-			return tx.Table(q.table).Where("id = ?", id).Delete(&queueJob{}).Error
+			}).Error
 		})
 		if err != nil {
 			return fmt.Errorf("queue: database dead-letter: %w", err)
@@ -340,3 +393,18 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg
 }
 
 func (q *databaseQueue) Close() error { return nil }
+
+// Probe verifies the configured queue table exists (production requires
+// `axon migrate` to have created it).
+func (q *databaseQueue) Probe(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if q.db == nil {
+		return errors.New("queue: database connection unavailable")
+	}
+	if err := q.db.WithContext(ctx).Exec("SELECT 1").Error; err != nil {
+		return err
+	}
+	return q.checkTable()
+}

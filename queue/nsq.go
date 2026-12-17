@@ -1,7 +1,9 @@
 package queue
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +13,18 @@ import (
 
 	"github.com/yekern/axon/config"
 )
+
+// nsqEnvelopePrefix marks a framework-wrapped NSQ body carrying Message
+// metadata (headers/trace context) alongside the raw application body. Bodies
+// without the prefix are treated as raw application payloads (foreign producers).
+var nsqEnvelopePrefix = []byte("\x00AXON-NSQ-1\x00")
+
+type nsqEnvelope struct {
+	Body      []byte            `json:"body"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	ID        string            `json:"id,omitempty"`
+	Timestamp time.Time         `json:"ts,omitempty"`
+}
 
 // errRetry signals NSQ to REQ (requeue) the message; nsqd bumps its attempt
 // counter, which we surface as Message.Attempts.
@@ -22,6 +36,7 @@ type nsqQueue struct {
 	producer *nsq.Producer
 	cfg      *nsq.Config
 	nsqd     []string
+	lookupd  []string
 	retryMax int
 }
 
@@ -41,6 +56,7 @@ func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
 		producer: p,
 		cfg:      nsqCfg,
 		nsqd:     cfg.NSQ.NSQD,
+		lookupd:  cfg.NSQ.Lookupd,
 		retryMax: cfg.RetryMax,
 	}, nil
 }
@@ -62,10 +78,50 @@ func (q *nsqQueue) Publish(ctx context.Context, topic string, msg *Message, opts
 	if o.Delay > 0 {
 		return ErrUnsupported
 	}
+	if msg == nil {
+		return errors.New("queue: nsq publish with nil message")
+	}
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
-	return q.producer.Publish(topic, msg.Body)
+	return q.publishMessage(topic, msg)
+}
+
+func (q *nsqQueue) publishMessage(topic string, msg *Message) error {
+	if q.producer == nil {
+		return errors.New("queue: nsq producer unavailable")
+	}
+	body := msg.Body
+	if len(msg.Headers) > 0 {
+		encoded, err := json.Marshal(nsqEnvelope{Body: msg.Body, Headers: msg.Headers, ID: msg.ID, Timestamp: msg.Timestamp})
+		if err != nil {
+			return fmt.Errorf("queue: nsq marshal envelope: %w", err)
+		}
+		body = append(append([]byte(nil), nsqEnvelopePrefix...), encoded...)
+	}
+	return q.producer.Publish(topic, body)
+}
+
+func decodeNSQMessage(m *nsq.Message) *Message {
+	attempts := int(m.Attempts) - 1 // nsq starts at 1; framework counts prior failures
+	if attempts < 0 {
+		attempts = 0
+	}
+	msg := &Message{ID: string(m.ID[:]), Body: m.Body, Timestamp: time.Unix(0, m.Timestamp), Attempts: attempts}
+	if bytes.HasPrefix(m.Body, nsqEnvelopePrefix) {
+		var env nsqEnvelope
+		if err := json.Unmarshal(m.Body[len(nsqEnvelopePrefix):], &env); err == nil {
+			msg.Body = env.Body
+			msg.Headers = env.Headers
+			if env.ID != "" {
+				msg.ID = env.ID
+			}
+			if !env.Timestamp.IsZero() {
+				msg.Timestamp = env.Timestamp
+			}
+		}
+	}
+	return msg
 }
 
 func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
@@ -79,12 +135,7 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 	defer c.Stop()
 
 	c.AddHandler(nsq.HandlerFunc(func(m *nsq.Message) error {
-		msg := &Message{
-			ID:        string(m.ID[:]),
-			Body:      m.Body,
-			Timestamp: time.Unix(0, m.Timestamp),
-			Attempts:  int(m.Attempts),
-		}
+		msg := decodeNSQMessage(m)
 		outcome, _ := Process(ctx, msg, handler, q.retryMax)
 		switch outcome {
 		case Ack:
@@ -92,13 +143,20 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 		case Retry:
 			return errRetry // REQ; nsqd bumps attempts
 		case DeadLetter:
-			_ = q.producer.Publish(topic+".dlq", msg.Body)
+			if err := q.publishMessage(topic+".dlq", msg); err != nil {
+				// Could not persist the dead letter: requeue the original.
+				return errRetry
+			}
 			return nil // FIN the original
 		}
 		return nil // FIN
 	}))
 
-	if err := c.ConnectToNSQDs(q.nsqd); err != nil {
+	if len(q.lookupd) > 0 {
+		if err := c.ConnectToNSQLookupds(q.lookupd); err != nil {
+			return fmt.Errorf("queue: nsq lookupd connect: %w", err)
+		}
+	} else if err := c.ConnectToNSQDs(q.nsqd); err != nil {
 		return fmt.Errorf("queue: nsq connect: %w", err)
 	}
 
@@ -109,4 +167,12 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 func (q *nsqQueue) Close() error {
 	q.producer.Stop()
 	return nil
+}
+
+// Probe verifies the NSQ producer connection is reachable.
+func (q *nsqQueue) Probe(context.Context) error {
+	if q.producer == nil {
+		return errors.New("queue: nsq producer unavailable")
+	}
+	return q.producer.Ping()
 }

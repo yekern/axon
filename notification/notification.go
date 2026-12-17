@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"go.uber.org/zap"
@@ -74,27 +75,32 @@ func (n *Notifier) Send(ctx context.Context, ntf Notification) error {
 	}
 	var errs []error
 	for _, raw := range uniqueChannels(ntf.Channels()) {
-		channel := normalizeChannel(raw)
-		var err error
-		switch channel {
-		case "mail":
-			err = n.sendMail(ctx, ntf)
-		case "sms":
-			err = n.sendSMS(ctx, ntf)
-		case "ws":
-			err = n.sendWS(ctx, ntf)
-		default:
-			err = fmt.Errorf("unsupported channel %q", raw)
+		if err := n.sendOne(ctx, raw, ntf); err != nil {
+			errs = append(errs, err)
 		}
-		if err == nil {
-			continue
-		}
-		err = fmt.Errorf("notification: channel %q: %w", raw, err)
-		logger.WithContext(ctx).Error("notification: channel failed",
-			zap.String("channel", raw), zap.Error(err))
-		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+func (n *Notifier) sendOne(ctx context.Context, raw string, ntf Notification) error {
+	var err error
+	switch normalizeChannel(raw) {
+	case "mail":
+		err = n.sendMail(ctx, ntf)
+	case "sms":
+		err = n.sendSMS(ctx, ntf)
+	case "ws":
+		err = n.sendWS(ctx, ntf)
+	default:
+		err = fmt.Errorf("unsupported channel %q", raw)
+	}
+	if err == nil {
+		return nil
+	}
+	err = fmt.Errorf("notification: channel %q: %w", raw, err)
+	logger.WithContext(ctx).Error("notification: channel failed",
+		zap.String("channel", raw), zap.Error(err))
+	return err
 }
 
 func normalizeChannel(s string) string {
@@ -239,17 +245,58 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 }
 
 // Handle decodes one queued notification message and delivers it (a queue
-// Handler). It can be registered manually or used through Consume.
+// Handler). It can be registered manually or used through Consume. Channels
+// already delivered on a previous attempt are recorded in msg.Headers
+// ("axon:notified") so a retry only resends the failed channels when the queue
+// driver persists the mutated headers.
 func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 	if msg == nil {
 		return errors.New("notification: nil queue message")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var env queuedNotification
 	if err := json.Unmarshal(msg.Body, &env); err != nil {
 		return fmt.Errorf("notification: decode queue message: %w", err)
 	}
-	return n.Send(ctx, &env)
+	notified := map[string]bool{}
+	if msg.Headers != nil {
+		for _, ch := range strings.Split(msg.Headers[notifiedHeader], ",") {
+			if ch = normalizeChannel(ch); ch != "" {
+				notified[ch] = true
+			}
+		}
+	}
+	var errs []error
+	var done []string
+	for _, raw := range uniqueChannels(env.ChannelList) {
+		ch := normalizeChannel(raw)
+		if notified[ch] {
+			continue
+		}
+		if err := n.sendOne(ctx, raw, &env); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		notified[ch] = true
+		done = append(done, ch)
+	}
+	if len(done) > 0 {
+		if msg.Headers == nil {
+			msg.Headers = map[string]string{}
+		}
+		all := make([]string, 0, len(notified))
+		for ch := range notified {
+			all = append(all, ch)
+		}
+		sort.Strings(all)
+		msg.Headers[notifiedHeader] = strings.Join(all, ",")
+	}
+	return errors.Join(errs...)
 }
+
+const notifiedHeader = "axon:notified"
 
 // Consume runs the notification queue consumer (topic notifications, group
 // notifications) until ctx is canceled.

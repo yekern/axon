@@ -52,8 +52,9 @@ func (e *Error) Error() string {
 
 // Client wraps a configured resty client.
 type Client struct {
-	r   *resty.Client
-	log *zap.Logger
+	r       *resty.Client
+	log     *zap.Logger
+	timeout time.Duration
 }
 
 // New builds a client from cfg. Safety defaults apply for zero timeout /
@@ -123,7 +124,7 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.SetRetryMaxWaitTime(maxWait)
 	r.SetRetryResetReaders(true)
 	r.SetLogger(restyLogger{log: log})
-	c := &Client{r: r, log: log}
+	c := &Client{r: r, log: log, timeout: time.Duration(timeoutSec) * time.Second}
 	r.AddRetryCondition(c.shouldRetry)
 	r.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
 		// Force-disable resty's debug dumps (they include headers/bodies) and
@@ -208,6 +209,18 @@ func (c *Client) Delete(ctx context.Context, rawURL string, result any) error {
 func (c *Client) do(ctx context.Context, method, rawURL string, body, result any) error {
 	if c == nil || c.r == nil {
 		return errors.New("httpclient: nil client")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.timeout > 0 {
+		// Overall timeout across all retry attempts (http.Client.Timeout below
+		// is per attempt). Keep a caller's stricter deadline.
+		if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > c.timeout {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, c.timeout)
+			defer cancel()
+		}
 	}
 	req := c.R(ctx)
 	if body != nil {

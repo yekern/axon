@@ -44,7 +44,7 @@ func (rabbitmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, er
 	return newRabbitMQ(cfg)
 }
 
-func (q *rabbitMQQueue) publish(ctx context.Context, ch *amqp.Channel, exchange, routingKey string, msg *Message) error {
+func (q *rabbitMQQueue) publish(ctx context.Context, ch *amqp.Channel, exchange, routingKey string, msg *Message, expiration string) error {
 	headers := amqp.Table{}
 	for k, v := range msg.Headers {
 		headers[k] = v
@@ -59,7 +59,60 @@ func (q *rabbitMQQueue) publish(ctx context.Context, ch *amqp.Channel, exchange,
 		DeliveryMode: amqp.Persistent,
 		MessageId:    msg.ID,
 		Timestamp:    msg.Timestamp,
+		Expiration:   expiration,
 	})
+}
+
+// dlxName returns the dead-letter exchange name for a topic; with the default
+// exchange (""), each topic owns its own DLX so delayed messages still route.
+func (q *rabbitMQQueue) dlxName(topic string) string {
+	if q.exchange != "" {
+		return q.exchange + ".dlx"
+	}
+	return topic + ".dlx"
+}
+
+// ensureExchange declares the configured named exchange (topic). The default
+// exchange ("" → direct routing by queue name) needs no declaration/binding.
+func (q *rabbitMQQueue) ensureExchange(ch *amqp.Channel) error {
+	if q.exchange == "" {
+		return nil
+	}
+	return ch.ExchangeDeclare(q.exchange, "topic", true, false, false, false, nil)
+}
+
+// declareTopology ensures the exchange, live queue, DLX, dead-letter queue and
+// bindings exist. Called by both Publish and Consume so messages published
+// before the first consumer are not silently unroutable/dropped.
+func (q *rabbitMQQueue) declareTopology(ch *amqp.Channel, topic string) error {
+	if err := q.ensureExchange(ch); err != nil {
+		return err
+	}
+	dlx := q.dlxName(topic)
+	if err := ch.ExchangeDeclare(dlx, "direct", true, false, false, false, nil); err != nil {
+		return err
+	}
+	if _, err := ch.QueueDeclare(topic, true, false, false, false, nil); err != nil {
+		return err
+	}
+	if q.exchange != "" {
+		if err := ch.QueueBind(topic, topic, q.exchange, false, nil); err != nil {
+			return err
+		}
+	}
+	// route dead-lettered (delayed) messages into the live queue
+	if err := ch.QueueBind(topic, topic, dlx, false, nil); err != nil {
+		return err
+	}
+	if _, err := ch.QueueDeclare(topic+".dlq", true, false, false, false, nil); err != nil {
+		return err
+	}
+	if q.exchange != "" {
+		if err := ch.QueueBind(topic+".dlq", topic+".dlq", q.exchange, false, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
@@ -72,29 +125,43 @@ func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 		return fmt.Errorf("queue: rabbitmq channel: %w", err)
 	}
 	defer ch.Close()
+	if err := q.declareTopology(ch, topic); err != nil {
+		return err
+	}
 
 	if o.Delay > 0 {
-		// TTL + DLX: a per-topic delay queue dead-letters to the live queue.
-		dlx := q.exchange + ".dlx"
+		// Per-message TTL + DLX: a per-topic delay queue dead-letters to the
+		// live queue. Using the message Expiration avoids conflicting queue
+		// declarations when callers use different delays on the same topic.
+		dlx := q.dlxName(topic)
 		if err := ch.ExchangeDeclare(dlx, "direct", true, false, false, false, nil); err != nil {
 			return err
 		}
 		delayQ := topic + ".delay"
 		if _, err := ch.QueueDeclare(delayQ, true, false, false, false, amqp.Table{
-			"x-message-ttl":            int64(o.Delay.Milliseconds()),
 			"x-dead-letter-exchange":    dlx,
 			"x-dead-letter-routing-key": topic,
 		}); err != nil {
 			return err
 		}
-		return q.publish(ctx, ch, q.exchange, delayQ, msg)
+		if q.exchange != "" {
+			// Route the delay queue through the named exchange.
+			if err := ch.QueueBind(delayQ, delayQ, q.exchange, false, nil); err != nil {
+				return err
+			}
+		}
+		ms := o.Delay.Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		return q.publish(ctx, ch, q.exchange, delayQ, msg, strconv.FormatInt(ms, 10))
 	}
 
 	routingKey := o.RoutingKey
 	if routingKey == "" {
 		routingKey = topic
 	}
-	return q.publish(ctx, ch, q.exchange, routingKey, msg)
+	return q.publish(ctx, ch, q.exchange, routingKey, msg, "")
 }
 
 func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
@@ -104,19 +171,7 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 	}
 	defer ch.Close()
 
-	// Declare the DLX too: Publish with a delay dead-letters through it, and
-	// Consume may start before the first delayed publish.
-	if err := ch.ExchangeDeclare(q.exchange+".dlx", "direct", true, false, false, false, nil); err != nil {
-		return err
-	}
-	if _, err := ch.QueueDeclare(topic, true, false, false, false, nil); err != nil {
-		return err
-	}
-	if err := ch.QueueBind(topic, topic, q.exchange, false, nil); err != nil {
-		return err
-	}
-	// route dead-lettered (delayed) messages into the live queue
-	if err := ch.QueueBind(topic, topic, q.exchange+".dlx", false, nil); err != nil {
+	if err := q.declareTopology(ch, topic); err != nil {
 		return err
 	}
 
@@ -146,10 +201,17 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 				_ = d.Ack(false)
 			case Retry:
 				msg.Attempts++
-				_ = q.publish(ctx, ch, q.exchange, topic, msg)
+				if err := q.publish(ctx, ch, q.exchange, topic, msg, ""); err != nil {
+					// Requeue the original when the retry copy cannot be written.
+					_ = d.Nack(false, true)
+					continue
+				}
 				_ = d.Ack(false)
 			case DeadLetter:
-				_ = q.publish(ctx, ch, q.exchange, topic+".dlq", msg)
+				if err := q.publish(ctx, ch, q.exchange, topic+".dlq", msg, ""); err != nil {
+					_ = d.Nack(false, true)
+					continue
+				}
 				_ = d.Ack(false)
 			}
 		}
@@ -157,6 +219,14 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 }
 
 func (q *rabbitMQQueue) Close() error { return q.conn.Close() }
+
+// Probe reports whether the RabbitMQ connection is still open.
+func (q *rabbitMQQueue) Probe(context.Context) error {
+	if q.conn == nil || q.conn.IsClosed() {
+		return errors.New("queue: rabbitmq connection closed")
+	}
+	return nil
+}
 
 func stringTable(t amqp.Table) map[string]string {
 	if len(t) == 0 {

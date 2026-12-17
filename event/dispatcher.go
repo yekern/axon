@@ -3,10 +3,12 @@ package event
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime/debug"
 	"sync"
 
+	"go.uber.org/zap"
+
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/queue"
 )
 
@@ -59,7 +61,7 @@ func NewDispatcher(opts ...Option) *Dispatcher {
 		handlers: make(map[string][]Handler),
 		pool:     newWorkerPool(DefaultPoolSize),
 		registry: make(map[string]func() Event),
-		onError:  func(err error) { log.Printf("event: async handler error: %v", err) },
+		onError:  func(err error) { logger.L().Error("event: async handler error", zap.Error(err)) },
 	}
 	for _, o := range opts {
 		o(d)
@@ -96,11 +98,16 @@ func (d *Dispatcher) Emit(ctx context.Context, e Event) error {
 // EmitAsync dispatches on the worker pool; a handler error is logged, not
 // returned (fire-and-forget).
 func (d *Dispatcher) EmitAsync(ctx context.Context, e Event) {
-	d.pool.Submit(func() {
+	if !d.pool.Submit(func() {
 		if err := d.Emit(ctx, e); err != nil {
 			d.onError(err)
 		}
-	})
+	}) {
+		err := fmt.Errorf("event: async worker pool saturated; event %q dropped", e.Name())
+		if d.onError != nil {
+			d.onError(err)
+		}
+	}
 }
 
 // Close stops the worker pool, draining buffered async jobs first.

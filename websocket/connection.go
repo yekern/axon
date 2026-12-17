@@ -95,6 +95,9 @@ func (c *Connection) readPump() {
 	}
 }
 
+// Close closes the connection (idempotent); used to clean up a failed setup.
+func (c *Connection) Close() { c.close() }
+
 // close is idempotent: signals the pumps, unregisters, and closes the socket.
 func (c *Connection) close() {
 	c.once.Do(func() {

@@ -4,6 +4,10 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
+
+	"go.uber.org/zap"
+
+	"github.com/yekern/axon/logger"
 )
 
 // Outcome classifies the result of processing one message, so a driver knows
@@ -27,7 +31,10 @@ const (
 func Process(ctx context.Context, msg *Message, handler Handler, retryMax int) (outcome Outcome, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("queue: handler panic: %v\n%s", r, debug.Stack())
+			stack := debug.Stack()
+			logger.WithContext(ctx).Error("queue: handler panic",
+				zap.Any("panic", r), zap.ByteString("stack", stack))
+			err = fmt.Errorf("queue: handler panic: %v\n%s", r, stack)
 			// A panic is a failure: classify it the same as a handler error.
 			if retryMax > 0 && msg.Attempts+1 >= retryMax {
 				outcome = DeadLetter
