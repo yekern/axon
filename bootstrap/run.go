@@ -59,10 +59,62 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).
+	// Snapshot the tree first so commands added under existing parents are
+	// wrapped too; each newly registered command gets a deferred teardown so a
+	// command that calls boot() never leaks DB/Redis/logger resources.
+	before := map[*cobra.Command]bool{}
+	collectCommands(root, before)
 	for _, cp := range opts.Commands {
 		if err := cp.Register(root, boot); err != nil {
 			return nil, err
 		}
 	}
+	wrapNewCommands(root, before)
 	return root, nil
+}
+
+// collectCommands records the whole command tree rooted at cmd.
+func collectCommands(cmd *cobra.Command, seen map[*cobra.Command]bool) {
+	if cmd == nil || seen[cmd] {
+		return
+	}
+	seen[cmd] = true
+	for _, child := range cmd.Commands() {
+		collectCommands(child, seen)
+	}
+}
+
+// wrapNewCommands adds deferred shutdownBooted to every command not present
+// before business CommandProviders ran (RunE and legacy Run forms).
+func wrapNewCommands(root *cobra.Command, before map[*cobra.Command]bool) {
+	for _, child := range root.Commands() {
+		wrapCommandTeardown(child, before)
+	}
+}
+
+func wrapCommandTeardown(cmd *cobra.Command, before map[*cobra.Command]bool) {
+	if cmd == nil {
+		return
+	}
+	if !before[cmd] {
+		if cmd.RunE != nil {
+			orig := cmd.RunE
+			cmd.RunE = func(c *cobra.Command, args []string) error {
+				defer shutdownBooted()
+				return orig(c, args)
+			}
+		}
+		if cmd.Run != nil {
+			orig := cmd.Run
+			cmd.Run = func(c *cobra.Command, args []string) {
+				defer shutdownBooted()
+				orig(c, args)
+			}
+		}
+	}
+	// Always descend: a provider may attach new subcommands beneath a
+	// pre-existing parent (e.g. an existing built-in command).
+	for _, sub := range cmd.Commands() {
+		wrapCommandTeardown(sub, before)
+	}
 }
