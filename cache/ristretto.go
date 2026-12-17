@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	ttlutil "github.com/yekern/axon/cache/internal/ttl"
+
 	"github.com/dgraph-io/ristretto"
 	goredis "github.com/redis/go-redis/v9"
 
@@ -187,13 +189,7 @@ func (c *ristrettoCache) GetAndDeleteResult(_ context.Context, key string) ReadR
 // normalizeTTL applies the backend default and clamps negative durations to 0
 // (no expiry) so all backends agree on the meaning of non-positive TTLs.
 func (c *ristrettoCache) normalizeTTL(ttl time.Duration) time.Duration {
-	if ttl == 0 {
-		ttl = c.ttl
-	}
-	if ttl < 0 {
-		return 0
-	}
-	return ttl
+	return ttlutil.Normalize(ttl, c.ttl)
 }
 
 // setStringChecked writes a string and verifies it is retrievable: ristretto's

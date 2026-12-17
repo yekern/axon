@@ -1,30 +1,18 @@
 package cache
 
 import (
-	"bytes"
 	"context"
-	"encoding/gob"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	ttlutil "github.com/yekern/axon/cache/internal/ttl"
+
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
 )
-
-// init pre-registers the common dynamic types that business code stores in the
-// cache. gob requires the concrete type be registered before an interface value
-// is encoded/decoded; primitives and slices of primitives are pre-registered,
-// but time.Time and maps are not.
-func init() {
-	gob.Register(time.Time{})
-	gob.Register(map[string]string{})
-	gob.Register(map[string]any{})
-	gob.Register([]map[string]string{})
-	gob.Register(map[string][]string{})
-}
 
 // redisKeyPrefix namespaces cache keys so Clear never touches queue/session
 // keys sharing the same redis DB.
@@ -149,13 +137,7 @@ func (c *redisCache) GetAndDeleteResult(ctx context.Context, key string) ReadRes
 // normalizeTTL applies the backend default and clamps negative durations to 0
 // (no expiry) so all backends agree on the meaning of non-positive TTLs.
 func (c *redisCache) normalizeTTL(ttl time.Duration) time.Duration {
-	if ttl == 0 {
-		ttl = c.ttl
-	}
-	if ttl < 0 {
-		return 0
-	}
-	return ttl
+	return ttlutil.Normalize(ttl, c.ttl)
 }
 
 // compareAndDeleteScript removes the key only when it still holds the caller's
@@ -249,26 +231,4 @@ func (c *redisCache) Clear(ctx context.Context) error {
 		}
 	}
 	return iter.Err()
-}
-
-// encode gob-encodes a cache value. Primitives, slices of primitives, time.Time,
-// and the map types registered in init round-trip without setup; any other
-// dynamic type (custom structs, other maps) must be registered once via
-// gob.Register(Type{}) before first use.
-func encode(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	// Encode the interface (&v), not the concrete value, so gob records the
-	// dynamic type and can reconstruct it on decode.
-	if err := gob.NewEncoder(&buf).Encode(&v); err != nil {
-		return nil, fmt.Errorf("cache: encode: %w", err)
-	}
-	return buf.Bytes(), nil
-}
-
-func decode(b []byte) (any, error) {
-	var v any
-	if err := gob.NewDecoder(bytes.NewReader(b)).Decode(&v); err != nil {
-		return nil, fmt.Errorf("cache: decode: %w", err)
-	}
-	return v, nil
 }

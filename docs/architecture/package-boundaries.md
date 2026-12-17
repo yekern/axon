@@ -157,8 +157,8 @@ queue/drivers/nsq.go
 
 ### 3.8 `cache` / `router` / `middleware`
 
-- `cache`:高 fan-in，不拆公开 package；按 backend 文件整理 + `cache/internal` 放纯工具/编码 helper，保留 96 个导出入口兼容。
-- `router`:高 fan-in，不拆公开 package；`router/internal/pathmatch`、`router/internal/metadata` 可承接纯函数，`Router`/`RouteInfo`/`Context` 留在 public。
+- T121 已落地 `cache`:高 fan-in 不拆公开 package/import 路径;`cache/internal/{codec,value,ttl}` 承载 gob 编码/深拷贝/TTL 归一,`options.go`/`result.go`/`legacy.go`/`database{,_read,_write,_lock}.go` 按职责拆分,保留全部导出入口及 legacy/ErrorAware/Fetch/GETDEL/AtomicLockStore/DistributedLockStore 语义。
+- `router`(T122 待执行):高 fan-in,不拆公开 package;`router/internal/pathmatch`、`router/internal/metadata` 可承接纯函数,`Router`/`RouteInfo`/`Context` 留在 public;公开 API 不变。
 - `middleware`:已经按中间件分文件，保持 package；只清理重复 helper，不为体量拆包。
 
 ### 3.9 其他高内聚单文件

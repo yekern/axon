@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	ttlutil "github.com/yekern/axon/cache/internal/ttl"
+
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
@@ -170,13 +172,7 @@ func (c *memoryCache) GetAndDeleteResult(_ context.Context, key string) ReadResu
 // normalizeTTL applies the backend default and clamps negative durations to 0
 // (no expiry) so all backends agree on the meaning of non-positive TTLs.
 func (c *memoryCache) normalizeTTL(ttl time.Duration) time.Duration {
-	if ttl == 0 {
-		ttl = c.ttl
-	}
-	if ttl < 0 {
-		return 0
-	}
-	return ttl
+	return ttlutil.Normalize(ttl, c.ttl)
 }
 
 func (c *memoryCache) SetNX(_ context.Context, key, value string, ttl time.Duration) (bool, error) {

@@ -1,7 +1,7 @@
 # 缓存（cache 抽象与多后端）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`cache/`
+> 关联代码：`cache/{cache.go,options.go,helpers.go,drivers.go,atomic.go,result.go,legacy.go,memory.go,redis.go,ristretto.go,database*.go}`、`cache/internal/{codec,value,ttl}/*`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -31,6 +31,7 @@ type CacheInterface interface {
 - 内置后端均实现 `AtomicLockStore`（`SetNX` / `CompareAndDelete` / `CompareAndRenew`）：redis 用 SET NX/Lua，memory/ristretto 互斥锁（单实例），**database 用 SQL upsert/条件 UPDATE**（多实例可用）。redis/database 额外实现 `cache.DistributedLockStore` 密封标记，cron 启动时按**实际装配的缓存后端**校验（生产使用 memory/ristretto 或未知自定义驱动且启用锁则报错，非生产告警），不信任配置字符串或覆盖驱动名。
 - **database 后端**：值用 gob 编码（与 redis 一致，`init` 预注册常用动态类型），存 `cache_entries` 表（`cache_key` 主键、`payload`、`expires_at` 索引）；`Set` 用 GORM `ON CONFLICT DO UPDATE` upsert；`GetAndDelete` 条件删除保证并发只消费一次；`DeleteByPrefix` 用 `substr(cache_key,1,n)=prefix`（跨 sqlite/mysql/postgres，规避 LIKE 通配符转义差异）；`Clear` 删除非保留键、保留锁/session/refresh/permission/captcha/notification/rate-limit 前缀；过期条目读取时惰性清理并每 256 次写入机会式批量清理；`table` 可配并做标识符校验。
 - **database 表创建**：`app.env != production` 驱动打开时自动 `EnsureDatabaseCacheTable` 建表；生产不自动建表，由 `go run . migrate` 在跑完文件迁移后幂等建表（遵循 `cache.database.table`）；未迁移时写操作返回错误提示运行 `go run . migrate`；传统 `Get`/`Has`/`GetAndDelete` 仍按 miss 返回，错误感知读取会返回表不存在的后端错误（安全路径 fail-closed）；`migrate:rollback` 不删表。
+- **T121 高 fan-in facade 内部整理**：公开 `cache` 包与 import 路径/96 个导出入口保持不变;内部并行化拆分:`cache/internal/codec` 承载 gob 编码与常用类型注册,`cache/internal/value` 承载内存/ristretto 深拷贝,`cache/internal/ttl` 统一 TTL 归一;`options.go` 独立构造装配,`result.go`/`legacy.go` 分离 ReadResult 契约与 legacy adapter/Fetch,`database*.go` 按 schema/driver、read、write、atomic lock 分文件;legacy adapter、corrupt/unavailable、GETDEL、AtomicLockStore/DistributedLockStore 语义不变。
 - Provider `cache` 读 `[cache]`，`bootstrap.assemble` 通过 `cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...)` 装配后 `app.SetCache`（`cache.New` 旧签名保留兼容）；Provider 中调用 `app.SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件（旧实例与新实例都在关闭时清理）；
 - 验证码、会话、权限查询都消费同一接口，`[cache] driver` 一处切换全局生效。
 

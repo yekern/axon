@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T120 已完成,T121-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T121 已完成,T122 待实施。
 
 ### 任务分类总览
 
@@ -1405,7 +1405,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`cache/{cache.go,compat.go,memory.go,redis.go,database.go,ristretto.go,atomic.go,*_test.go}`、`cache/internal/*`、`docs/architecture/cache.md`
 - **依赖**：T108
 - **验收线**：`go test ./cache ./database ./lock ./bootstrap -count=1` 与 `-race` 全绿；全部 cache backend/legacy adapter/ErrorAware/Fetch/GETDEL/DistributedLockStore 测试不回归；无公开 import 变更。
-- **回归测试**：memory/redis/database/ristretto CRUD/TTL/GETDEL、Fetch/FetchAndDelete/ErrorAware、legacy adapter、corrupt/unavailable、AtomicLock/DistributedLock、生产锁检测；**状态**:未开始
+- **回归测试**:memory/redis/database/ristretto CRUD/TTL/GETDEL、Fetch/FetchAndDelete/ErrorAware、legacy adapter、corrupt/unavailable、AtomicLock/DistributedLock、生产锁检测;**状态**:已实现
 
 ### T122 `router` 高 fan-in facade 内部 helper 整理（P3）
 - **来源**：`router` 1600 行/13 文件，约 92 个导出函数；`router.go` 608 行，高 fan-in(7) 且被 routerwire/middleware/apidoc 广泛依赖。
