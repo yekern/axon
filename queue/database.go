@@ -20,10 +20,14 @@ import (
 )
 
 const (
-	defaultQueueTable = "queue_jobs"
-	defaultPoll       = 100 * time.Millisecond
-	queueLease        = 30 * time.Second
+	defaultQueueTable        = "queue_jobs"
+	defaultPoll              = 100 * time.Millisecond
+	queueLease               = 30 * time.Second
+	defaultRenewFailLimit    = 2
+	defaultRenewTimeoutLimit = 5 * time.Second
 )
+
+var errLeaseLost = errors.New("queue: database lease lost")
 
 var queueTableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -46,6 +50,12 @@ type databaseQueue struct {
 	retryMax int
 	lease    time.Duration
 	ready    atomic.Bool
+
+	renewFailLimit int
+	renewTimeout   time.Duration
+	// updateLease is a narrow seam used by tests to inject SQL failures or
+	// ownership loss without swapping the whole DB; nil uses GORM directly.
+	updateLease func(ctx context.Context, id uint64, token string, until time.Time) (int64, error)
 }
 
 func normalizeQueueTable(raw string) (string, error) {
@@ -89,11 +99,12 @@ func newDatabaseQueue(cfg config.QueueConfig, db *gorm.DB, env string) (*databas
 		poll = defaultPoll
 	}
 	q := &databaseQueue{
-		db:       db,
-		table:    table,
-		poll:     poll,
-		retryMax: cfg.RetryMax,
-		lease:    queueLease,
+		db:             db,
+		table:          table,
+		poll:           poll,
+		retryMax:       cfg.RetryMax,
+		lease:          queueLease,
+		renewFailLimit: defaultRenewFailLimit,
 	}
 	if env != "production" {
 		if err := EnsureDatabaseQueueTable(db, table); err != nil {
@@ -261,7 +272,7 @@ func (q *databaseQueue) worker(ctx context.Context, topic string, jobs <-chan *q
 			if !ok {
 				return
 			}
-			if err := q.processClaimed(ctx, topic, job, handler); err != nil {
+			if err := q.processClaimed(ctx, topic, job, handler); err != nil && !errors.Is(err, errLeaseLost) {
 				fail(err)
 			}
 			<-sem
@@ -282,12 +293,20 @@ func (q *databaseQueue) processClaimed(ctx context.Context, topic string, job *q
 	if job.LockedBy != nil {
 		token = *job.LockedBy
 	}
+	jobCtx, jobCancel := context.WithCancel(ctx)
+	defer jobCancel()
+	var lost atomic.Bool
 	stopRenew := make(chan struct{})
 	renewDone := make(chan struct{})
-	go q.renewLease(job.ID, token, stopRenew, renewDone)
-	outcome, _ := Process(ctx, &msg, handler, q.retryMax)
+	go q.renewLease(job.ID, token, jobCancel, stopRenew, renewDone, &lost)
+	outcome, _ := Process(jobCtx, &msg, handler, q.retryMax)
 	close(stopRenew)
 	<-renewDone
+	if lost.Load() {
+		// Ownership was lost; another consumer may already own/reprocess this row.
+		// Do not ack, requeue, or dead-letter stale work over it.
+		return errLeaseLost
+	}
 	return q.finish(ctx, job.ID, token, topic, &msg, outcome)
 }
 
@@ -355,26 +374,73 @@ func newLeaseToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func (q *databaseQueue) renewLease(id uint64, token string, stop <-chan struct{}, done chan<- struct{}) {
+func (q *databaseQueue) renewLease(id uint64, token string, cancelJob context.CancelFunc, stop <-chan struct{}, done chan<- struct{}, lost *atomic.Bool) {
 	defer close(done)
 	interval := q.lease / 3
 	if interval <= 0 {
 		return
 	}
+	limit := q.renewFailLimit
+	if limit <= 0 {
+		limit = defaultRenewFailLimit
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	failures := 0
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
-			now := time.Now()
-			// Only the current lease owner may extend the row.
-			_ = q.db.WithContext(context.Background()).Table(q.table).
-				Where("id = ? AND locked_by = ?", id, token).
-				Update("locked_until", now.Add(q.lease)).Error
+			// Renew with an independent bounded context. The consumer/parent
+			// context may already be canceled during shutdown, but lease
+			// bookkeeping must still be able to finish or report loss.
+			ctx, cancel := context.WithTimeout(context.Background(), q.renewTimeoutDuration())
+			rows, err := q.updateLeaseRow(ctx, id, token, time.Now().Add(q.lease))
+			cancel()
+			if err != nil {
+				failures++
+				if failures >= limit {
+					lost.Store(true)
+					cancelJob()
+					return
+				}
+				continue
+			}
+			if rows == 0 {
+				// The row vanished or its locked_by token changed: ownership is
+				// definitively lost, so stop the handler immediately.
+				lost.Store(true)
+				cancelJob()
+				return
+			}
+			failures = 0
 		}
 	}
+}
+
+func (q *databaseQueue) renewTimeoutDuration() time.Duration {
+	if q.renewTimeout > 0 {
+		return q.renewTimeout
+	}
+	timeout := defaultRenewTimeoutLimit
+	if half := q.lease / 2; half > 0 && half < timeout {
+		timeout = half
+	}
+	if timeout < time.Millisecond {
+		timeout = time.Millisecond
+	}
+	return timeout
+}
+
+func (q *databaseQueue) updateLeaseRow(ctx context.Context, id uint64, token string, until time.Time) (int64, error) {
+	if q.updateLease != nil {
+		return q.updateLease(ctx, id, token, until)
+	}
+	res := q.db.WithContext(ctx).Table(q.table).
+		Where("id = ? AND locked_by = ?", id, token).
+		Update("locked_until", until)
+	return res.RowsAffected, res.Error
 }
 
 func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic string, msg *Message, outcome Outcome) error {

@@ -580,11 +580,11 @@
 
 - **来源**：F-13、P-2（续租忽略错误、无超时、不检查 RowsAffected、不取消 handler）
 - **行为**：续租使用独立有 timeout 的 context；检查 DB error 与 `RowsAffected==0`，连续失败达到阈值时取消当前 job 的 handler context/标记 lost；lease 计算避免误用被取消的父 context；finish 保持 token 条件 ownership 校验；不改变队列公开接口。
-- **文件**：`queue/database.go`、`queue/database_test.go`、`queue/review_regression_test.go`、`docs/architecture/queue.md`
+- **文件**：`queue/database.go`、`queue/review_regression_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
 - **依赖**：T3、T14
 - **验收线**：`go test ./queue -run 'TestDatabase|TestDatabaseConcurrent'` 全绿；模拟续租失败/RowsAffected=0 时 handler 收到取消且不会继续写入；正常长任务续租仍保持 lease；现有并发/DLQ 测试通过。
 - **回归测试**：新增续租 SQL 失败、被抢占、时钟偏移、context 取消测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T58 RabbitMQ 连接/确认/延迟队列可靠性（必须修复 · P1）
 

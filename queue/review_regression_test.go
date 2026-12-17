@@ -218,6 +218,201 @@ func TestRedisStreamMaxLenRetention(t *testing.T) {
 	}
 }
 
+func TestDatabaseLeaseLostOnOwnershipChangeCancelsHandler(t *testing.T) {
+	q, db := testDatabaseQueue(t, 1)
+	q.lease = 60 * time.Millisecond
+	q.renewTimeout = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := q.Publish(context.Background(), "events", &Message{ID: "1", Body: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	handler := func(hctx context.Context, _ *Message) error {
+		close(started)
+		<-hctx.Done()
+		close(canceled)
+		return hctx.Err()
+	}
+	consumeErr := make(chan error, 1)
+	go func() {
+		consumeErr <- q.Consume(ctx, "events", "g", handler, WithConcurrency(1))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	// Simulate another consumer/owner taking the row (RowsAffected == 0 on renew).
+	if err := db.Table(q.table).Where("topic = ?", "events").Updates(map[string]any{
+		"locked_by":    "other-owner",
+		"locked_until": time.Now().Add(time.Minute),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler context was not canceled after lease ownership loss")
+	}
+	cancel()
+	select {
+	case err := <-consumeErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Consume error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consume did not return after cancel")
+	}
+	var row queueJob
+	if err := db.Table(q.table).Where("topic = ?", "events").First(&row).Error; err != nil {
+		t.Fatalf("row should remain for the new owner: %v", err)
+	}
+	if row.LockedBy == nil || *row.LockedBy != "other-owner" {
+		t.Fatalf("row owner = %v, want other-owner", row.LockedBy)
+	}
+}
+
+func TestDatabaseRenewFailureCancelsHandlerAfterThreshold(t *testing.T) {
+	q, db := testDatabaseQueue(t, 1)
+	q.lease = 60 * time.Millisecond
+	q.renewTimeout = 15 * time.Millisecond
+	q.renewFailLimit = 2
+	var calls atomic.Int32
+	var hasDeadline atomic.Bool
+	q.updateLease = func(ctx context.Context, _ uint64, _ string, _ time.Time) (int64, error) {
+		if _, ok := ctx.Deadline(); ok {
+			hasDeadline.Store(true)
+		}
+		calls.Add(1)
+		return 0, errors.New("lease store unavailable")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := q.Publish(context.Background(), "events", &Message{ID: "1", Body: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	handler := func(hctx context.Context, _ *Message) error {
+		close(started)
+		<-hctx.Done()
+		close(canceled)
+		return hctx.Err()
+	}
+	consumeErr := make(chan error, 1)
+	go func() {
+		consumeErr <- q.Consume(ctx, "events", "g", handler, WithConcurrency(1))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler context not canceled after consecutive renew failures")
+	}
+	if !hasDeadline.Load() {
+		t.Fatal("lease renewal did not use a bounded context with deadline")
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("renew attempts = %d, want at least 2 before cancellation", calls.Load())
+	}
+	cancel()
+	select {
+	case err := <-consumeErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Consume error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consume did not return")
+	}
+	// Lease loss must skip finish, leaving the row for recovery rather than acking
+	// or overwriting another owner's work.
+	var count int64
+	if err := db.Table(q.table).Where("topic = ?", "events").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("row count after lost lease = %d, want 1", count)
+	}
+}
+
+func TestDatabaseLongHandlerRenewsLease(t *testing.T) {
+	q, db := testDatabaseQueue(t, 1)
+	q.lease = 80 * time.Millisecond
+	q.renewTimeout = 30 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := q.Publish(context.Background(), "events", &Message{ID: "1", Body: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	checked := make(chan bool, 1)
+	handler := func(_ context.Context, _ *Message) error {
+		var first queueJob
+		if err := db.Table(q.table).Where("topic = ?", "events").First(&first).Error; err != nil {
+			checked <- false
+			return err
+		}
+		close(started)
+		time.Sleep(3 * q.lease)
+		var later queueJob
+		if err := db.Table(q.table).Where("topic = ?", "events").First(&later).Error; err != nil {
+			checked <- false
+			return err
+		}
+		ok := first.LockedBy != nil && later.LockedBy != nil &&
+			*first.LockedBy == *later.LockedBy &&
+			later.LockedUntil != nil && later.LockedUntil.After(time.Now())
+		checked <- ok
+		return nil
+	}
+	consumeErr := make(chan error, 1)
+	go func() {
+		consumeErr <- q.Consume(ctx, "events", "g", handler, WithConcurrency(1))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	select {
+	case ok := <-checked:
+		if !ok {
+			t.Fatal("lease was not renewed while long handler was running")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler did not finish")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var count int64
+		if err := db.Table(q.table).Where("topic = ?", "events").Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("acked row was not deleted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-consumeErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Consume error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consume did not return")
+	}
+}
+
 func TestRedisInflightAtomicClaim(t *testing.T) {
 	q, _, _ := testQueue(t, 1)
 	if !q.claimInflight("events", "1-0") {
