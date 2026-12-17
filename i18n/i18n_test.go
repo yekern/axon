@@ -55,6 +55,13 @@ func TestPlural(t *testing.T) {
 	}
 }
 
+func TestTemplateDataStringMap(t *testing.T) {
+	m := testManager(t)
+	if got := m.TLang("zh", "greeting", map[string]string{"Name": "World"}); got != "你好，World" {
+		t.Fatalf("map[string]string template = %q, want 你好，World", got)
+	}
+}
+
 func TestTLang(t *testing.T) {
 	m := testManager(t)
 	if got := m.TLang("en", "hello"); got != "Hello" {

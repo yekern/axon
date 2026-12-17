@@ -13,6 +13,7 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/csrf"
+	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/support"
@@ -138,6 +139,38 @@ func TestContextView(t *testing.T) {
 	rNilView.GET("/nilview", func(ctx *Context) { ctx.Render("home", nil) })
 	if w = doRequest(t, rNilView, "GET", "/nilview"); w.Code != http.StatusInternalServerError {
 		t.Fatalf("GET /nilview = %d, want 500", w.Code)
+	}
+}
+
+func TestContextViewCSRFRotatesAfterRegenerate(t *testing.T) {
+	_, sm, renderer := setupViewTest(t)
+	r := newTestRouter(t)
+	r.SetServices(func(ctx *Context) {
+		ctx.Set("view", renderer)
+		ctx.Set(string(support.SessionKey), sm)
+	})
+	r.GET("/regenerate", func(ctx *Context) {
+		s := sm.From(ctx.Context)
+		s.Set(csrf.SessionKey, "old-token")
+		s.Set(csrf.SessionIDKey, s.ID())
+		if err := s.Regenerate(); err != nil {
+			ctx.Fail(axonhttp.ErrInternal)
+			return
+		}
+		ctx.Render("nose", nil)
+	})
+	w := doRequest(t, r, "GET", "/regenerate")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if strings.Contains(body, "old-token") {
+		t.Fatalf("stale CSRF token rendered after Regenerate: %q", body)
+	}
+	start := strings.IndexByte(body, '[')
+	end := strings.IndexByte(body, ']')
+	if start < 0 || end < start || end-start-1 != 64 {
+		t.Fatalf("rendered body = %q, want a fresh 64-char token", body)
 	}
 }
 

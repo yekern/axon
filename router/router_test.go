@@ -291,3 +291,33 @@ func TestIdentity(t *testing.T) {
 		t.Fatalf("got %q", w.Body.String())
 	}
 }
+
+func TestNoRouteRunsGlobalMiddleware(t *testing.T) {
+	r := newTestRouter(t)
+	r.Use(func(c *Context) {
+		c.Header("X-MW", "1")
+		c.Next()
+	})
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		w := doRequest(t, r, method, "/missing")
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s /missing = %d, want 404", method, w.Code)
+		}
+		if w.Header().Get("X-MW") != "1" {
+			t.Fatalf("%s /missing did not run global middleware", method)
+		}
+	}
+}
+
+func TestRawRouteBypassesGlobalMiddleware(t *testing.T) {
+	r := newTestRouter(t)
+	r.Use(func(c *Context) {
+		c.Header("X-MW", "1")
+		c.Next()
+	})
+	r.GET("/probe", func(c *Context) { c.Status(http.StatusOK) }).Raw()
+	w := doRequest(t, r, "GET", "/probe")
+	if w.Code != http.StatusOK || w.Header().Get("X-MW") != "" {
+		t.Fatalf("raw probe = %d mw=%q", w.Code, w.Header().Get("X-MW"))
+	}
+}
