@@ -57,4 +57,5 @@ key = "base64:..."      # key:generate 生成；生产用 AXON_APP_KEY
 - T82 多代密钥环与重加密：key-id/v3 密文元数据、多代 keyring、旧 v1/v2 兼容、cookie previous HMAC、`crypt:reencrypt` dry-run/备份/回滚/续跑与密钥轮换文档。
 - T89 `crypt.Encrypted` 作用域绑定：DB Scope/GORM statement context 注入 Application cipher、v3 key-id 读取注册表、无 scope 全局 Default 兼容与多应用并发隔离。
 - T100 `crypt:reencrypt` WAL 崩溃尾部恢复：续跑前修复尾部半行、rollback 忽略并告警尾部不完整碎片、中间损坏拒绝。
+- T113 `crypt:reencrypt` 内部阶段化：`prepareReencryptRun`/`buildReencryptPending`/`applyReencryptBatch`/`writeBackupJournalBatch`/`updateReencryptRows` 与 rollback 的 `rollbackBatch`/`rollbackEntry`；公开 CLI/JSONL/日志与 T95/T100 注入 seam 不变。
 - T95 `crypt:reencrypt` 备份日志原子性与生产保护：pre-commit fsync 日志、事务失败截断补偿、rollback 跨批/字段/重复校验、production `--force` 边界。

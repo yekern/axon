@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T112 已完成,T113-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T113 已完成,T114-T122 待实施。
 
 ### 任务分类总览
 
@@ -1341,7 +1341,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/internal/reencrypt/{engine.go,journal.go,rollback.go,command.go,*_test.go}`、`docs/manual/crypt.md`、`docs/architecture/crypt.md`
 - **依赖**：T108
 - **验收线**：`go test ./bootstrap/internal/reencrypt ./crypt -count=1` 与 `-race` 全绿；`runReencrypt` 达到规模门禁；T95/T100 崩溃、尾部恢复、幂等、续跑、生产 guard 回归全通过。
-- **回归测试**：dry-run/幂等/续跑、pre-commit journal 写入失败/事务失败截断、尾部半行修复、中间损坏拒绝、rollback 字段/重复/顺序、production `--force`；**状态**:未开始
+- **回归测试**：dry-run/幂等/续跑、pre-commit journal 写入失败/事务失败截断、尾部半行修复、中间损坏拒绝、rollback 字段/重复/顺序、production `--force`；**状态**:已实现
 
 ### T114 `database` migration 内部化与分页文件拆分（P2/P3）
 - **来源**：`database` 2024 行/11 文件；`migrate.go` 412 行承载 goose provider/dialect/lock/迁移流程，`pagination.go` 529 行混合 offset/cursor 与 Repository helper。

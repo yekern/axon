@@ -67,97 +67,8 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 		for i := start; i >= end; i-- {
 			batch = append(batch, entries[i])
 		}
-		batchRestored, batchSkipped := 0, 0
-		var failedEntry reencryptJournalEntry
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			for _, entry := range batch {
-				cols := make([]string, 0, len(entry.New))
-				for col := range entry.New {
-					cols = append(cols, col)
-				}
-				// Deterministic select order.
-				sortStrings(cols)
-				rows, err := tx.Table(entry.Table).
-					Select(strings.Join(append([]string{entry.IDColumn}, cols...), ", ")).
-					Where(entry.IDColumn+" = ?", entry.ID).
-					Limit(1).
-					Rows()
-				if err != nil {
-					return err
-				}
-				current := make(map[string]sql.NullString, len(cols))
-				found := false
-				for rows.Next() {
-					dest := make([]sql.NullString, len(cols)+1)
-					ptrs := make([]any, len(dest))
-					for i := range dest {
-						ptrs[i] = &dest[i]
-					}
-					if err := rows.Scan(ptrs...); err != nil {
-						_ = rows.Close()
-						return err
-					}
-					found = true
-					for i, col := range cols {
-						current[col] = dest[i+1]
-					}
-				}
-				rerr := rows.Err()
-				_ = rows.Close()
-				if rerr != nil {
-					return rerr
-				}
-				if !found {
-					failedEntry = entry
-					return fail(entry, "row not found", nil)
-				}
-				matchesNew, matchesOld := true, true
-				for _, col := range cols {
-					cell := current[col]
-					if !cell.Valid || cell.String != entry.New[col] {
-						matchesNew = false
-					}
-					if !cell.Valid || cell.String != entry.Old[col] {
-						matchesOld = false
-					}
-				}
-				if matchesOld && !matchesNew {
-					batchSkipped++
-					continue
-				}
-				if !matchesNew {
-					failedEntry = entry
-					return fail(entry, "concurrent modification: current value matches neither old nor new journal value", nil)
-				}
-				if opts.dryRun {
-					batchRestored++
-					continue
-				}
-				q := tx.Table(entry.Table).Where(entry.IDColumn+" = ?", entry.ID)
-				for _, col := range cols {
-					q = q.Where(col+" = ?", entry.New[col])
-				}
-				oldValues := make(map[string]any, len(entry.Old))
-				for col, val := range entry.Old {
-					oldValues[col] = val
-				}
-				res := q.Updates(oldValues)
-				if res.Error != nil {
-					failedEntry = entry
-					return fail(entry, "update failed", res.Error)
-				}
-				if res.RowsAffected != 1 {
-					failedEntry = entry
-					return fail(entry, "concurrent modification during rollback", nil)
-				}
-				batchRestored++
-			}
-			return nil
-		})
+		batchRestored, batchSkipped, err := rollbackBatch(ctx, db, opts, batch, fail)
 		if err != nil {
-			if failedEntry.ID == "" {
-				failedEntry = batch[0]
-			}
 			fmt.Fprintf(out, "%s summary restored_rows=%d skipped=%d failures=%d\n", mode, restored, skipped+batchSkipped, failures)
 			return fmt.Errorf("crypt:reencrypt: rollback batch rolled back: %w", err)
 		}
@@ -168,6 +79,102 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 	}
 	fmt.Fprintf(out, "%s summary restored_rows=%d skipped=%d failures=%d\n", mode, restored, skipped, failures)
 	return nil
+}
+
+func rollbackBatch(ctx context.Context, db *gorm.DB, opts reencryptOptions, batch []reencryptJournalEntry, fail func(reencryptJournalEntry, string, error) error) (restored, skipped int, err error) {
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, entry := range batch {
+			restoredOne, skippedOne, err := rollbackEntry(tx, entry, opts, fail)
+			if err != nil {
+				return err
+			}
+			if restoredOne {
+				restored++
+			}
+			if skippedOne {
+				skipped++
+			}
+		}
+		return nil
+	})
+	return restored, skipped, err
+}
+
+func rollbackEntry(tx *gorm.DB, entry reencryptJournalEntry, opts reencryptOptions, fail func(reencryptJournalEntry, string, error) error) (restored, skipped bool, err error) {
+	cols := make([]string, 0, len(entry.New))
+	for col := range entry.New {
+		cols = append(cols, col)
+	}
+	// Deterministic select order.
+	sortStrings(cols)
+	rows, err := tx.Table(entry.Table).
+		Select(strings.Join(append([]string{entry.IDColumn}, cols...), ", ")).
+		Where(entry.IDColumn+" = ?", entry.ID).
+		Limit(1).
+		Rows()
+	if err != nil {
+		return false, false, err
+	}
+	current := make(map[string]sql.NullString, len(cols))
+	found := false
+	for rows.Next() {
+		dest := make([]sql.NullString, len(cols)+1)
+		ptrs := make([]any, len(dest))
+		for i := range dest {
+			ptrs[i] = &dest[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			_ = rows.Close()
+			return false, false, err
+		}
+		found = true
+		for i, col := range cols {
+			current[col] = dest[i+1]
+		}
+	}
+	rerr := rows.Err()
+	_ = rows.Close()
+	if rerr != nil {
+		return false, false, rerr
+	}
+	if !found {
+		return false, false, fail(entry, "row not found", nil)
+	}
+	matchesNew, matchesOld := true, true
+	for _, col := range cols {
+		cell := current[col]
+		if !cell.Valid || cell.String != entry.New[col] {
+			matchesNew = false
+		}
+		if !cell.Valid || cell.String != entry.Old[col] {
+			matchesOld = false
+		}
+	}
+	if matchesOld && !matchesNew {
+		return false, true, nil
+	}
+	if !matchesNew {
+		return false, false, fail(entry, "concurrent modification: current value matches neither old nor new journal value", nil)
+	}
+	if opts.dryRun {
+		return true, false, nil
+	}
+	q := tx.Table(entry.Table).Where(entry.IDColumn+" = ?", entry.ID)
+	for _, col := range cols {
+		q = q.Where(col+" = ?", entry.New[col])
+	}
+	oldValues := make(map[string]any, len(entry.Old))
+	for col, val := range entry.Old {
+		oldValues[col] = val
+	}
+	res := q.Updates(oldValues)
+	if res.Error != nil {
+		return false, false, fail(entry, "update failed", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return false, false, fail(entry, "concurrent modification during rollback", nil)
+	}
+	return true, false, nil
 }
 
 func readRollbackJournal(path string, out io.Writer) ([]reencryptJournalEntry, error) {
