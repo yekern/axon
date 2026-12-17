@@ -251,3 +251,21 @@ type Options = bootoptions.Options
 | CLI lazy boot/teardown 语义被破坏 | `cli.Params` 保留 boot 回调/afterLoad/shutdown 契约；迁移/seed/业务 command 测试覆盖 |
 | 测试拆分掩盖回归 | 任务内同步迁移对应测试，不删除断言；公共 facade 测试保留外部视角 |
 | 过度抽象 | 坚持显式函数/值结构，不引入容器、隐式注册或反射注入 |
+
+## 10. T101 基线与当前度量
+
+度量脚本：[`scripts/measure-bootstrap.sh`](../../scripts/measure-bootstrap.sh)。拆分前基线为 T101 前的提交 `7552bde`；T101 只抽离 Options 类型定义并新增 facade 兼容测试，没有移动启动逻辑：
+
+| 指标 | T101 前 | T101 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 8522 | 8471 |
+| 根包生产代码行数（非测试） | 3202 | 3112 |
+| 根包测试行数 | 5320 | 5359（新增 facade 兼容测试） |
+| `bootstrap/bootstrap.go` | 1484 | 1484 |
+| `bootstrap/reencrypt.go` | 720 | 720 |
+| `bootstrap/bootstrap_test.go` | 1763 | 1763 |
+| `bootstrap/options/options.go` | — | 101 |
+| `go list -deps ./bootstrap` | 977 | 978（新增 options 包） |
+| `go list -deps ./cmd` | 985 | 986 |
+
+T101 兼容性约束已由 `bootstrap/facade_compat_test.go` 锁定：`bootstrap.Options` 与 `bootstrap/options.Options` 类型恒等，`Bootstrap/Run/NewRootCommand/OnClose/RegisterProbe/RunCloseHooks/RunProbes` 公开签名不变。后续 T102-T107 的目标是让 `bootstrap.go` 从 1484 行逐阶段降到 facade 规模（目标 < 250 行），并让 `bootstrap/internal/*` 成为可独立测试、不可反向 import 公共 `bootstrap` 的边界。

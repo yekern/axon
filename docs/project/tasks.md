@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)与阶段 9 Bootstrap 拆分(T101-T107)已排期,待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101 已完成,T102-T107 待实施。
 
 ### 任务分类总览
 
@@ -1219,7 +1219,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/options.go`、`bootstrap/options/options.go`、`bootstrap/facade_test.go`、`docs/architecture/bootstrap.md`、`docs/architecture/core-architecture.md`、`docs/README.md`、`scripts/measure-minimal.sh`（或新 `scripts/measure-bootstrap.sh`）
 - **依赖**：无（建议先于阶段 8 任务执行或独立执行）
 - **验收线**：`go test ./bootstrap ./cmd -count=1` 全绿；`clients`仍可写 `bootstrap.Options{...}` 且所有原公开函数签名不变；公共包不再需要 import `bootstrap` 内部实现即可使用 Options 类型；度量基线入文档。
-- **回归测试**：Options 字段/类型别名编译、原有 bootstrap CLI/生成项目编译、拆分前后依赖文件列表对比；**状态**:未开始
+- **回归测试**：Options 字段/类型别名编译、原有 bootstrap CLI/生成项目编译、拆分前后依赖文件列表对比；**状态**:已实现
 
 ### T102 Runtime 生命周期与 serving Gin mode 收口（P2）
 - **来源**：`bootstrap/bootstrap.go` 同时持有 `bootMu`、`globalEpoch`、`globalOwnershipMu`、`activeMu/activeApp`、`servingMu/servingApps`、`fallbackApp` 及 package shims/wrapper，锁和生命周期所有权混在启动主流程中。
