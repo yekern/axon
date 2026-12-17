@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待按优先级实施。
 
 ### 任务分类总览
 
@@ -1138,3 +1138,59 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **依赖**:T82
 - **验收线**:`go test ./bootstrap ./crypt -count=1` 与 `go test -race ./bootstrap ./crypt -count=1` 全绿;模拟提交后备份写入失败/进程中断可恢复或明确拒绝且不产生不可回滚静默变更;rollback 校验和 production guard 测试通过。
 - **回归测试**:备份持久化失败补偿/恢复、JSONL 损坏/字段不匹配/重复记录、production guard、dry-run/幂等/回滚/续跑不回归;**状态**:已实现
+
+---
+
+## 阶段 8 · 后续治理规划（T96–T100，按优先级）
+
+> 来源：T90/T94/T95 收口后再次检查源码、真实依赖验收与生命周期实现。阶段 8 不重复阶段 7 已完成修复，聚焦真实依赖的可观测性/状态准确性、云存储能力边界、长期运行资源所有权、可选驱动真正按需拆分，以及 reencrypt 崩溃尾部恢复。每片仍按「独立提交、先补回归、只改候选文件清单」执行。
+
+### 优先级总览
+
+| 任务 | 等级 | 来源 | 主题 | 依赖 |
+|---|---|---|---|---|
+| T96 外部队列 Probe 与驱动状态收口 | **P2** | T74/T81/T90 | RocketMQ Probe 仍固定未验证、NSQ Probe 仅首个 producer、生产警告与本地真实验收记录不一致 | T74、T81、T90 |
+| T97 云存储高级能力与可选云真实凭据验收 | **P2/P3** | T85/T90 | Kodo 不支持分片/流式、OBS 不支持 SSE，OSS/COS/OBS/Kodo 只有 helper/mock 验证 | T85、T90 |
+| T98 作用域/密钥注册表生命周期清理 | **P3** | T88/T89 | `dbScopeRegistry`/`keyIDRegistry` 永久持有已关闭 DB/Application cipher | T88、T89 |
+| T99 可选驱动真正子包化与细粒度按需注册 | **P3** | T83/T94 | `axon_core` 仍按整包粗粒度排除全部云/broker 驱动，默认生成项目仍全量依赖 | T83、T94 |
+| T100 `reencrypt` WAL 分段/崩溃尾部恢复增强 | **P3** | T95 | 单批 fsync 已消除 commit 后丢日志窗口，但 OS 崩溃写半行仍会使整份 JSONL rollback 拒绝 | T95 |
+
+### T96 外部队列 Probe 与驱动状态收口（P2）
+- **来源**：T74/T81/T90 后 `rocketMQQueue.Probe` 仍固定返回 `ErrProbeUnverified`，`/readyz` 在 production 使用 RocketMQ 时永远 503；NSQ Probe 只检查首个 nsqd 的 producer 连接，不覆盖其他 nsqd/lookupd/consumer 边界；bootstrap production 警告仍写“未在真实 broker 验证”，与 T90 已执行本地 Compose RabbitMQ/NSQ/RocketMQ 的记录不一致。
+- **行为**：为 RocketMQ 实现可验证 Probe 或明确的配置化探测策略（默认保持 fail-closed；若 SDK 无可靠健康检查，则提供明确 opt-in 配置并在 `/readyz` 输出可诊断状态）；NSQ Probe 覆盖全部配置 nsqd（producer 建连/写入边界）并明确不声称覆盖 consumer/lookupd/集群故障转移；按 T90 真实验证结果更新 production 警告/文档为“本地实连已回归，跨机故障注入/长期稳定性需业务验收”，不得删除失败保护。
+- **候选文件**：`queue/{drivers.go,nsq.go,rocketmq.go,cloud_test.go,integration_test.go}`、`config/queue.go`、`config/defaults.go`、`scaffold/templates/config.toml.tmpl`、`bootstrap/{bootstrap.go,bootstrap_test.go}`、`docs/manual/queue.md`、`docs/architecture/queue.md`
+- **依赖**：T74、T81、T90
+- **验收线**：`go test ./queue ./bootstrap ./config -count=1` 与 `go test -race ./queue ./bootstrap -count=1` 全绿；`scripts/broker-integration.sh` 仍可运行并通过；RocketMQ/NSQ Probe 各状态有确定测试；production 警告/文档准确区分本地实连验证与生产级故障转移未验证；`/readyz` 不会静默健康。
+- **回归测试**：RocketMQ 探针成功/失败/超时/未验证策略、NSQ 多 nsqd Probe、无 broker skip、生产警告日志、readyz 503 行为；**状态**:未开始
+
+### T97 云存储高级能力与可选云真实凭据验收（P2/P3）
+- **来源**：T85 明确 Kodo 不支持 unknown-length/超过 16 MiB multipart、OBS 不支持 SSE AES256；T90 仅对 SeaweedFS S3 执行了真实往返，OSS/COS/OBS/Kodo 真实凭据路径仍只有 helper/mock 构造验证。
+- **行为**：补齐 Kodo 分片上传/未知长度流式能力（或确认 SDK 限制并把错误边界/替代流程写入契约）；评估并实现 OBS 服务端加密支持（或明确永久不支持与迁移建议）；为 OSS/COS/OBS/Kodo 增加 SDK 级 HTTP mock 或可注入 transport 测试覆盖 multipart 分片/重试/Abort、checksum、ACL/SSE、Copy/Move/List 分页；扩展 env-gated 真实云验收说明与脚本，能提供凭据时逐项执行并记录结果，无凭据时保持显式 skip，不把 mock 写成云厂商真实结论。
+- **候选文件**：`filesystem/{kodo.go,obs.go,helpers.go,storage.go,cloud_upload_test.go,cloud_integration_test.go}`、`scripts/storage-integration.sh`、`docs/manual/storage.md`、`docs/architecture/storage.md`
+- **依赖**：T85、T90
+- **验收线**：`go test ./filesystem -count=1` 与 `go test -race ./filesystem -count=1` 全绿；能力矩阵与真实实现一致；新增 Kodo/OBS 能力测试和 OSS/COS/OBS/Kodo 出错/取消/分片清理回归；真实云环境（若提供凭据）验收记录如实入文档，无凭据 skip 原因可见。
+- **回归测试**：Kodo 16 MiB+ 分片/流式、OBS SSE 或明确拒绝、各云 multipart 重试/Abort/checksum mismatch、ACL/SSE 能力边界、无凭据 skip；**状态**:未开始
+
+### T98 作用域/密钥注册表生命周期清理（P3）
+- **来源**：T88 的 `database.dbScopeRegistry sync.Map` 以 `*gorm.DB` 为 key 永久保存 Scope；T89 的 `crypt.scope.go` `keyIDRegistry map[string]*Cipher` 永久持有所有创建过的 cipher（含密钥与 keyring），长期运行/多 Application 启停会保留已关闭 DB 与旧 cipher，且缺少显式所有权释放。
+- **行为**：为 DB Scope 注册表提供与 `database.Manager.Close`/Application close 绑定的注销/最终清理语义（同时保证同一 DB 存活期间 `ScopeForDB`/AutoMigrate 可用）；为 crypt key-id 注册表增加引用/作用域所有权，在 Application 关闭时移除本应用独占 cipher，保留仍被存活 keyring/Scope 引用的 key id 用于旧密文读取；避免清理与并发读写竞态；若保留兼容全局 `ApplyScope`/`NewCipher` 调用则明确其生命周期与可观测测试接口。
+- **候选文件**：`database/{scope.go,manager.go,gorm.go,scope_test.go}`、`crypt/{scope.go,cipher.go,encrypted.go,cipher_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`docs/architecture/database.md`、`docs/architecture/crypt.md`
+- **依赖**：T88、T89
+- **验收线**：`go test ./database ./crypt ./bootstrap -count=1` 与 `-race` 全绿；应用/Manager 关闭后注册表不继续持有对应对象（可通过测试清理钩子/弱引用计数/可观测长度验证）；双应用交替关闭后存活应用旧密文仍可读、已关闭应用独占 key id 正确清理；无并发 map race。
+- **回归测试**：DB Scope 注销后 AutoMigrate 回退行为、重复 ApplyScope/SetScope、cipher 共享 keyring 引用计数、应用交替关闭后 v3 解密、并发读写清理；**状态**:未开始
+
+### T99 可选驱动真正子包化与细粒度按需注册（P3）
+- **来源**：T83/T94 已增加 `-tags axon_core` 与 `axon new --minimal`/核心驱动测试，但可选云存储、云短信、云邮件和 NSQ/RocketMQ/RabbitMQ 驱动仍与核心包同目录，`axon_core` 只能整组粗粒度排除；生成项目完整模板仍默认编译全部第三方 SDK。
+- **行为**：将可选驱动拆为可独立 import 的驱动子包/注册包，或提供按驱动细粒度构建标签与显式注册入口（`filesystem.RegisterS3` 等类似边界）；生成项目明确可选驱动导入注册方式（默认完整模板保持行为兼容）；保持 `minimal` 模板与 core tag 测试真实覆盖；更新 `scripts/measure-minimal.sh` 展示完整/核心/驱动子包的依赖图和二进制差异。
+- **候选文件**：`filesystem/`、`sms/`、`mail/`、`queue/` 的驱动与测试文件/新子包、`scaffold/{scaffold.go,templates/*,templates_minimal/*,integration_test.go}`、`scripts/measure-minimal.sh`、`docs/manual/cli-scaffold.md`、`docs/architecture/framework-overview.md`
+- **依赖**：T83、T94
+- **验收线**：`go test ./... -count=1`、`go build -tags axon_core ./...`、`go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1` 全绿；可选驱动可独立导入/按需编译且默认行为不回归；生成完整与最小项目 `go mod tidy && go build ./... && go test ./...` 通过；度量脚本输出新旧依赖/体积对比。
+- **回归测试**：驱动注册/构建标签组合矩阵、core tag 测试、默认驱动行为、生成项目默认与 minimal 模板、度量脚本；**状态**:未开始
+
+### T100 `reencrypt` WAL 分段/崩溃尾部恢复增强（P3）
+- **来源**：T95 在提交前整批写入并 fsync 备份日志、事务失败截断，消除了“commit 成功后日志丢失”窗口；但操作系统崩溃或断电可能留下尾部半行 JSONL，当前 rollback 校验会因损坏整份文件拒绝，且缺少备份文件分段/checkpoint 恢复能力。
+- **行为**：为备份日志增加崩溃尾部恢复/分段或 checkpoint 机制（例如每批独立 segment 临时文件 fsync+rename，或明确校验只允许并修复尾部不完整行；不得静默跳过中间损坏行）；保持与现有 `--backup-file`/`--rollback-file` JSONL 契约兼容；新增崩溃点注入测试覆盖备份写入中/rename 前/commit 前后/进程重启恢复；生产 `--force`、dry-run、幂等、续跑语义保持。
+- **候选文件**：`bootstrap/{reencrypt.go,reencrypt_test.go}`、`docs/manual/crypt.md`、`docs/architecture/crypt.md`
+- **依赖**：T95
+- **验收线**：`go test ./bootstrap ./crypt -count=1` 与 `go test -race ./bootstrap ./crypt -count=1` 全绿；模拟尾部半行/分段中断可明确恢复或拒绝且不会静默丢失中间记录；rollback 跨批校验和既有测试保持通过。
+- **回归测试**：尾部半行恢复、中间损坏拒绝、分段/重命名失败补偿、重复/乱序/字段不匹配、dry-run/幂等/续跑/生产 guard 不回归；**状态**:未开始
