@@ -5,9 +5,10 @@ import (
 	"github.com/yekern/axon/support"
 )
 
-// {{.TypeName}}Policy implements auth.Policy for the "{{.FileName}}" resource.
-// It is registered in init via auth.RegisterPolicy; add business rules in
-// Authorize (admin bypass, ownership checks, etc.).
+// {{.TypeName}}Policy implements auth.Policy for the "{{.TypeName}}" resource.
+// It is registered in init under the canonical resource key "{{.ResourceKey}}"
+// via auth.RegisterPolicy; add business rules in Authorize (admin bypass,
+// ownership checks, etc.).
 type {{.TypeName}}Policy struct{}
 
 // Authorize reports whether id may perform action on resource.
@@ -19,5 +20,5 @@ func (p *{{.TypeName}}Policy) Authorize(id *support.Identity, action string, res
 }
 
 func init() {
-	auth.RegisterPolicy("{{.FileName}}", &{{.TypeName}}Policy{})
+	auth.RegisterPolicy("{{.ResourceKey}}", &{{.TypeName}}Policy{})
 }

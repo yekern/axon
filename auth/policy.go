@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/yekern/axon/support"
 )
@@ -20,10 +21,12 @@ var (
 )
 
 // RegisterPolicy registers p for the given resource name (e.g. "post" →
-// PostPolicy{}), normalized to lower-case. Registering the same name replaces
-// the previous policy; passing nil removes it. Type lookup in Can matches the
-// resource's Go type name (or the pointed-to type name for pointers) against
-// this key.
+// PostPolicy{}). Resource names are canonicalized by lowercasing and dropping
+// separators, so "UserProfile", "user_profile", "user-profile" and
+// "userprofile" all address the same policy key. Registering an existing
+// canonical key replaces the previous policy; passing nil removes it. Type
+// lookup in Can matches the resource's Go type name (or the pointed-to type
+// name for pointers) against this canonical key.
 func RegisterPolicy(resource string, p Policy) {
 	key := normalizeResource(resource)
 	if key == "" {
@@ -96,6 +99,17 @@ func isNilValue(v any) bool {
 	}
 }
 
+// normalizeResource canonicalizes a resource key shared by RegisterPolicy and
+// policyFor: case-insensitive, separators (underscores/hyphens/spaces/etc.)
+// removed, leaving only letters and digits. "UserProfile" and "user_profile"
+// therefore map to "userprofile".
 func normalizeResource(s string) string {
-	return strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
 }

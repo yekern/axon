@@ -204,6 +204,58 @@ func TestCan(t *testing.T) {
 	}
 }
 
+type UserProfile struct{ Owner string }
+
+func TestPolicyCanonicalResourceKeys(t *testing.T) {
+	id := &support.Identity{UserID: "u1"}
+
+	// Registration via snake_case must match a PascalCase Go type. A policy
+	// denial must not silently fall back to an authorizer that would allow.
+	deny := &policyFunc{fn: func(*support.Identity, string, any) bool { return false }}
+	auth.RegisterPolicy("user_profile", deny)
+	t.Cleanup(func() { auth.RegisterPolicy("userprofile", nil) })
+	az := &stubAuthorizer{result: true}
+	if auth.Can(id, az, "update", &UserProfile{Owner: "u1"}) {
+		t.Fatal("registered policy must take precedence over authorizer fallback")
+	}
+	if deny.calls != 1 {
+		t.Fatalf("policy calls = %d, want 1", deny.calls)
+	}
+	if az.calls != 0 {
+		t.Fatalf("authorizer called %d times despite matching policy", az.calls)
+	}
+
+	// Duplicate registration under a different spelling replaces the same
+	// canonical key instead of creating a second unreachable entry.
+	allow := &policyFunc{fn: func(*support.Identity, string, any) bool { return true }}
+	auth.RegisterPolicy("UserProfile", allow)
+	if !auth.Can(id, az, "view", UserProfile{Owner: "someone-else"}) {
+		t.Fatal("replacement policy for canonical key should allow")
+	}
+	if allow.calls != 1 || deny.calls != 1 || az.calls != 0 {
+		t.Fatalf("replacement calls allow=%d deny=%d authorizer=%d", allow.calls, deny.calls, az.calls)
+	}
+
+	// Unregistering through another canonical spelling removes the policy and
+	// restores RBAC fallback.
+	auth.RegisterPolicy("user-profile", nil)
+	if !auth.Can(id, az, "view", UserProfile{}) {
+		t.Fatal("removed policy should fall back to authorizer")
+	}
+	if az.calls != 1 || len(az.lastReq) != 1 || az.lastReq[0] != "view" {
+		t.Fatalf("authorizer fallback = calls %d req %v", az.calls, az.lastReq)
+	}
+
+	// Single-word keys remain lowercase and work with replacement/removal (the
+	// existing post tests cover this too).
+	postPolicy := &policyFunc{fn: func(*support.Identity, string, any) bool { return true }}
+	auth.RegisterPolicy("Post", postPolicy)
+	t.Cleanup(func() { auth.RegisterPolicy("post", nil) })
+	if !auth.Can(id, nil, "read", post{}) || postPolicy.calls != 1 {
+		t.Fatalf("single-word Post policy calls = %d", postPolicy.calls)
+	}
+}
+
 type article struct{}
 
 func TestFallbackRBAC(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // nameRe restricts a make name to identifier-safe characters (no '/', '\', or
@@ -40,12 +41,27 @@ func ParseFields(spec string) ([]Field, error) {
 
 // makeData is the substitution context for a make template.
 type makeData struct {
-	Package  string
-	Module   string // go module path from go.mod
-	FileName string // snake_case
-	TypeName string // PascalCase
-	Fields   []Field
-	Imports  []string // extra imports required by field types (e.g. time)
+	Package     string
+	Module      string // go module path from go.mod
+	FileName    string // snake_case
+	TypeName    string // PascalCase
+	ResourceKey string // canonical auth policy resource key (letters/digits lowercase)
+	Fields      []Field
+	Imports     []string // extra imports required by field types (e.g. time)
+}
+
+// canonicalResourceKey mirrors auth's policy key canonicalization so generated
+// policy registrations always match auth.Can's type lookup (UserProfile and
+// user_profile both canonicalize to userprofile).
+func canonicalResourceKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
 }
 
 var fieldPkgRe = regexp.MustCompile(`\b([a-z][A-Za-z0-9_]*)\.`)
@@ -152,6 +168,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		FileName: toSnake(name),
 		TypeName: toPascal(name),
 	}
+	data.ResourceKey = canonicalResourceKey(data.TypeName)
 	if data.TypeName == "" {
 		return fmt.Errorf("scaffold: name %q produces an empty type name", name)
 	}

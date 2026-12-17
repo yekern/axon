@@ -118,7 +118,7 @@ func authProvider(app *axon.Application) error {
 
 ## 5. 资源级 Policy
 
-Policy 叠加在 RBAC 之上:先按资源 Go 类型名(小写)找已注册 Policy,命中则用 Policy 决策,否则回退 RBAC。
+Policy 叠加在 RBAC 之上:先按资源 Go 类型名 canonical 化(小写并去掉下划线/连字符/空格,如 `UserProfile`/`user_profile` → `userprofile`)查找已注册 Policy,命中则用 Policy 决策(即使返回 false 也不回退 RBAC),否则回退 RBAC。`axon make policy UserProfile` 自动注册 `userprofile`。
 
 ```go
 // internal/policies/post.go(或 axon make policy Post 生成)

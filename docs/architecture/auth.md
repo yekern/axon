@@ -98,11 +98,12 @@ type Policy interface {
     Authorize(id *support.Identity, action string, resource any) bool
 }
 
-func RegisterPolicy(resource string, p Policy)          // "post" → PostPolicy{}
+func RegisterPolicy(resource string, p Policy)          // canonical key:"UserProfile"/"user_profile"→"userprofile"
 func Can(id *support.Identity, authorizer Authorizer, action string, resource any) bool  // 不 import router
 ```
 
-- **判定流程**（`Can`）：`id := c.Identity()`，nil → false；有 `Policy(resource 类型)` → `policy.Authorize(id, action, resource)`；无 Policy → 回退 `Authorizer.Check(id, []string{action})`。
+- **判定流程**（`Can`）：`id := c.Identity()`，nil → false；有 `Policy(resource 类型)` → `policy.Authorize(id, action, resource)`；无 Policy → 回退 `Authorizer.Check(id, []string{action})`。Policy 一旦命中即完全接管(返回 false 也**不会**静默回退 RBAC)。
+- **规范化键**：`RegisterPolicy(resource)` 与 `policyFor(resource)` 共用同一 canonical 规则——转小写并去除下划线/连字符/空格等非字母数字字符(`UserProfile`、`user_profile`、`user-profile` → `userprofile`)；`make policy UserProfile` 生成 `auth.RegisterPolicy("userprofile", &UserProfilePolicy{})`，可与 `auth.Can(id, az, "update", &models.UserProfile{})` 命中。相同 canonical 键重复注册替换旧策略，传 nil 移除；生成器仍拒绝覆盖已存在文件。
 - **Context 接入**：`c.Can(action, resource)`（`router/context_auth.go`，从 KV 取 `support.Identity` + `authorizer`，调 `auth.Can(id, authorizer, ...)`）——`auth` 不 import `router`，`router` 单向 import `auth`。
 - **示例**：`PostPolicy.Authorize` = 管理员短路 || 作者本人；业务 handler 里 `if !c.Can("update", post) { c.Fail(http.ErrForbidden) }`。
 - **定位**：Policy 是**叠加层**，不替代 RBAC——权限码管「类」，Policy 管「实例」。

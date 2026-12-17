@@ -620,11 +620,11 @@
 
 - **来源**：I-10、F-17（模板注册 `user_profile`，`auth.policyFor` 查找 `userprofile`，Policy 静默回退 RBAC）
 - **行为**：统一 `RegisterPolicy` 与 `policyFor` 的规范化契约；修改 `make policy` 模板使用与 `auth` 一致的 canonical 类型键；不改变资源授权语义；保留明确冲突/重复注册检查。
-- **文件**：`scaffold/templates/make/policy.go.tmpl`、`scaffold/make_test.go`、`auth/policy.go`、`auth/auth_test.go`（或新增 policy 测试）、`docs/architecture/auth.md`
+- **文件**：`scaffold/templates/make/policy.go.tmpl`、`scaffold/make.go`、`scaffold/make_test.go`、`auth/policy.go`、`auth/policy_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
 - **依赖**：T9b、T36
 - **验收线**：`go test ./scaffold ./auth` 全绿；`axon make policy UserProfile` 生成代码注册键能被 `auth.Can(..., &models.UserProfile{})` 命中；可注入 Authorizer 不会在策略存在时被静默 fallback；单字 `Post` 及重复注册测试通过。
 - **回归测试**：新增多词资源 Policy 命中/拒绝测试；生成模板输出与 `policyFor` 规范化单元测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T62 配置嵌套键大小写与 Section env 发现（建议修复 · P2）
 

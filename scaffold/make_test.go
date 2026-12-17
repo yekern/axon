@@ -314,6 +314,41 @@ func TestMakeEventingGenerators(t *testing.T) {
 	}
 }
 
+func TestMakePolicyCanonicalResourceKey(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "policy", "UserProfile", ""); err != nil {
+		t.Fatalf("Make policy UserProfile: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/policies/user_profile.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package policies",
+		"type UserProfilePolicy struct",
+		"func (p *UserProfilePolicy) Authorize(id *support.Identity, action string, resource any) bool",
+		`auth.RegisterPolicy("userprofile", &UserProfilePolicy{})`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("policy file missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "policy", "UserProfile", ""); err == nil {
+		t.Fatal("duplicate make policy should refuse to overwrite existing file")
+	}
+	for input, want := range map[string]string{
+		"UserProfile":  "userprofile",
+		"user_profile": "userprofile",
+		"user-profile": "userprofile",
+		"Post":         "post",
+	} {
+		if got := canonicalResourceKey(input); got != want {
+			t.Errorf("canonicalResourceKey(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestMakeProvider(t *testing.T) {
 	dir := projectDir(t)
 	if err := Make(dir, "provider", "User", ""); err != nil {
