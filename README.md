@@ -35,11 +35,13 @@ axon new                    # 无参数时列出可用模板
 ### 方式二：作为 Go 依赖引入已有项目
 
 ```bash
-go get github.com/yekern/axon@v0.1.0
+# 仅在框架已发布到 Go module proxy 后执行（vX.Y.Z 替换为实际发布标签）：
+go get github.com/yekern/axon@vX.Y.Z
 ```
 
 > 需要框架已发布到 Go module proxy；未发布或本地开发请在业务项目 `go.mod` 加
 > `replace github.com/yekern/axon => /path/to/axon-framework`，再执行 `go mod tidy`。
+> 从本地框架源码构建的 `axon` CLI 执行 `axon new` 时会自动写入 `replace` 指向当前框架目录，并写入 `v0.0.0` 占位依赖；发布构建（`go install ...@vX.Y.Z` 或 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z`）则写入真实框架版本，不写 replace。
 > `go install github.com/yekern/axon/cmd@...` 默认生成的二进制名是 `cmd`；如需名为 `axon` 的命令，建议用上面的 `go build -o axon ./cmd`。
 
 ## 快速开始（5 分钟）
@@ -51,7 +53,8 @@ go get github.com/yekern/axon@v0.1.0
 axon new example.com/demo
 cd demo
 
-# 若使用本地框架源码（未发布 module proxy）：
+# 本地源码构建的 CLI 已在 go.mod 自动写入 replace；发布版写入真实版本。
+# 若手工创建项目且框架未发布，仍可手动 replace：
 # go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
 go mod tidy
 

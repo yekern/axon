@@ -35,6 +35,70 @@ func TestDirName(t *testing.T) {
 	}
 }
 
+func TestFrameworkDependencyResolution(t *testing.T) {
+	oldVersion := FrameworkVersion
+	t.Cleanup(func() { FrameworkVersion = oldVersion })
+
+	FrameworkVersion = "v9.9.9"
+	dir := filepath.Join(t.TempDir(), "release")
+	if err := Generate(dir, "example.com/release", ""); err != nil {
+		t.Fatalf("Generate release: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod := string(b)
+	if !strings.Contains(gomod, "github.com/yekern/axon v9.9.9") {
+		t.Fatalf("release go.mod missing pinned version:\n%s", gomod)
+	}
+	if strings.Contains(gomod, "replace github.com/yekern/axon") {
+		t.Fatalf("release go.mod unexpectedly contains replace:\n%s", gomod)
+	}
+	readmeBytes, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readmeBytes), "使用已发布的框架版本 v9.9.9") {
+		t.Fatalf("release README missing version guidance:\n%s", readmeBytes)
+	}
+
+	FrameworkVersion = ""
+	version, replace, err := resolveFramework()
+	if err != nil {
+		t.Fatalf("resolveFramework: %v", err)
+	}
+	if version == "" {
+		t.Fatal("resolved framework version is empty")
+	}
+	if replace == "" {
+		return // test binary built from a published release version
+	}
+	if info, err := os.Stat(filepath.Join(replace, "go.mod")); err != nil || info.IsDir() {
+		t.Fatalf("local framework replace %q has no go.mod: %v", replace, err)
+	}
+	dir2 := filepath.Join(t.TempDir(), "local")
+	if err := Generate(dir2, "example.com/local", ""); err != nil {
+		t.Fatalf("Generate local: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir2, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod = string(b)
+	wantReplace := "replace github.com/yekern/axon => " + goModPath(replace)
+	if !strings.Contains(gomod, "github.com/yekern/axon "+version) || !strings.Contains(gomod, wantReplace) {
+		t.Fatalf("local go.mod missing dependency/replace:\nwant version %q and %q\ngot:\n%s", version, wantReplace, gomod)
+	}
+	readmeBytes, err = os.ReadFile(filepath.Join(dir2, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readmeBytes), "本机开发模式") || !strings.Contains(string(readmeBytes), replace) {
+		t.Fatalf("local README missing replace guidance:\n%s", readmeBytes)
+	}
+}
+
 func TestGenerate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
 	if err := Generate(dir, "example.com/demo", ""); err != nil {

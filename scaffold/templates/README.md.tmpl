@@ -5,8 +5,11 @@
 ## 快速开始
 
 ```bash
-# 需要 Redis 可连接（默认 127.0.0.1:6379）；本地框架源码开发先执行：
-# go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
+{{if .FrameworkReplace}}# 本机开发模式：go.mod 已自动写入 replace 指向本地 Axon 源码：
+#   {{.FrameworkReplace}}
+# 迁移到其它机器或发布构建时，请移除 replace 并改为已发布的框架版本。
+{{else}}# 使用已发布的框架版本 {{.FrameworkVersion}}；需要可连接 Go module proxy。
+{{end}}# 需要 Redis 可连接（默认 127.0.0.1:6379）
 go mod tidy
 go run . migrate        # 执行 starter post 表迁移（SQLite 默认 storage/app.db）
 go run . seed           # 运行 starter PostSeeder（写入 2 条 post 记录）

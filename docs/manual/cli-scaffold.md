@@ -63,6 +63,7 @@ cd demo
 go mod tidy
 go build ./...
 ```
+本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install ...@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
 目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。
 
@@ -106,7 +107,8 @@ export PATH="$PWD:$PATH"
 
 axon new example.com/demo
 cd demo
-# 本地框架源码开发（未发布 module proxy）先执行：
+# 本地源码构建的 CLI 已在 go.mod 自动写入 replace；无需手工执行 go mod edit。
+# 若使用其它位置生成的 go.mod 且框架未发布，再手动：
 # go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
 go mod tidy && go build ./...
 go run . routes:list
@@ -135,5 +137,5 @@ go build ./...
 ## 5. 注意
 
 - `make` 是一次性文件生成,不自动修改路由/Provider 切片(除 init 注册表约定的类别外),生成后按上表接线。
-- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖;本地开发需在生成项目加 `replace github.com/yekern/axon => <框架目录>` 后 `go mod tidy`。
+- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖：本地源码构建的 CLI 自动写入 `replace github.com/yekern/axon => <框架目录>`；发布构建写入真实版本（或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）。若手工创建项目且框架未发布，才需手动加 replace 后 `go mod tidy`。
 - `axon make factory` 生成依赖 gofakeit 的代码;若此前 tidy 移除了 gofakeit,需再次 `go mod tidy`。

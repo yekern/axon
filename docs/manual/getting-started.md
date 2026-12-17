@@ -48,10 +48,11 @@ export PATH="/path/to/axon-framework:$PATH"
 ### 2.2 作为依赖加入已有 Go 项目
 
 ```bash
-go get github.com/yekern/axon@v0.1.0
+# 仅在框架已发布到 Go module proxy 后执行（vX.Y.Z 替换为实际发布标签）：
+go get github.com/yekern/axon@vX.Y.Z
 ```
 
-> 该命令需要框架已发布到 Go module proxy;未发布时使用本地 `replace`(见下)。
+> 该命令需要框架已发布到 Go module proxy；未发布时使用本地 `replace`（见下）。
 
 如果框架尚未发布到 Go module proxy，或你要使用本地框架源码，在业务项目 `go.mod` 增加：
 
@@ -92,10 +93,12 @@ func main() {
 ```bash
 axon new example.com/demo
 cd demo
-# 如果使用本地框架源码（未发布 module proxy），先执行下一行再 go mod tidy：
-# go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
+# 从本地框架源码构建的 CLI 会自动在 go.mod 写入 replace 指向当前框架目录；
+# 从已发布版本构建的 CLI 写入真实版本，无需 replace。可直接执行：
 go mod tidy
 ```
+> 手工添加框架依赖且尚未发布到 Go module proxy 时，先执行
+> `go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`。
 
 生成结果包括：
 
@@ -214,7 +217,7 @@ go run . key:generate
 | `bootstrap: redis ... connection refused` | 当前 bootstrap 启动会校验 Redis 连通性。启动本地 Redis，或把 `[redis] addr` 指向可用实例。 |
 | `cron: distributed lock requires a multi-instance cache backend...` | `app.env=production` 且 `[cron] enabled=true`、`lock_ttl>0` 时，`[cache] driver` 必须是共享的 `redis` 或 `database`；`memory`/`ristretto` 只支持单实例。 |
 | 双机部署定时任务重复执行 | 检查两台是否共享 `[cache] driver=redis`（同一 Redis addr/db）或 `database`、`lock_ttl>0`、`app.env` 是否为 production；默认模板 `cache=memory` 不适合多实例。详见 [cron.md](cron.md)。 |
-| `go mod tidy` 下载 `github.com/yekern/axon@v0.1.0` 失败 | 使用本地源码 replace：`go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`。 |
+| `go mod tidy` 下载 `github.com/yekern/axon` 失败 | 框架尚未发布到 Go module proxy，或 CLI 不是本地源码构建。使用本地 replace：`go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`；或从框架源码重新构建 `axon` 后执行 `axon new`（会自动写入 replace）。 |
 | `database ... table cache_entries/queue_jobs does not exist` | 使用了 database 驱动但未迁移；执行 `go run . migrate`（production 不自动建表）。 |
 | `sms: driver "log" is not allowed in production` / `mail: ...` | production 禁止 `log` 驱动；在 `config.toml` 配置真实厂商配置。 |
 | 端口被占用 | 改 `config.toml` 的 `[server] port`，或临时 `AXON_SERVER_PORT=18080 go run . serve`。 |

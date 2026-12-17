@@ -456,11 +456,11 @@
 
 - **来源**：I-1、D-1、F-29（`FrameworkVersion = "v0.1.0"` 不可解析、无 `go.sum`）
 - **行为**：使生成项目的框架版本来自真实可发布的版本/构建注入，不再硬编码一个无法解析的版本；统一 CLI 输出、生成项目 README 与文档中的 `go mod tidy` 指引。未发布阶段必须给出与事实一致的本地 replace/模块代理指引；不新增框架业务功能。增加生成项目独立构建集成测试。
-- **文件**：`scaffold/scaffold.go`、`scaffold/templates/go.mod.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`（新增）、`docs/manual/getting-started.md`、`README.md`、`docs/architecture/scaffold.md`
+- **文件**：`scaffold/scaffold.go`、`scaffold/templates/go.mod.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`（新增）、`docs/manual/getting-started.md`、`docs/manual/cli-scaffold.md`、`README.md`、`docs/architecture/scaffold.md`
 - **依赖**：—
 - **验收线**：发布版本/本地文件 GOPROXY 模式下，`axon new` 后 `go mod tidy && go build ./... && go test ./...` 通过；CLI 输出与 README 指引和实际可用版本一致；不再出现 `unknown revision github.com/yekern/axon v0.1.0`。
 - **回归测试**：新增临时目录端到端测试：`axon new → go mod tidy → go build ./... → go test ./...`；`go.mod` 版本与构建变量测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T46 Bootstrap 启动校验与全局运行环境回滚（必须修复 · P1）
 

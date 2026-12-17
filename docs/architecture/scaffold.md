@@ -13,6 +13,8 @@
 
 模板用 `embed.FS` 内嵌进框架库（`scaffold/templates/`），模板随框架版本演进；`axon new` 不带参数时列出可用模板。模板内置完整注释版 `config.toml`（覆盖全部常用配置段与默认值，云厂商子键见对应能力文档），生成时复制为项目 `config.toml`——它只做发现/起始模板，运行时合并靠「代码默认值 + 部分覆盖」。同时生成项目 `README.md`，包含 quickstart、命令表、make 表、注册约定与各能力最小示例。
 
+**框架版本解析**：`FrameworkVersion` 为可构建期注入变量（`-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z`）；发布构建从 build info 读取真实版本，不写 replace。本地源码/带 VCS 伪版本的开发构建自动在生成项目 `go.mod` 写入 `replace github.com/yekern/axon => <框架源码目录>` 与 `v0.0.0` 占位依赖，保证 `go mod tidy && go build ./...` 开箱可编译；本地多机迁移时需移除 replace 或使用发布版本。
+
 生成的业务项目结构（约定，随模板版本演进）：
 
 ```
@@ -148,7 +150,7 @@
 | 验收项 | 命令 / 场景 | 预期 |
 |---|---|---|
 | 模板单测 | `go test ./scaffold` | 通过；生成文件含 `README.md`、`app/console/{hello,token,worker}.go`、`app/routes/{routes,web,api,ws}.go`、`internal/{models,repositories,handlers/auth,events,listeners,jobs,requests,policies,tasks}`、`database/{factories,seeders}/post.go`、`migrations/00001_create_posts.sql`、`views/{home,prefs}.html`；旧 `app/routes.go` 不再生成 |
-| 生成项目编译 | `axon new example.com/demo` → `go mod tidy` → `go build ./...` | 通过（本地开发需在生成的 `go.mod` 加 `replace github.com/yekern/axon => <框架目录>`） |
+| 生成项目编译 | `axon new example.com/demo` → `go mod tidy` → `go build ./...` | 通过；本地源码构建自动写入 `replace github.com/yekern/axon => <框架目录>`，发布构建写入真实框架版本；`scaffold` 集成测试通过真实 Go 工具链验证 |
 | 路由清单 | `go run . routes:list` | 输出 `GET /`、`GET /prefs`、`POST /prefs`、`GET /api/ping`、`GET /api/me`、`POST /api/echo`、`GET /ws` 及 `/healthz` `/readyz` |
 | Auth starter | `go run . token:issue u1 --roles admin`;`/api/me` 无 token / 带 Bearer | 签发 access/refresh token（production 无 `--force` 拒绝）；无 token 401，带 token 200 返回 Identity |
 | Database starter | `go run . migrate && go run . seed`;`CreatePostDemo` | 建 `post` 表；seed 写入 2 条；Repository 写入成功 |
