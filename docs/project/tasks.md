@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T124 已完成,T125-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T125 已完成,T126-T138 待实施。
 
 ### 任务分类总览
 
@@ -1468,7 +1468,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`bootstrap/internal/configcheck/validate.go`、新增 `bootstrap/internal/configcheck/validate_test.go`、`bootstrap/bootstrap_production_test.go`、`docs/manual/configuration.md`、`docs/manual/httpclient.md`、`docs/architecture/session.md`
 - **依赖**：T8、T26、T31
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/configcheck -count=1` 与 `-race` 全绿；production 配置矩阵逐项启动失败；local/dev 合法配置、现有安全配置测试不回归。
-- **回归测试**：CSRF disabled、非法 safe_methods、skip_verify=true、session/cookie secure、CORS wildcard+credentials、API docs production 拒绝。**状态**:未开始
+- **回归测试**：CSRF disabled、非法 safe_methods、skip_verify=true、session/cookie secure、CORS wildcard+credentials、API docs production 拒绝。**状态**:已实现
 
 ### T126 `session` cache 操作 context/超时传播（必须修复 · P1）
 - **来源**：第二轮审查 C-04、D-01；第一轮 P1-05。

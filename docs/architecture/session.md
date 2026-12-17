@@ -60,7 +60,7 @@ func (c *CSRF) Verify(stored, provided string) bool    // subtle.ConstantTimeCom
 - **流程**：安全方法（GET/HEAD/OPTIONS/TRACE）不强制创建 session/token；服务端模板渲染 `{{csrf}}` 时按需生成 token 并绑定 session ID（标记 dirty 后随响应保存）。`POST/PUT/PATCH/DELETE` 从 `X-CSRF-Token` 头或 `_csrf` 表单字段取回，与 session 值 `subtle.ConstantTimeCompare` 比对,不符返回 403;无 session/token 或绑定/session ID 不符直接 403,不创建 session。
 - **Token 生命周期**：`Token()` 首次访问生成并写入 session（同时把 session ID 绑定在 `_csrf_sid`）；登录/提权后随 `Session.Regenerate()` 一并轮换；同一请求内 `Regenerate()` 后立刻 `c.Render` 时，模板 `{{csrf}}` 会检测绑定不匹配并生成/写回新 token，保证渲染出的表单首个 POST 可用。
 - **加固（可选）**：`Origin`/`Referer` 校验为第二道防线；`SameSite=lax` 已阻断大多数跨站，`SameSite=None` 必须 `Secure=true`。
-- **安全方法豁免**：`safe_methods`（GET/HEAD/OPTIONS/TRACE）跳过校验。
+- **安全方法豁免**：`safe_methods`（GET/HEAD/OPTIONS/TRACE）跳过校验；app.env=production 启动校验强制 `csrf.enabled=true` 且拒绝 `safe_methods` 包含非 GET/HEAD/OPTIONS/TRACE 的方法。
 - **双通道**：SPA 走 header，服务端渲染表单走隐藏字段，同一套中间件。
 
 ## 3. 配置

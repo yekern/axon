@@ -49,6 +49,9 @@ func ValidateConfig(cfg *config.Config) error {
 		if cfg.APIDocs.Enabled {
 			return errors.New("bootstrap: api_docs.enabled must be false in production (local/dev only)")
 		}
+		if err := validateProductionSecurity(cfg); err != nil {
+			return err
+		}
 	}
 	if cfg.Server.MaxBodyBytes < 0 {
 		return fmt.Errorf("bootstrap: invalid server.max_body_bytes %d (want >= 0)", cfg.Server.MaxBodyBytes)
@@ -96,6 +99,27 @@ func ValidateConfig(cfg *config.Config) error {
 	}
 	if err := ValidateAPIDocsConfig(cfg); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
+	}
+	return nil
+}
+
+// validateProductionSecurity rejects production configurations that disable
+// mandatory request-forgery or outbound TLS protections. Local/dev remain
+// unchanged so local tooling and tests can opt out explicitly.
+func validateProductionSecurity(cfg *config.Config) error {
+	if !cfg.Csrf.Enabled {
+		return errors.New("bootstrap: csrf.enabled must be true in production; set [csrf] enabled = true")
+	}
+	for _, raw := range cfg.Csrf.SafeMethods {
+		method := strings.ToUpper(strings.TrimSpace(raw))
+		switch method {
+		case "GET", "HEAD", "OPTIONS", "TRACE":
+		default:
+			return fmt.Errorf("bootstrap: csrf.safe_methods contains %q in production; only GET, HEAD, OPTIONS, and TRACE are allowed", raw)
+		}
+	}
+	if cfg.HttpClient.SkipVerify {
+		return errors.New("bootstrap: http_client.skip_verify must be false in production; remove skip_verify=true")
 	}
 	return nil
 }

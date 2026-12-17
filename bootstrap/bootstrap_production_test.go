@@ -106,6 +106,21 @@ func TestBootstrapProductionSecurityValidation(t *testing.T) {
 			want:   "cookie.secure must be true in production",
 		},
 		{
+			name:   "csrf_disabled",
+			mutate: func(c *config.Config) { c.Csrf.Enabled = false },
+			want:   "csrf.enabled must be true in production",
+		},
+		{
+			name:   "csrf_unsafe_safe_method",
+			mutate: func(c *config.Config) { c.Csrf.SafeMethods = []string{"GET", "POST"} },
+			want:   "csrf.safe_methods contains",
+		},
+		{
+			name:   "http_client_skip_verify",
+			mutate: func(c *config.Config) { c.HttpClient.SkipVerify = true },
+			want:   "http_client.skip_verify must be false in production",
+		},
+		{
 			name:   "wildcard_proxy",
 			mutate: func(c *config.Config) { c.Server.TrustedProxies = []string{"*"} },
 			want:   "trusted_proxies",

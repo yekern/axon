@@ -514,18 +514,21 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | `app.key` | 必填且为有效 32 字节 base64 密钥（`crypt.NewCipher` 校验） |
 | 数据库迁移 | 禁用 `AutoMigrate`；表结构必须走版本化 `migrate` |
 | `sms.driver` / `mail.driver` | 禁止 `log` |
+| `session.secure` / `cookie.secure` | 生产必须为 `true` |
 | `session.same_site=none` / `cookie.same_site=none` | 必须 `secure=true` |
+| `csrf.enabled` / `csrf.safe_methods` | `enabled` 必须为 `true`;生产拒绝 `safe_methods` 包含非 `GET/HEAD/OPTIONS/TRACE` 的方法（忽略大小写与首尾空白） |
+| `http_client.skip_verify` | 生产必须为 `false`,跳过 TLS 证书校验会拒绝启动 |
 | CORS | `allowed_origins=["*"]` 与 `allow_credentials=true` 不能同时出现 |
 | cron 锁 | `cron.enabled=true && lock_ttl>0` 要求 cache 实现 `cache.DistributedLockStore`（`redis` 或 `database`），`memory`/`ristretto` 启动失败 |
 | queue | `driver=sync` 拒绝；`rocketmq` 需 endpoint；`rabbitmq` 需 url；`nsq` 需 nsqd |
 | storage | `oss/cos/obs/kodo/s3` 磁盘必须有 `access_key` + `secret_key`（cos 可用 `secret_id`） |
-| api_docs | 开启时仅打 warning,不拒绝启动;生产需要自行关闭或由反向代理/网关保护 `/docs` 与 `/openapi.json` |
+| api_docs | 生产 `api_docs.enabled=true` 直接拒绝启动（仅 local/dev 可用） |
 | 其他配置校验 | `app.env` 合法值、`snowflake_node` 0..1023、`server.port` 0..65535、`max_body_bytes>=0`、`cookie.max_age>=0`、`cron.timezone` 合法等 |
 
 生产部署基线（部分项已由 production 启动校验强制，见各条说明）：
 
 - HTTPS 下设置 `session.secure=true`、`cookie.secure=true`（`production` 启动校验强制要求），并配置正确的 `app.url` 与 `server.trusted_proxies`；生产环境需保持 `api_docs.enabled=false`。
-- `http_client.skip_verify` 保持 `false`。
+- `http_client.skip_verify` 保持 `false`（production 启动校验强制拒绝 `true`）；`csrf.enabled=true` 且 `csrf.safe_methods` 只包含 `GET/HEAD/OPTIONS/TRACE`。
 - 不要把 `.env` 提交到仓库；定期轮换密钥时使用 `AXON_APP_PREVIOUS_KEY` 保留旧密钥解密历史密文。
 - 数据库迁移、cloud 凭据、日志输出路径由部署配置注入（环境变量/secret manager）。
 

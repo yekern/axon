@@ -21,7 +21,7 @@ allowed_schemes = ["http", "https"] # SafeURL scheme allowlist(只支持 http/ht
 allowed_hosts = []              # 空 = 任意主机(仍受 IP 策略约束);支持 exact 与 *.suffix
 allow_private_ips = false       # 仅可信内网显式开启;云元数据地址始终阻断
 max_redirects = 10              # 最大重定向跳数;<=0 使用默认 10
-skip_verify = false    # 仅测试/联调;生产请保持 false
+skip_verify = false    # 仅测试/联调;production 启动校验拒绝 true
 ```
 
 - bootstrap 构建 `*httpclient.Client` 并注册关闭空闲连接 hook;`app.HTTPClient()` 获取。
@@ -83,6 +83,6 @@ resp, err := client.R(ctx).
 ## 5. 注意
 
 - `R(ctx)` 的生命周期/取消由调用方控制,使用 `context.WithTimeout` 管理整体超时;`max_response_bytes` 与 SafeURL 策略同样作用于 `R(ctx)`(可按请求用 resty `SetResponseBodyLimit` 收紧,但不要绕过客户端硬上限或改写 transport/CheckRedirect)。
-- `skip_verify=true` 仅用于测试;生产日志会记录脱敏后的 URL,不要拼接明文密钥到 URL query。
+- `skip_verify=true` 仅用于 local/dev 测试,production 启动会直接拒绝;生产日志会记录脱敏后的 URL,不要拼接明文密钥到 URL query。
 - 请求体默认 JSON(`Content-Type: application/json`);需要 form/multipart 时用 `R(ctx)` 设置。
 - SafeURL 默认开启且以 `allow_private_ips=false` 运行;仅可信内网/本地测试显式开启私网访问,并用 `allowed_hosts` 做最小授权。云元数据地址始终阻断。
