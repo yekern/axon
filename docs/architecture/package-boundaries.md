@@ -99,7 +99,7 @@ apidoc/internal/openapi/        # Operation/Response/Parameter/JSON 输出
 
 ### 3.3 `view` / `scaffold` / `reencrypt`
 
-- `view`:保持单包，拆 `render.go` 为 `loader.go`、`funcs.go`、`render.go`；`New` 拆为目录校验、模板加载、FuncMap 注册、构造。
+- T111 已落地 `view`:保持单包，拆为 `loader.go`（目录校验、文件收集、FuncMap 合并、模板探测、共享/页面组装）、`funcs.go`（Request、builtins/ViteFuncs、URL 参数、method_field/asset）、`render.go`（Renderer/Render/RenderWith 与并发隔离）；`New` 从约 190 行缩减为阶段编排，公开 API 与错误语义不变。
 - `scaffold`:保持单包，拆 `scaffold.go` 为 `plan.go`、`render.go`、`metadata.go`；模板事务生成与元数据写入独立；不拆公开 `Generate`/`GenerateMinimal`。
 - `bootstrap/internal/reencrypt`:保持已独立的四个文件，`engine.go` 的 `runReencrypt` 阶段化（扫描/计算 pending/事务写 journal/DB 更新/结果汇总）；`journal.go` 保持 T95/T100 的 fsync/截断/尾部修复契约；`rollback.go` 保持 `readRollbackJournal` 与批执行。
 

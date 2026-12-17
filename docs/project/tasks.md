@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T110 已完成,T111-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T111 已完成,T112-T122 待实施。
 
 ### 任务分类总览
 
@@ -1325,7 +1325,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`view/{render.go,*_test.go}`、`view/{loader.go,funcs.go}`、`docs/architecture/view.md`
 - **依赖**：T108
 - **验收线**：`go test ./view ./bootstrap -count=1` 与 `-race` 全绿；`New` 函数达到规模门禁；模板/布局/函数/静态渲染/错误路径行为不回归。
-- **回归测试**：模板加载与布局、FuncMap、并发 Render、缺失目录/非法模板、生成项目 view 构建；**状态**:未开始
+- **回归测试**：模板加载与布局、FuncMap、并发 Render、缺失目录/非法模板、生成项目 view 构建；**状态**:已实现
 
 ### T112 `scaffold` 生成流程阶段化（P3）
 - **来源**：`scaffold/scaffold.go` 473 行，`generateWithTemplate` 约 131 行；目录规划、模板遍历、写入、元数据和事务回滚交织。
