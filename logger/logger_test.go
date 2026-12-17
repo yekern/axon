@@ -279,6 +279,109 @@ func TestConcurrentInitLoggingAndSync(t *testing.T) {
 	}
 }
 
+func TestSnapshotRestoreDefersSinkClose(t *testing.T) {
+	isolateLoggerState(t)
+	oldCfg := testFileConfig(t)
+	oldCfg.Output = "file"
+	oldCfg.File.Daily = true
+	oldCfg.File.Path = filepath.Join(t.TempDir(), "old.log")
+	if err := Init(oldCfg); err != nil {
+		t.Fatalf("Init old: %v", err)
+	}
+	oldLogger := L()
+	snap := Snapshot()
+	if snap.life == nil {
+		t.Fatal("file logger Snapshot has no lifecycle")
+	}
+	oldLife := snap.life
+
+	newCfg := testFileConfig(t)
+	newCfg.Output = "file"
+	newCfg.File.Path = filepath.Join(t.TempDir(), "new.log")
+	if err := Init(newCfg); err != nil {
+		t.Fatalf("Init new: %v", err)
+	}
+	newLife := loadState().life
+	if newLife == nil {
+		t.Fatal("new file logger has no lifecycle")
+	}
+	if oldLife.isStopped() {
+		t.Fatal("Init closed previous sink while Snapshot held it for rollback")
+	}
+
+	Restore(snap)
+	if oldLife.isStopped() {
+		t.Fatal("Restore restored a stopped/closed sink")
+	}
+	if !newLife.isStopped() {
+		t.Fatal("Restore did not stop the replaced logger sink")
+	}
+	if L() != oldLogger {
+		t.Fatal("Restore did not restore the previous logger identity")
+	}
+	Info("after-restore")
+	Sync()
+	if got := readLog(t, oldCfg.File.Path); !strings.Contains(got, "after-restore") {
+		t.Fatalf("restored logger did not write to its original sink: %q", got)
+	}
+}
+
+func TestRestoreRefusesClosedSnapshotAndReleaseClosesRetired(t *testing.T) {
+	isolateLoggerState(t)
+	cfgA := testFileConfig(t)
+	cfgA.Output = "file"
+	cfgA.File.Daily = true
+	cfgA.File.Path = filepath.Join(t.TempDir(), "a.log")
+	if err := Init(cfgA); err != nil {
+		t.Fatalf("Init A: %v", err)
+	}
+	snap := Snapshot()
+	if snap.life == nil {
+		t.Fatal("file logger Snapshot has no lifecycle")
+	}
+	Sync() // closes the sink captured by snap
+	if !snap.life.isStopped() {
+		t.Fatal("Sync did not stop the logger sink")
+	}
+	cfgB := testLogConfig("error")
+	if err := Init(cfgB); err != nil {
+		t.Fatalf("Init B: %v", err)
+	}
+	bLogger := L()
+	Restore(snap)
+	if L() != bLogger {
+		t.Fatal("Restore resurrected an already-closed sink")
+	}
+	if !snap.life.isStopped() {
+		t.Fatal("closed snapshot lifecycle unexpectedly revived")
+	}
+
+	// Release of a retired-but-retained sink closes it once ownership drops.
+	cfgC := testFileConfig(t)
+	cfgC.Output = "file"
+	cfgC.File.Daily = true
+	cfgC.File.Path = filepath.Join(t.TempDir(), "c.log")
+	if err := Init(cfgC); err != nil {
+		t.Fatalf("Init C: %v", err)
+	}
+	snapC := Snapshot()
+	cfgD := testLogConfig("error")
+	if err := Init(cfgD); err != nil {
+		t.Fatalf("Init D: %v", err)
+	}
+	if snapC.life.isStopped() {
+		t.Fatal("retained retired sink closed before Release")
+	}
+	Release(snapC)
+	if !snapC.life.isStopped() {
+		t.Fatal("Release did not stop retired sink")
+	}
+}
+
+func testLogConfig(level string) config.LogConfig {
+	return config.LogConfig{Level: level, Format: "console", Output: "stdout"}
+}
+
 func TestInitAndSyncManageRotationLifecycle(t *testing.T) {
 	isolateLoggerState(t)
 

@@ -8,13 +8,18 @@ import (
 
 func TestSnowflakeRollbackIncrementsSequenceOnly(t *testing.T) {
 	snowMu.Lock()
-	oldNode, oldOf, oldLast := snowNode, snowNodeOf, lastSnowID
+	oldNode, oldOf := snowNode, snowNodeOf
+	oldByNode := make(map[int64]uint64, len(lastSnowByNode))
+	for k, v := range lastSnowByNode {
+		oldByNode[k] = v
+	}
 	snowMu.Unlock()
 	oldID := snowNodeID.Load()
 	t.Cleanup(func() {
 		snowNodeID.Store(oldID)
 		snowMu.Lock()
-		snowNode, snowNodeOf, lastSnowID = oldNode, oldOf, oldLast
+		snowNode, snowNodeOf = oldNode, oldOf
+		lastSnowByNode = oldByNode
 		snowMu.Unlock()
 	})
 
@@ -30,7 +35,7 @@ func TestSnowflakeRollbackIncrementsSequenceOnly(t *testing.T) {
 	snowMu.Lock()
 	snowNode = nodeObj
 	snowNodeOf = int64(node)
-	lastSnowID = high | 4000
+	lastSnowByNode[int64(node)] = high | 4000
 	snowMu.Unlock()
 
 	id, err := nextSnowflake()
@@ -44,7 +49,7 @@ func TestSnowflakeRollbackIncrementsSequenceOnly(t *testing.T) {
 	// Exhausting the 12-bit sequence must error instead of carrying into the
 	// node bits.
 	snowMu.Lock()
-	lastSnowID = high | seqMask
+	lastSnowByNode[int64(node)] = high | seqMask
 	snowMu.Unlock()
 	if _, err := nextSnowflake(); err == nil {
 		t.Fatal("sequence exhaustion during rollback should error")

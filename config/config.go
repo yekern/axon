@@ -12,10 +12,15 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
 )
+
+// loadMu serializes config loads because a local .env is temporarily applied
+// to the process environment during Load and restored before returning.
+var loadMu sync.Mutex
 
 // Config is the root configuration tree. Field names follow the documented
 // contract so later abilities can reference them directly.
@@ -60,17 +65,21 @@ type Config struct {
 // If path is empty it reads "./config.toml" and tolerates its absence
 // (defaults + env still apply). A non-empty path must exist and parse.
 func Load(path string, opts ...LoadOption) (*Config, error) {
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	loadOpts := loadOptions{}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&loadOpts)
 		}
 	}
-	// Load a local .env (if present) into the process environment first, so
-	// AXON_* overrides written there flow through AutomaticEnv. Existing
-	// process env vars win (godotenv does not overwrite), and TOML still loads
-	// normally — the chain is defaults → TOML → .env/process env.
-	_ = godotenv.Load()
+	// Apply a local .env (if present) only for the duration of this Load, then
+	// restore the process environment exactly. This preserves the precedence
+	// chain (defaults → TOML → .env/process env, existing process vars win)
+	// without leaking secrets/config into subsequent Applications or child
+	// processes.
+	restoreDotEnv := applyDotEnv()
+	defer restoreDotEnv()
 
 	v := viper.New()
 	defaults(v)
@@ -131,6 +140,27 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 	// The production preset is NOT applied here: bootstrap applies it once,
 	// after Options.Configure, against the final app.env.
 	return &cfg, nil
+}
+
+func applyDotEnv() func() {
+	values, err := godotenv.Read(".env")
+	if err != nil || len(values) == 0 {
+		return func() {}
+	}
+	var added []string
+	for key, value := range values {
+		if _, exists := os.LookupEnv(key); exists {
+			continue // existing process env wins
+		}
+		if err := os.Setenv(key, value); err == nil {
+			added = append(added, key)
+		}
+	}
+	return func() {
+		for _, key := range added {
+			_ = os.Unsetenv(key)
+		}
+	}
 }
 
 // ApplyProductionLogPreset re-derives the production logging preset (logger.md:

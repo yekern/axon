@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 
 	"go.uber.org/zap"
 
@@ -17,6 +18,7 @@ type appLifecycle struct {
 	mu     sync.Mutex
 	hooks  []func()
 	probes map[string]func() error
+	closed atomic.Bool
 }
 
 func (l *appLifecycle) onClose(fn func()) {
@@ -130,5 +132,15 @@ func (a *Application) Close() {
 	if a == nil {
 		return
 	}
+	a.lifecycle.closed.Store(true)
 	a.lifecycle.close()
+}
+
+// Closed reports whether Close has been called on this Application. Bootstrap
+// uses it so package-level compatibility shims never target a closed app.
+func (a *Application) Closed() bool {
+	if a == nil {
+		return true
+	}
+	return a.lifecycle.closed.Load()
 }

@@ -138,6 +138,46 @@ func TestUUIDModel(t *testing.T) {
 	}
 }
 
+func TestSnowflakeNodeSwitchPreservesPerNodeIDs(t *testing.T) {
+	oldStrategy := database.IDStrategy()
+	oldNode := database.SnowflakeNodeID()
+	t.Cleanup(func() {
+		database.SetIDStrategy(oldStrategy)
+		_ = database.SetNodeID(oldNode)
+	})
+	database.SetIDStrategy("snowflake")
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&user{}); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[uint64]bool)
+	createBatch := func(node int64, n int) []uint64 {
+		t.Helper()
+		if err := database.SetNodeID(node); err != nil {
+			t.Fatalf("SetNodeID(%d): %v", node, err)
+		}
+		ids := make([]uint64, 0, n)
+		for range n {
+			u := user{Name: "switch"}
+			if err := db.Create(&u).Error; err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if u.ID == 0 || seen[u.ID] {
+				t.Fatalf("duplicate/invalid snowflake id %d", u.ID)
+			}
+			seen[u.ID] = true
+			ids = append(ids, u.ID)
+		}
+		return ids
+	}
+	firstA := createBatch(1, 80)
+	_ = createBatch(2, 80)
+	secondA := createBatch(1, 80)
+	if secondA[0] <= firstA[len(firstA)-1] {
+		t.Fatalf("node 1 IDs not monotonic after A->B->A switch: last=%d next=%d", firstA[len(firstA)-1], secondA[0])
+	}
+}
+
 func TestSetNodeID(t *testing.T) {
 	if err := database.SetNodeID(-1); err == nil {
 		t.Fatal("negative node id should fail")

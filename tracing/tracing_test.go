@@ -187,6 +187,108 @@ func TestInit(t *testing.T) {
 	}
 }
 
+func TestSnapshotRestoreOwnership(t *testing.T) {
+	expOld := tracetest.NewInMemoryExporter()
+	expNew := tracetest.NewInMemoryExporter()
+	var calls atomic.Int32
+	prev := newSpanExporter
+	newSpanExporter = func(context.Context, string, bool) (sdktrace.SpanExporter, error) {
+		if calls.Add(1) == 1 {
+			return keepExporter{expOld}, nil
+		}
+		return keepExporter{expNew}, nil
+	}
+	defer func() { newSpanExporter = prev }()
+
+	shutdownOld, err := Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "old"})
+	if err != nil {
+		t.Fatalf("Init old: %v", err)
+	}
+	snap := Snapshot()
+	shutdownNew, err := Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "new"})
+	if err != nil {
+		t.Fatalf("Init new: %v", err)
+	}
+	Restore(snap)
+	if !Enabled() {
+		t.Fatal("Restore disabled previous provider")
+	}
+	_, restored := Tracer().Start(context.Background(), "restored")
+	restored.End()
+	shutdownNew() // stale shutdown must not clobber restored provider
+	if !Enabled() {
+		t.Fatal("stale shutdown disabled restored provider")
+	}
+	shutdownOld()
+	if Enabled() {
+		t.Fatal("active provider shutdown must disable tracing")
+	}
+	if got := expOld.GetSpans(); len(got) != 1 || got[0].Name != "restored" {
+		t.Fatalf("restored provider spans = %+v", got)
+	}
+	// Restoring a snapshot whose provider was already shut down is refused.
+	Restore(snap)
+	if Enabled() {
+		t.Fatal("Restore resurrected a closed provider")
+	}
+}
+
+func TestDisabledInitKeepsExistingProvider(t *testing.T) {
+	exp := withMemoryExporter(t)
+	shutdown, err := Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "keep"})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	noopShutdown, err := Init(config.TracingConfig{Enabled: false, SampleRatio: 2})
+	if err != nil {
+		t.Fatalf("disabled Init: %v", err)
+	}
+	noopShutdown()
+	if !Enabled() {
+		t.Fatal("disabled Init disabled an existing provider")
+	}
+	_, span := Tracer().Start(context.Background(), "kept")
+	span.End()
+	shutdown()
+	if !strings.Contains(strings.Join(spanNames(exp.GetSpans()), ","), "kept") {
+		t.Fatalf("existing provider stopped recording after disabled Init: %+v", exp.GetSpans())
+	}
+}
+
+func TestInitFailureKeepsExistingProvider(t *testing.T) {
+	exp := withMemoryExporter(t)
+	shutdown, err := Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "keep-fail"})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	prev := newSpanExporter
+	newSpanExporter = func(context.Context, string, bool) (sdktrace.SpanExporter, error) {
+		return nil, errors.New("exporter unavailable")
+	}
+	_, err = Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "bad"})
+	newSpanExporter = prev
+	if err == nil {
+		t.Fatal("Init with failing exporter should error")
+	}
+	if !Enabled() {
+		t.Fatal("failed Init disabled existing provider")
+	}
+	_, span := Tracer().Start(context.Background(), "after-failure")
+	span.End()
+	shutdown()
+	if got := exp.GetSpans(); len(got) != 1 || got[0].Name != "after-failure" {
+		t.Fatalf("existing provider spans after failed Init = %+v", got)
+	}
+}
+
+func spanNames(spans []tracetest.SpanStub) []string {
+	out := make([]string, len(spans))
+	for i := range spans {
+		out[i] = spans[i].Name
+	}
+	return out
+}
+
 func TestDisabled(t *testing.T) {
 	shutdown, err := Init(config.TracingConfig{Enabled: false})
 	if err != nil {

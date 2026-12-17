@@ -22,7 +22,113 @@ type loggerState struct {
 	// skip reports the caller of the package wrapper functions (Debug/Info/…)
 	// rather than the wrapper itself.
 	skip   *zap.Logger
-	stopFn func() // stops the daily rotation goroutine
+	stopFn func() // stops the daily rotation goroutine / file sink
+	life   *loggerLife
+}
+
+// loggerLife tracks the ownership of one initialized logger's background/file
+// sink. Replacing a logger retires its life; if a Snapshot still references it
+// (for failed-startup rollback) the actual close is deferred until the last
+// snapshot releases it. A stopped/closed sink can never be revived.
+type loggerLife struct {
+	mu      sync.Mutex
+	stopFn  func()
+	stopped bool
+	refs    int
+	retired bool
+}
+
+func newLoggerLife(stopFn func()) *loggerLife {
+	if stopFn == nil {
+		return nil
+	}
+	return &loggerLife{stopFn: stopFn}
+}
+
+func (l *loggerLife) retain() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.refs++
+	l.mu.Unlock()
+}
+
+func (l *loggerLife) release() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	if l.refs > 0 {
+		l.refs--
+	}
+	var fn func()
+	if l.refs == 0 && l.retired {
+		fn = l.takeStopLocked()
+	}
+	l.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (l *loggerLife) retire() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.retired = true
+	var fn func()
+	if l.refs == 0 {
+		fn = l.takeStopLocked()
+	}
+	l.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (l *loggerLife) revive() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	if !l.stopped {
+		l.retired = false
+	}
+	l.mu.Unlock()
+}
+
+func (l *loggerLife) stopNow() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.retired = false
+	fn := l.takeStopLocked()
+	l.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (l *loggerLife) takeStopLocked() func() {
+	if l.stopped {
+		return nil
+	}
+	l.stopped = true
+	fn := l.stopFn
+	l.stopFn = nil
+	return fn
+}
+
+func (l *loggerLife) isStopped() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.stopped
 }
 
 var (
@@ -62,15 +168,25 @@ func Init(cfg config.LogConfig) error {
 	}
 	lg := zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCaller())
 	sk := lg.WithOptions(zap.AddCallerSkip(1))
+	life := newLoggerLife(closeFn)
 
 	stateMu.Lock()
 	defer stateMu.Unlock()
-	// Stop any previous logger's rotation goroutine before replacing it (Init
-	// may run more than once in tests/embedded apps).
-	if old := current.Load(); old != nil && old.stopFn != nil {
-		old.stopFn()
+	// Retire the previous logger. When a Snapshot still references its sink,
+	// the close is deferred until that snapshot is restored/released so a
+	// failed boot can roll back to a live (not closed) sink.
+	if old := current.Load(); old != nil {
+		if old.life != nil {
+			old.life.retire()
+		} else if old.stopFn != nil {
+			old.stopFn()
+		}
 	}
-	current.Store(&loggerState{global: lg, skip: sk, stopFn: closeFn})
+	var stopFn func()
+	if life != nil {
+		stopFn = life.stopNow
+	}
+	current.Store(&loggerState{global: lg, skip: sk, stopFn: stopFn, life: life})
 	return nil
 }
 
@@ -101,30 +217,84 @@ type State struct {
 	global *zap.Logger
 	skip   *zap.Logger
 	stopFn func()
+	life   *loggerLife
 }
 
-// Snapshot captures the current global logger state.
+// Snapshot captures the current global logger state and retains ownership of
+// its sink until Restore or Release is called.
 func Snapshot() State {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	s := loadState()
-	return State{global: s.global, skip: s.skip, stopFn: s.stopFn}
+	if s.life != nil {
+		s.life.retain()
+	}
+	return State{global: s.global, skip: s.skip, stopFn: s.stopFn, life: s.life}
+}
+
+// Release drops a Snapshot's reference to the captured logger without
+// restoring it. Use this after a successful startup so a retired previous
+// logger can finish closing.
+func Release(s State) {
+	if s.life != nil {
+		s.life.release()
+	}
 }
 
 // Restore stops the current logger's background writer, if any, and restores
-// the captured state. Callers that want to flush the current logger should
-// call Sync before Restore.
+// the captured state. A captured sink that was already stopped/closed is never
+// resurrected; Restore leaves the current logger untouched in that case.
+// Callers that want to flush the current logger should call Sync before Restore.
 func Restore(s State) {
 	stateMu.Lock()
-	defer stateMu.Unlock()
-	if old := current.Load(); old != nil && old.stopFn != nil {
-		old.stopFn()
+	var stopFn func()
+	old := current.Load()
+	if s.life != nil {
+		if s.life.isStopped() {
+			s.life.release()
+			stateMu.Unlock()
+			return
+		}
+		s.life.revive()
+		if old == nil || old.life != s.life {
+			if old != nil {
+				if old.life != nil {
+					old.life.retire()
+				} else {
+					stopFn = old.stopFn
+				}
+			}
+			sk := s.skip
+			if sk == nil {
+				sk = defaultState.skip
+			}
+			current.Store(&loggerState{global: s.global, skip: sk, stopFn: s.stopFn, life: s.life})
+		}
+		// Drop the snapshot reference; the restored active logger is not
+		// retired, so release only affects a retired deferred lifecycle.
+		s.life.release()
+		stateMu.Unlock()
+		if stopFn != nil {
+			stopFn()
+		}
+		return
+	}
+	// Legacy state without a lifecycle (e.g. tests injecting loggerState):
+	// avoid stopping the current sink when restoring the same logger identity.
+	if old != nil && old.life != nil {
+		old.life.retire()
+	} else if old != nil && old.stopFn != nil && old.global != s.global {
+		stopFn = old.stopFn
 	}
 	sk := s.skip
 	if sk == nil {
 		sk = defaultState.skip
 	}
 	current.Store(&loggerState{global: s.global, skip: sk, stopFn: s.stopFn})
+	stateMu.Unlock()
+	if stopFn != nil {
+		stopFn()
+	}
 }
 
 // L returns the global logger. Before Init it returns a no-op logger.
@@ -157,13 +327,23 @@ func Named(name string) *zap.Logger { return L().Named(name) }
 // shutdown (bootstrap defer).
 func Sync() {
 	stateMu.Lock()
-	defer stateMu.Unlock()
 	s := loadState()
-	if s.stopFn != nil {
-		s.stopFn()
-		current.Store(&loggerState{global: s.global, skip: s.skip})
+	var stopFn func()
+	if s.life != nil {
+		s.life.stopNow()
+		current.Store(&loggerState{global: s.global, skip: s.skip, life: s.life})
+	} else {
+		stopFn = s.stopFn
+		if s.stopFn != nil {
+			current.Store(&loggerState{global: s.global, skip: s.skip})
+		}
 	}
-	if s.global != nil {
-		_ = s.global.Sync()
+	lg := s.global
+	stateMu.Unlock()
+	if stopFn != nil {
+		stopFn()
+	}
+	if lg != nil {
+		_ = lg.Sync()
 	}
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/support"
+	"github.com/yekern/axon/tracing"
 )
 
 func writeLocales(t *testing.T, dir string) string {
@@ -1226,4 +1227,175 @@ func TestBootstrapDefaultCipherOwnership(t *testing.T) {
 		t.Fatal("closing app2 clobbered a later cipher owner")
 	}
 	crypt.SetDefault(prevCipher)
+}
+
+func TestPackageShimsIgnoreClosedActiveApplication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "closed-active", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	app.RegisterProbe("closed-app-probe", func() error { return errors.New("closed app probe") })
+	app.Close()
+	failures := bootstrap.RunProbes()
+	if _, ok := failures["closed-app-probe"]; ok {
+		t.Fatal("package probe shim targeted a closed Application")
+	}
+	bootstrap.RegisterProbe("closed-active-fallback-probe", func() error {
+		return errors.New("fallback probe")
+	})
+	failures = bootstrap.RunProbes()
+	if err := failures["closed-active-fallback-probe"]; err == nil {
+		t.Fatal("package probe shim did not fall back after active app closed")
+	}
+}
+
+func TestFailedBootstrapRestoresActiveAppAndTracing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := grpc.NewServer()
+	col := &bootstrapTraceCollector{}
+	coltracepb.RegisterTraceServiceServer(srv, col)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	appendTracing := func(path, service string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(f, "\n[tracing]\nenabled = true\nendpoint = %q\nsample_ratio = 1\nservice_name = %q\n", lis.Addr().String(), service)
+		_ = f.Close()
+	}
+
+	mr := miniredis.RunT(t)
+	cfgA := testConfig(t, mr.Addr())
+	appendTracing(cfgA, "app-old")
+	appA, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-old", Version: "0.0.0", ConfigPath: cfgA,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/trace-old", func(c *router.Context) { c.String(http.StatusOK, "ok") })
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap old: %v", err)
+	}
+	t.Cleanup(func() {
+		appA.Close()
+		bootstrap.RunCloseHooks()
+	})
+	oldProbeRan := false
+	appA.RegisterProbe("old-active-probe", func() error {
+		oldProbeRan = true
+		return nil
+	})
+	if !tracing.Enabled() {
+		t.Fatal("first bootstrap tracing not enabled")
+	}
+
+	cfgB := testConfig(t, mr.Addr())
+	appendTracing(cfgB, "app-fail")
+	if _, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-fail", Version: "0.0.0", ConfigPath: cfgB,
+		Providers: []axon.Provider{func(*axon.Application) error {
+			return errors.New("provider failed after tracing")
+		}},
+	}); err == nil || !strings.Contains(err.Error(), "provider failed after tracing") {
+		t.Fatalf("failed Bootstrap error = %v", err)
+	}
+	if !tracing.Enabled() {
+		t.Fatal("failed bootstrap disabled previous tracing provider")
+	}
+	bootstrap.RunProbes()
+	if !oldProbeRan {
+		t.Fatal("failed bootstrap did not restore previous active Application")
+	}
+
+	w := httptest.NewRecorder()
+	appA.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/trace-old", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /trace-old = %d %q", w.Code, w.Body.String())
+	}
+	bootstrap.RunCloseHooks()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if sp, ok := col.find("GET /trace-old"); ok {
+			if sp.service != "app-old" {
+				t.Fatalf("span service = %q, want app-old", sp.service)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("restored tracing provider did not export span")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestConcurrentBootstrapSerialized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	started := make(chan struct{})
+	release := make(chan struct{})
+	appACh := make(chan *axon.Application, 1)
+	errACh := make(chan error, 1)
+	go func() {
+		app, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "serial-a", Version: "0.0.0", ConfigPath: cfgPath,
+			Providers: []axon.Provider{func(*axon.Application) error {
+				close(started)
+				<-release
+				return nil
+			}},
+		})
+		appACh <- app
+		errACh <- err
+	}()
+	<-started
+
+	appBCh := make(chan *axon.Application, 1)
+	errBCh := make(chan error, 1)
+	go func() {
+		app, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "serial-b", Version: "0.0.0", ConfigPath: cfgPath,
+		})
+		appBCh <- app
+		errBCh <- err
+	}()
+	select {
+	case <-errBCh:
+		t.Fatal("second Bootstrap overlapped the first (boot serialization missing)")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	appA := <-appACh
+	errA := <-errACh
+	appB := <-appBCh
+	errB := <-errBCh
+	if errA != nil || errB != nil {
+		t.Fatalf("Bootstrap errors: A=%v B=%v", errA, errB)
+	}
+	t.Cleanup(func() {
+		appA.Close()
+		appB.Close()
+		bootstrap.RunCloseHooks()
+	})
+	bProbeRan := false
+	appB.RegisterProbe("serial-b-probe", func() error {
+		bProbeRan = true
+		return nil
+	})
+	bootstrap.RunProbes()
+	if !bProbeRan {
+		t.Fatal("active Application should be the last serialized bootstrap")
+	}
 }

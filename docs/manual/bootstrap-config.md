@@ -31,7 +31,7 @@ max_body_bytes = 8388608
 trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 ```
 
-- 配置加载顺序:默认值 → `config.toml` → `AXON_*` 环境变量;`.env` 会在加载时自动读入进程环境(不覆盖已有环境变量)。
+- 配置加载顺序:默认值 → `config.toml` → `AXON_*` 环境变量;`.env` 会在单次 `config.Load` 期间临时应用于进程环境(已有环境变量优先)并在 Load 返回/报错前精确恢复,不会泄漏到后续 Application 或子进程。并发配置加载已串行化避免临时环境串扰。
 - 字符串配置支持 `${VAR}` 占位符展开(仅 `${NAME}` 语法,其它 `$` 字符原样保留)。
 - `app.env=production` 时:bootstrap 自动将日志 preset 设为 `json/file`(除非显式设置 `log.format`/`log.output`),禁用 `database.AutoMigrate`,拒绝 `sms/mail driver=log`;启动校验强制 `session.secure=true`、`cookie.secure=true`、拒绝 `api_docs.enabled=true`(local/dev only),并检查 `app.key`、CORS `*`+credentials、`server.trusted_proxies` 不允许 `*`/`0.0.0.0/0`/`::/0` 等全网范围、session `SameSite=None`+Secure 等。
 
@@ -70,15 +70,15 @@ if err := bootstrap.Run(opts); err != nil { ... }
 
 ## 3. 生命周期(固定顺序)
 
-1. 加载配置(.env → TOML → env)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`（纯配置校验，不改动全局运行环境）。
-2. 快照旧全局运行环境，初始化统一 logger / gin 日志桥并设置时区、gin mode、ID 策略与雪花 node、database env；失败时恢复旧值。
-3. 初始化 tracing(可选);创建 router 并装配固定中间件(AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang)。
+1. 加载配置(临时应用 `.env` → TOML → env，返回时恢复 `.env` 环境)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`（纯配置校验，不改动全局运行环境）。
+2. 快照旧全局运行环境并认领全局 epoch，初始化统一 logger / gin 日志桥并设置时区、gin mode、ID 策略与雪花 node、database env；失败时仅在仍拥有该 epoch 且目标未关闭时恢复旧值。启动过程由进程级启动锁串行化，重叠 Bootstrap 等待前一次结束后再开始。
+3. 初始化 tracing(可选;`enabled=false` 不会关闭既有 provider；失败/回滚按快照 generation 与 provider 所有权恢复,不覆盖更新的 provider);创建 router 并装配固定中间件(AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang)。
 4. assemble 按依赖顺序构造内置单例:cipher → cookie → database → redis → cache → jwt/authorizer → filesystem → httpclient → queue → event dispatcher → i18n → validator → captcha → sms → mail → 限流(ip 维度) → session → view(可选) → cron → websocket → notifier;每建一个资源即注册 close hook,失败时逆序清理。
 5. 运行业务 `Providers`;tracing 对 provider 覆盖/构造的 gorm/queue/httpclient 补埋点;内置 dispatcher/notifier/session 中间件重绑到 Provider 覆盖后的最终实例;`app.SetCache` 传播到 JWT/默认 RBAC/captcha/session/cron,并仅在 Provider 未显式调用 `Notifier.SetDedupStore` 时注入默认通知 dedup cache(显式配置含关闭不会被覆盖)。
 6. `finalizeRouter`:auth/permission factories、user/ip+user 限流(post-auth,并与 `.Auth()` 失败路径共享同一 limiter 的 IP 回退桶)、websocket hub、i18n/validator、per-request service injector、health 路由;随后 `app.Seal()` 冻结运行期依赖 setter。
 7. `serve`:启动时再次 `app.Seal()` 防卫手工组建的 Application,然后启动 HTTP、静态文件 wrapper、cron;SIGINT/SIGTERM 时优雅关闭:停止接收新请求并关闭 WebSocket → `Shutdown` 等待在途请求(超时取消请求 context/强制关闭连接,再 bounded grace 等待 handler 与 WS 泵退出,确保 session Save 完成) → 逆序执行 close hooks → `logger.Sync()`。
 
-启动中途失败会自动执行所属 `Application` 的 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并恢复启动前快照的 `time.Local`、Gin mode、logger 与 database 全局状态,不留半启动状态。`app.OnClose(fn)` / `app.RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。兼容包级 `bootstrap.OnClose` / `RegisterProbe` 会委托当前活跃/最近启动的 `Application`(无活跃应用时进入 bootless fallback lifecycle);多个 Application 同进程时应使用 `app.OnClose/RegisterProbe/Close/RunProbes` 以隔离 hooks/probes。nil hook/probe 会被忽略,单个 hook/probe panic 会被 recover 并记录 stack,不阻断其余清理或就绪检查。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
+启动中途失败会自动执行所属 `Application` 的 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并在仍拥有全局 epoch 时恢复启动前快照的 `time.Local`、Gin mode、database 全局状态、tracing 与 logger;失败回滚不会覆盖更新的 Application,也不会把已关闭的 logger sink/provider 重新恢复为活动状态(logger 快照会延迟旧 sink 的文件关闭直到恢复/释放归属)。`app.OnClose(fn)` / `app.RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。兼容包级 `bootstrap.OnClose` / `RegisterProbe` 会委托未关闭的当前活跃/最近启动的 `Application`(无活跃应用或 active app 已关闭时进入 bootless fallback lifecycle);多个 Application 同进程时应使用 `app.OnClose/RegisterProbe/Close/RunProbes` 以隔离 hooks/probes。nil hook/probe 会被忽略,单个 hook/probe panic 会被 recover 并记录 stack,不阻断其余清理或就绪检查。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
 
 ## 4. 在业务代码里使用配置
 
@@ -111,7 +111,8 @@ Configure: func(cfg *config.Config) error {
 ## 6. 注意
 
 - 内置配置(`config.toml`/`AXON_*` 的 `Config` 字段)修改需重启生效;业务类型化 `config.Section[T]` 支持运行时 `Set/SetTemp/Watch` 热覆盖(见 [configuration.md](configuration.md))。
-- 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`。
+- 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`;同进程切换雪花 node(A→B→A)会按节点保留各自最后 ID 高水位,不会因重切回旧节点重复生成 ID。
+- **进程运行时契约**:一个进程只支持一个活跃运行时 `Application`。多个 Application 仅适用于顺序启动、生命周期/测试隔离且不依赖冲突内核配置的场景(需各自使用 `app.Close/OnClose/RegisterProbe/RunProbes`);禁止并发/重叠异构启动或依赖 `policy/factory/seeder/crypt` 默认全局注册表相互隔离——这些默认全局仍为进程级,完整 per-Application 注入留后续版本(当前版本已串行化 Bootstrap 并对全局 epoch/关闭目标做所有权校验)。关闭当前 active Application 后,包级 `bootstrap.OnClose/RegisterProbe/RunProbes/RunCloseHooks` 不再命中已关闭应用而回到 fallback lifecycle。
 - close hooks/probes 归属于各自 `Application`;多个 Application 同进程时使用 `app.OnClose/RegisterProbe/Close/RunProbes`;包级 `bootstrap.OnClose/RegisterProbe` 兼容入口委托当前活跃/最近启动的 Application(无活跃应用时落到 fallback lifecycle)。
 - **依赖 setter 阶段契约**:Provider 阶段可调用 `SetXxx` 覆盖默认能力;Bootstrap finalize 后/服务启动后 `app.Seal()` 冻结所有依赖 setter,继续调用会返回带组件名的明确错误并记录日志,原运行依赖保持不变。`SetDatabase`/`SetRedis`/`SetCipher`/`SetLogger` 即使 Provider 阶段也只替换 `Application` getter,不会重建已构造的下游组件(cache/queue/限流器/WS bus/cookie/session);需要整体切换请使用配置/`Options` 或在 Provider 内重建相关组件。
 - **SetCache 与通知 dedup**:`SetCache` 传播到 JWT/RBAC/captcha/session/cron;通知 dedup 只在 Provider 未显式调用 `Notifier.SetDedupStore`(包括传 nil 关闭)时应用默认 cache,显式配置不会被后续 `SetCache`/Bootstrap 默认注入覆盖。

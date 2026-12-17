@@ -52,6 +52,17 @@ import (
 )
 
 var (
+	// bootMu serializes process-global bootstrap mutations (time.Local, gin
+	// mode, logger, tracing, database globals, activeApp). Overlapping boot
+	// attempts therefore run sequentially instead of corrupting shared state.
+	bootMu sync.Mutex
+
+	// Global-state ownership epoch: a failed boot may restore its snapshot
+	// only while it still owns the globals it changed, so a rollback can never
+	// overwrite a newer Application's configuration.
+	globalOwnershipMu sync.Mutex
+	globalEpoch       uint64
+
 	activeMu  sync.RWMutex
 	activeApp *axon.Application
 	// fallbackApp stores package-level compatibility hooks/probes registered
@@ -59,9 +70,26 @@ var (
 	fallbackApp = axon.NewApplication("bootstrap-fallback", "")
 )
 
+func claimGlobalEpoch() uint64 {
+	globalOwnershipMu.Lock()
+	globalEpoch++
+	epoch := globalEpoch
+	globalOwnershipMu.Unlock()
+	return epoch
+}
+
+func ownsGlobalEpoch(epoch uint64) bool {
+	globalOwnershipMu.Lock()
+	defer globalOwnershipMu.Unlock()
+	return globalEpoch == epoch
+}
+
 func activateApplication(app *axon.Application) *axon.Application {
 	activeMu.Lock()
 	prev := activeApp
+	if prev != nil && prev.Closed() {
+		prev = nil
+	}
 	activeApp = app
 	activeMu.Unlock()
 	return prev
@@ -70,6 +98,9 @@ func activateApplication(app *axon.Application) *axon.Application {
 func restoreActiveApplication(app, prev *axon.Application) {
 	activeMu.Lock()
 	if activeApp == app {
+		if prev != nil && prev.Closed() {
+			prev = nil
+		}
 		activeApp = prev
 	}
 	activeMu.Unlock()
@@ -85,8 +116,17 @@ func clearActiveApplication(app *axon.Application) {
 
 func currentActiveApplication() *axon.Application {
 	activeMu.RLock()
-	defer activeMu.RUnlock()
-	return activeApp
+	app := activeApp
+	activeMu.RUnlock()
+	if app != nil && app.Closed() {
+		activeMu.Lock()
+		if activeApp == app {
+			activeApp = nil
+		}
+		activeMu.Unlock()
+		return nil
+	}
+	return app
 }
 
 func lifecycleApplication() *axon.Application {
@@ -168,6 +208,8 @@ func bootstrapMinimal(opts Options) (*axon.Application, error) {
 }
 
 func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application, error) {
+	bootMu.Lock()
+	defer bootMu.Unlock()
 	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
@@ -220,9 +262,11 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	prevGinMode := gin.Mode()
 	prevGinWriter, prevGinErrWriter := gin.DefaultWriter, gin.DefaultErrorWriter
 	prevLogger := logger.Snapshot()
+	prevTracing := tracing.Snapshot()
 	prevDBEnv := database.CurrentEnv()
 	prevDBStrategy := database.IDStrategy()
 	prevDBNode := database.SnowflakeNodeID()
+	epoch := claimGlobalEpoch()
 	var (
 		envApplied    bool
 		ginRedirected bool
@@ -232,9 +276,21 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	)
 	defer func() {
 		if success {
+			logger.Release(prevLogger)
+			tracing.Release(prevTracing)
 			return
 		}
+		owned := ownsGlobalEpoch(epoch)
+		if owned {
+			// Restore tracing before app.Close runs the new provider's shutdown
+			// hook: stale shutdown is owner-checked and cannot clobber the old
+			// provider once restored.
+			tracing.Restore(prevTracing)
+		}
 		app.Close()
+		if !owned {
+			return
+		}
 		if loggerInited {
 			logger.Sync()
 		}
@@ -267,6 +323,8 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		}
 		if loggerInited {
 			logger.Restore(prevLogger)
+		} else {
+			logger.Release(prevLogger)
 		}
 	}()
 

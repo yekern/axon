@@ -321,6 +321,62 @@ func TestLoadDotEnv(t *testing.T) {
 	}
 }
 
+func TestLoadDotEnvDoesNotPolluteProcessEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if old, ok := os.LookupEnv("AXON_APP_NAME"); ok {
+		t.Cleanup(func() { _ = os.Setenv("AXON_APP_NAME", old) })
+	} else {
+		t.Cleanup(func() { _ = os.Unsetenv("AXON_APP_NAME") })
+	}
+	_ = os.Unsetenv("AXON_APP_NAME")
+
+	writeEnv := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("AXON_APP_NAME="+value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEnv("from-dotenv")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load .env: %v", err)
+	}
+	if cfg.App.Name != "from-dotenv" {
+		t.Fatalf("app.name = %q, want from-dotenv", cfg.App.Name)
+	}
+	if _, exists := os.LookupEnv("AXON_APP_NAME"); exists {
+		t.Fatal(".env value leaked into the process environment")
+	}
+
+	// A subsequent Load in the same process must not inherit the previous
+	// .env value; a new .env applies only to its own Load.
+	writeEnv("second-dotenv")
+	cfg, err = config.Load("")
+	if err != nil {
+		t.Fatalf("second Load .env: %v", err)
+	}
+	if cfg.App.Name != "second-dotenv" {
+		t.Fatalf("second app.name = %q, want second-dotenv", cfg.App.Name)
+	}
+	if _, exists := os.LookupEnv("AXON_APP_NAME"); exists {
+		t.Fatal("second .env value leaked into the process environment")
+	}
+
+	// Existing process env still wins and is preserved after Load.
+	t.Setenv("AXON_APP_NAME", "process-env")
+	cfg, err = config.Load("")
+	if err != nil {
+		t.Fatalf("Load with process env: %v", err)
+	}
+	if cfg.App.Name != "process-env" {
+		t.Fatalf("app.name = %q, want process-env", cfg.App.Name)
+	}
+	if got, ok := os.LookupEnv("AXON_APP_NAME"); !ok || got != "process-env" {
+		t.Fatalf("process env after Load = %q, %v; want process-env", got, ok)
+	}
+}
+
 func TestExpandEnv(t *testing.T) {
 	t.Setenv("AXON_APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	dir := t.TempDir()

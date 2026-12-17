@@ -21,7 +21,10 @@ var (
 	snowMu     sync.Mutex
 	snowNode   *snowflake.Node
 	snowNodeOf int64
-	lastSnowID uint64
+	// lastSnowByNode keeps the last generated ID per node so switching
+	// A -> B -> A cannot reset the sequence/high-water mark and emit duplicate
+	// IDs when the same millisecond/node is reused.
+	lastSnowByNode = make(map[int64]uint64)
 )
 
 func init() { snowNodeID.Store(1) }
@@ -66,23 +69,24 @@ func nextSnowflake() (uint64, error) {
 		}
 		snowNode = node
 		snowNodeOf = id
-		lastSnowID = 0
 	}
-	// Guard against wall-clock rollback: snowflake's generator has no rollback
-	// protection and would otherwise repeat IDs or emit non-monotonic IDs.
+	// Guard against wall-clock rollback and node switch-back: snowflake's
+	// generator has no rollback protection and a newly constructed node starts
+	// its sequence at 0, so compare against this node's last high-water mark.
 	// Only the 12-bit sequence field may advance; incrementing the whole ID
 	// would eventually carry into the node bits and impersonate another node.
 	const seqMask uint64 = 1<<12 - 1
+	last := lastSnowByNode[id]
 	next := uint64(snowNode.Generate().Int64())
-	if next <= lastSnowID {
-		high := lastSnowID &^ seqMask
-		seq := lastSnowID & seqMask
+	if next <= last {
+		high := last &^ seqMask
+		seq := last & seqMask
 		if seq >= seqMask {
 			return 0, errors.New("database: snowflake sequence exhausted during clock rollback")
 		}
 		next = high | (seq + 1)
 	}
-	lastSnowID = next
+	lastSnowByNode[id] = next
 	return next, nil
 }
 

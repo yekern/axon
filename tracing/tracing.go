@@ -27,12 +27,32 @@ import (
 
 const instrumentationName = "github.com/yekern/axon/tracing"
 
+type providerState struct {
+	tp     *sdktrace.TracerProvider
+	once   sync.Once
+	closed atomic.Bool
+}
+
 var (
-	enabled        atomic.Bool
-	providerMu     sync.Mutex
-	activeProvider *sdktrace.TracerProvider
-	activeShutdown func()
+	enabled          atomic.Bool
+	providerMu       sync.Mutex
+	activeProvider   *sdktrace.TracerProvider
+	activeState      *providerState
+	activeShutdown   func()
+	activePropagator propagation.TextMapPropagator
+	generation       uint64
 )
+
+// State is an opaque snapshot of the tracing globals used by bootstrap to
+// roll back a failed startup without clobbering a newer provider.
+type State struct {
+	provider   *sdktrace.TracerProvider
+	state      *providerState
+	shutdown   func()
+	propagator propagation.TextMapPropagator
+	enabled    bool
+	generation uint64
+}
 
 // newSpanExporter builds the OTLP gRPC exporter; tests replace it with an
 // in-memory exporter to exercise Init without a collector.
@@ -61,11 +81,11 @@ func Propagator() propagation.TextMapPropagator {
 }
 
 // Init configures the global OTel TracerProvider with an OTLP gRPC exporter.
-// When cfg.Enabled is false it installs a no-op provider and returns a no-op
-// shutdown; instrumentation hooks also check Enabled and stay zero-overhead.
+// When cfg.Enabled is false it leaves any existing provider untouched and
+// returns a no-op shutdown; instrumentation hooks also check Enabled and stay
+// zero-overhead when tracing was never enabled.
 func Init(cfg config.TracingConfig) (func(), error) {
 	if !cfg.Enabled {
-		disableTracing()
 		return func() {}, nil
 	}
 	if err := validateSampleRatio(cfg.SampleRatio); err != nil {
@@ -129,43 +149,48 @@ func setupProvider(cfg config.TracingConfig, serviceName string, opts ...sdktrac
 	}
 	providerOpts = append(providerOpts, opts...)
 	tp := sdktrace.NewTracerProvider(providerOpts...)
-	shutdown := makeShutdown(tp)
-
-	providerMu.Lock()
-	prev := activeShutdown
-	activeProvider = tp
-	activeShutdown = shutdown
-	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+	st := &providerState{tp: tp}
+	shutdown := st.bindShutdown()
+	prop := propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
-	))
-	enabled.Store(true)
-	providerMu.Unlock()
+	)
 
-	// Shut down an overlapping previous provider after installing the new one;
-	// its shutdown sees it is no longer the owner and leaves globals untouched.
-	if prev != nil {
-		prev()
-	}
+	providerMu.Lock()
+	// Preserve the previous provider (do not shut it down eagerly) so a failed
+	// bootstrap can Restore it; successful callers Release the snapshot and
+	// stale shutdown callbacks are owner-checked.
+	activeProvider = tp
+	activeState = st
+	activeShutdown = shutdown
+	activePropagator = prop
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(prop)
+	enabled.Store(true)
+	generation++
+	providerMu.Unlock()
 	return shutdown, nil
 }
 
-func makeShutdown(tp *sdktrace.TracerProvider) func() {
-	var once sync.Once
+func (p *providerState) bindShutdown() func() {
 	return func() {
-		once.Do(func() {
+		p.once.Do(func() {
 			providerMu.Lock()
-			owner := activeProvider == tp
+			owner := activeState == p
 			if owner {
 				activeProvider = nil
+				activeState = nil
 				activeShutdown = nil
+				activePropagator = nil
+				enabled.Store(false)
+				generation++
 			}
 			providerMu.Unlock()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = tp.Shutdown(ctx)
+			_ = p.tp.Shutdown(ctx)
+			p.closed.Store(true)
 
 			providerMu.Lock()
 			// Only clear globals if no newer provider was installed while this
@@ -180,16 +205,73 @@ func makeShutdown(tp *sdktrace.TracerProvider) func() {
 	}
 }
 
-func disableTracing() {
+// Snapshot captures the tracing globals for owner-checked rollback.
+func Snapshot() State {
 	providerMu.Lock()
-	prev := activeShutdown
-	activeProvider = nil
-	activeShutdown = nil
-	enabled.Store(false)
-	otel.SetTracerProvider(noop.NewTracerProvider())
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	defer providerMu.Unlock()
+	return State{
+		provider:   activeProvider,
+		state:      activeState,
+		shutdown:   activeShutdown,
+		propagator: activePropagator,
+		enabled:    enabled.Load(),
+		generation: generation,
+	}
+}
+
+// Release drops a snapshot without restoring it. A retired provider captured
+// in the snapshot is shut down (if it is no longer the active provider).
+func Release(s State) {
+	if s.state == nil {
+		return
+	}
+	providerMu.Lock()
+	current := activeState
 	providerMu.Unlock()
-	if prev != nil {
-		prev()
+	if current != s.state && s.shutdown != nil {
+		s.shutdown()
+	}
+}
+
+// Restore restores a snapshot captured before an Init. It refuses to resurrect
+// a provider that was already shut down and refuses to clobber a newer provider
+// installed after this snapshot's immediate successor.
+func Restore(s State) {
+	providerMu.Lock()
+	if s.state != nil && s.state.closed.Load() {
+		providerMu.Unlock()
+		return
+	}
+	if activeState == s.state && activeProvider == s.provider {
+		providerMu.Unlock()
+		return
+	}
+	// Ownership/generation check: allow rolling back the provider installed
+	// immediately after this snapshot (generation == s.generation+1), or
+	// restoring when no provider is active; never clobber a newer provider.
+	if activeProvider != nil && activeState != s.state && generation > s.generation+1 {
+		providerMu.Unlock()
+		return
+	}
+	curShutdown := activeShutdown
+	activeProvider = s.provider
+	activeState = s.state
+	activeShutdown = s.shutdown
+	activePropagator = s.propagator
+	enabled.Store(s.enabled)
+	generation++
+	if s.provider != nil {
+		otel.SetTracerProvider(s.provider)
+	} else {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+	}
+	if s.propagator != nil {
+		otel.SetTextMapPropagator(s.propagator)
+	} else {
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	}
+	providerMu.Unlock()
+	if curShutdown != nil {
+		curShutdown()
 	}
 }

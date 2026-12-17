@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T72 已完成；T73–T74 为二次审核纳入的当前版本最小修复，待实施。
+> 当前进度：T44–T73 已完成；T74 为二次审核纳入的当前版本最小修复，待实施。
 
 ### 任务分类总览
 
@@ -752,7 +752,7 @@
 - **依赖**：T46、T47、T48、T49
 - **验收线**：`go test ./bootstrap ./tracing ./logger ./database ./config -count=1` 与 `go test -race ./bootstrap ./logger ./tracing ./config -count=1` 全绿；`tracing.Init(enabled=false)` 保留已有 provider，失败启动不破坏旧 provider/logger；并发/重叠启动按所有权明确串行化或返回错误，失败回滚不覆盖新 app；雪花节点 A→B→A 不产生重复 ID；`.env` 不泄漏到其它 Application 环境；关闭 active app 不使包级 shim 命中已关闭 app；现有 life cycle/hook 测试及文档限制通过。
 - **回归测试**：连续/并发 bootstrap 与失败回滚、tracing 禁用/失败归属、logger 延迟关闭与恢复、雪花节点切换 ID 单调性、`.env` 隔离、`activeApp` 关闭后路由/探针、文档契约断言；不执行全量依赖注入重构。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T74 NSQ/RocketMQ 未验证边界与生产配置校验（建议修复 · P2）
 

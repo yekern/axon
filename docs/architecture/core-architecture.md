@@ -144,8 +144,8 @@ func Run(opts Options) error
 流程固定、可预测：
 
 1. `NewApplication(name, version)` 建立组合根；
-2. 加载配置（viper：默认值 → `config.toml` → 环境变量覆盖 → 反序列化到 `config.Config`）；配置格式固定 TOML（服务器上 vim 编辑 YAML 易缩进/格式出错），`--config` 仅指定配置文件路径；按 `app.timezone` 设 `time.Local`，按 `server.trusted_proxies` 设 `gin.SetTrustedProxies`；
-3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；随后初始化 tracing（`tracing.Init`：`enabled=true` 用 OTLP gRPC exporter，否则 no-op；shutdown 以 close hook 逆序最后执行）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`）；
+2. 加载配置（viper：默认值 → `config.toml` → 环境变量覆盖 → 反序列化到 `config.Config`）；`.env` 仅在本次 Load 期间临时进入进程环境并在返回前精确恢复，不污染后续 Application/子进程；配置格式固定 TOML（服务器上 vim 编辑 YAML 易缩进/格式出错），`--config` 仅指定配置文件路径；按 `app.timezone` 设 `time.Local`，按 `server.trusted_proxies` 设 `gin.SetTrustedProxies`；
+3. 启动过程由进程级启动锁串行化；先快照全局运行环境并认领全局 epoch，初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)；logger 快照持有 sink 所有权，替换时延迟关闭旧 sink 以支持失败回滚且不恢复已关闭 sink）；随后初始化 tracing（`tracing.Init`：`enabled=true` 用 OTLP gRPC exporter，`enabled=false` 不触碰既有 provider；provider 快照/关闭按 generation/owner 校验恢复，shutdown 以 close hook 逆序最后执行）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`，仅当仍拥有全局 epoch 时恢复旧 `time.Local`/gin/logger/tracing/database 状态，不覆盖更新的 Application）；
 4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang）；
 5. `assemble` 按依赖顺序直接构造内置单例，每建一个资源即注册其 close hook；`assemble` 末尾追加 ip 维度限流（在 Session/CSRF 之前）与 `Session`/`CSRF` 中间件；
 6. 运行业务 Provider（`func(app *Application) error`）挂业务路由、覆盖默认；随后对 provider 覆盖/构造的 gorm/queue/httpclient 补 tracing 埋点，并把内置事件调度器/通知器重绑到最终实例；
@@ -164,7 +164,9 @@ func Run(opts Options) error
 3. 等待 WebSocket 关闭完成后，逆序执行各 Provider 自注册的 `Close` hook（ws/cache/redis/database/queue/cron 等）；
 4. `logger.Sync()` flush 日志。超过 bounded grace 仍未退出的异常 handler 按明确超时策略记录后继续清理，避免无限阻塞进程退出。
 
-关闭 hook 与 readiness probe 由**各自 `Application` 拥有**（`app.OnClose(fn)`、`app.RegisterProbe(name, fn)`、`app.RunProbes()`、`app.Close()`）；bootstrap/assemble 在构造资源时直接挂到当前 app，重复/多应用互不清空。`bootstrap.OnClose` / `bootstrap.RegisterProbe` / `bootstrap.RunCloseHooks` / `bootstrap.RunProbes` 保留为兼容入口：有活跃 app 时委托最近启动/正在启动的 `Application`，无活跃 app（例如未 boot 的业务命令）时落到独立 fallback lifecycle；多应用代码应使用 `app.*` 方法。所有 hook/probe 拒绝 nil，运行期逐个 recover panic（记录 stack）；`/readyz` 直接调用所属 `app.RunProbes()`，panic probe 作为失败项返回 503 而不击穿连接。close hooks 仍按注册逆序（LIFO）执行并消费一次。
+关闭 hook 与 readiness probe 由**各自 `Application` 拥有**（`app.OnClose(fn)`、`app.RegisterProbe(name, fn)`、`app.RunProbes()`、`app.Close()`）；bootstrap/assemble 在构造资源时直接挂到当前 app，重复/多应用互不清空。`bootstrap.OnClose` / `bootstrap.RegisterProbe` / `bootstrap.RunCloseHooks` / `bootstrap.RunProbes` 保留为兼容入口：有未关闭的活跃 app 时委托最近启动/正在启动的 `Application`，无活跃 app 或 active app 已调用 `Close()` 时落到独立 fallback lifecycle（包级 shim 不会命中已关闭 app）；多应用代码应使用 `app.*` 方法。所有 hook/probe 拒绝 nil，运行期逐个 recover panic（记录 stack）；`/readyz` 直接调用所属 `app.RunProbes()`，panic probe 作为失败项返回 503 而不击穿连接。close hooks 仍按注册逆序（LIFO）执行并消费一次。
+
+**进程全局状态契约（当前版本）**：一个进程只支持一个活跃运行时 `Application`。重叠/并发 `Bootstrap` 由启动锁串行化；失败回滚凭全局 epoch/activeApp 指针所有权校验，不覆盖更新的应用，关闭的 active app 不会继续被包级 shim 命中。`database` 的 env/ID 策略/雪花 node 与 `time.Local`/Gin mode 仍是进程全局状态，启动失败仅在仍拥有 epoch 时恢复；雪花 node 切换保留各节点最后 ID 高水位避免 A→B→A 重复 ID。多 Application 仅支持顺序、生命周期/测试隔离且无冲突内核配置的场景；`policy`/`factory`/`seeder`/`crypt` 默认全局注册表仍为进程级，禁止并发异构启动或依赖它们隔离，完整 per-Application 依赖注入留未来 F-03b。
 
 ## 4. Context 与路由二次封装（权限管理核心）
 
