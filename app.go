@@ -16,11 +16,13 @@ import (
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/notification"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/validate"
+	"github.com/yekern/axon/websocket"
 )
 
 // Application is the composition root and the single entry point providers and

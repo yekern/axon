@@ -15,7 +15,9 @@ import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/support"
 )
 
@@ -146,6 +148,64 @@ func TestBootstrapContextCan(t *testing.T) {
 		app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
 		if w.Code != http.StatusOK || w.Body.String() != tc.want {
 			t.Fatalf("GET %s = %d %q, want 200 %q", tc.path, w.Code, w.Body.String(), tc.want)
+		}
+	}
+}
+
+type bootstrapTestNotification struct{}
+
+func (bootstrapTestNotification) Channels() []string { return []string{"mail"} }
+
+func (bootstrapTestNotification) Mail() *mail.Message {
+	return &mail.Message{To: []string{"a@example.com"}, Subject: "S", Text: "T"}
+}
+
+func (bootstrapTestNotification) Sms() *sms.SendRequest { return nil }
+
+func (bootstrapTestNotification) Ws() (string, any) { return "", nil }
+
+func TestBootstrapNotifier(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	var sawWS, sawNotifier bool
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			sawWS = a.WebSocket() != nil
+			sawNotifier = a.Notifier() != nil
+			a.Router().GET("/notify", func(c *router.Context) {
+				if err := a.Notifier().Send(c.Request.Context(), bootstrapTestNotification{}); err != nil {
+					c.String(http.StatusInternalServerError, err.Error())
+					return
+				}
+				c.String(http.StatusOK, "ok")
+			})
+			a.Router().GET("/notify-async", func(c *router.Context) {
+				if err := a.Notifier().SendAsync(c.Request.Context(), bootstrapTestNotification{}); err != nil {
+					c.String(http.StatusInternalServerError, err.Error())
+					return
+				}
+				c.String(http.StatusOK, "ok")
+			})
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	if !sawWS || !sawNotifier {
+		t.Fatalf("provider saw ws=%v notifier=%v, want both non-nil", sawWS, sawNotifier)
+	}
+	if app.WebSocket() == nil || app.Notifier() == nil {
+		t.Fatal("assembled WebSocket/Notifier must be non-nil")
+	}
+	for _, path := range []string{"/notify", "/notify-async"} {
+		w := httptest.NewRecorder()
+		app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK || w.Body.String() != "ok" {
+			t.Fatalf("GET %s = %d %q", path, w.Code, w.Body.String())
 		}
 	}
 }

@@ -139,6 +139,15 @@ func (m *Manager) SendToRoom(room string, data []byte) {
 	m.deliver(Message{Room: room, Data: data})
 }
 
+// SendToUser sends data to every connection authenticated as userID
+// (cross-instance when a bus is configured).
+func (m *Manager) SendToUser(userID string, data []byte) {
+	if userID == "" {
+		return
+	}
+	m.deliver(Message{User: userID, Data: data})
+}
+
 func (m *Manager) register(c *Connection) {
 	m.mu.Lock()
 	m.conns[c] = struct{}{}
@@ -185,6 +194,14 @@ func (m *Manager) handleBusMessage(msg Message) {
 func (m *Manager) route(msg Message) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if msg.User != "" {
+		for c := range m.conns {
+			if id := c.Identity(); id != nil && id.UserID == msg.User {
+				c.Send(msg.Data)
+			}
+		}
+		return
+	}
 	if msg.Room == "" {
 		for c := range m.conns {
 			c.Send(msg.Data)

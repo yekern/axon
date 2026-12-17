@@ -7,10 +7,12 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// Message is a cross-instance broadcast payload. An empty Room targets every
-// connection; otherwise only connections joined to that room.
+// Message is a cross-instance targeted payload. A non-empty User targets
+// connections authenticated as that user; a non-empty Room targets connections
+// joined to that room; both empty broadcasts to every connection.
 type Message struct {
 	Origin string `json:"origin,omitempty"` // publishing instance id (self-echo skip)
+	User   string `json:"user,omitempty"`
 	Room   string `json:"room,omitempty"`
 	Data   []byte `json:"data"`
 }

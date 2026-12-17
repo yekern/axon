@@ -30,6 +30,7 @@ import (
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/middleware"
+	"github.com/yekern/axon/notification"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/redis"
 	"github.com/yekern/axon/router"
@@ -417,6 +418,18 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 			zap.String("cache.driver", cfg.Cache.Driver))
 	}
 
+	// websocket hub (redis bus when enabled and available).
+	var bus websocket.Bus
+	if cfg.WS.BusEnabled && app.Redis() != nil {
+		bus = websocket.NewRedisBus(app.Redis(), "ws:bus")
+	}
+	wsMgr := websocket.NewManager(cfg.WS, bus)
+	app.SetWebSocket(wsMgr)
+	OnClose(wsMgr.Close)
+
+	// notification orchestrator (mail/sms/websocket + queue for async).
+	app.SetNotifier(notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue()))
+
 	return nil
 }
 
@@ -460,14 +473,8 @@ func finalizeRouter(app *axon.Application) error {
 		}
 	}
 
-	// websocket hub (redis bus when enabled and available).
-	var bus websocket.Bus
-	if cfg.WS.BusEnabled && app.Redis() != nil {
-		bus = websocket.NewRedisBus(app.Redis(), "ws:bus")
-	}
-	mgr := websocket.NewManager(cfg.WS, bus)
-	r.SetWebSocket(mgr)
-	OnClose(mgr.Close)
+	// websocket hub (created in assemble; wired here for Upgrade routes).
+	r.SetWebSocket(app.WebSocket())
 
 	// Localization manager for Context.T and Fail MsgID lookup.
 	r.SetI18n(app.I18n())

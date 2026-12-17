@@ -1,0 +1,264 @@
+// Package notification provides multi-channel notification orchestration over
+// the framework mail/sms/websocket abilities with per-channel failure isolation
+// and queue-backed asynchronous delivery - notification.md.
+package notification
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"go.uber.org/zap"
+
+	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/queue"
+	"github.com/yekern/axon/sms"
+	"github.com/yekern/axon/websocket"
+)
+
+// Queue topic and consumer group for SendAsync/Consume.
+const (
+	Topic         = "notifications"
+	ConsumerGroup = "notifications"
+)
+
+// Notification declares the channels a notification targets and supplies the
+// per-channel payloads. Accessors are only called for requested channels.
+type Notification interface {
+	Channels() []string               // "mail" | "sms" | "ws"
+	Mail() *mail.Message              // called when Channels includes "mail"
+	Sms() *sms.SendRequest            // called when Channels includes "sms"
+	Ws() (userID string, payload any) // called when Channels includes "ws"
+}
+
+// wsSender is the user-targeted websocket surface the notifier needs;
+// *websocket.Manager implements it.
+type wsSender interface {
+	SendToUser(userID string, data []byte)
+}
+
+// Notifier dispatches notifications over mail/sms/websocket and publishes
+// async notifications to the queue.
+type Notifier struct {
+	mailer mail.Mailer
+	sms    sms.Sender
+	ws     wsSender
+	queue  queue.Queue
+}
+
+// New wires the notifier with the framework abilities. Any dependency may be
+// nil; requesting its channel then fails that channel only.
+func New(mailer mail.Mailer, smsSender sms.Sender, ws *websocket.Manager, q queue.Queue) *Notifier {
+	n := &Notifier{mailer: mailer, sms: smsSender, queue: q}
+	if ws != nil {
+		n.ws = ws
+	}
+	return n
+}
+
+// Send delivers ntf to every requested channel. A failing channel is logged
+// and does not stop the remaining channels; all channel errors are aggregated
+// and returned.
+func (n *Notifier) Send(ctx context.Context, ntf Notification) error {
+	if n == nil {
+		return errors.New("notification: nil notifier")
+	}
+	if ntf == nil {
+		return errors.New("notification: nil notification")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var errs []error
+	for _, raw := range uniqueChannels(ntf.Channels()) {
+		channel := normalizeChannel(raw)
+		var err error
+		switch channel {
+		case "mail":
+			err = n.sendMail(ctx, ntf)
+		case "sms":
+			err = n.sendSMS(ctx, ntf)
+		case "ws":
+			err = n.sendWS(ctx, ntf)
+		default:
+			err = fmt.Errorf("unsupported channel %q", raw)
+		}
+		if err == nil {
+			continue
+		}
+		err = fmt.Errorf("notification: channel %q: %w", raw, err)
+		logger.WithContext(ctx).Error("notification: channel failed",
+			zap.String("channel", raw), zap.Error(err))
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func normalizeChannel(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// uniqueChannels deduplicates channels case-insensitively while preserving the
+// first occurrence order (e.g. "mail" and " MAIL " dispatch once).
+func uniqueChannels(channels []string) []string {
+	seen := make(map[string]struct{}, len(channels))
+	out := make([]string, 0, len(channels))
+	for _, raw := range channels {
+		key := normalizeChannel(raw)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, raw)
+	}
+	return out
+}
+
+func (n *Notifier) sendMail(ctx context.Context, ntf Notification) error {
+	if n.mailer == nil {
+		return errors.New("mail not configured")
+	}
+	msg := ntf.Mail()
+	if msg == nil {
+		return errors.New("mail payload is nil")
+	}
+	return n.mailer.Send(ctx, *msg)
+}
+
+func (n *Notifier) sendSMS(ctx context.Context, ntf Notification) error {
+	if n.sms == nil {
+		return errors.New("sms not configured")
+	}
+	req := ntf.Sms()
+	if req == nil {
+		return errors.New("sms payload is nil")
+	}
+	_, err := n.sms.Send(ctx, *req)
+	return err
+}
+
+func (n *Notifier) sendWS(ctx context.Context, ntf Notification) error {
+	if n.ws == nil {
+		return errors.New("websocket not configured")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	userID, payload := ntf.Ws()
+	if userID == "" {
+		return errors.New("ws user id is empty")
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal ws payload: %w", err)
+	}
+	n.ws.SendToUser(userID, data)
+	return nil
+}
+
+// queuedNotification is the serialized wire form stored by SendAsync and
+// decoded by Handle.
+type queuedNotification struct {
+	ChannelList []string         `json:"channels"`
+	MailMsg     *mail.Message    `json:"mail,omitempty"`
+	SmsReq      *sms.SendRequest `json:"sms,omitempty"`
+	WsUser      string           `json:"ws_user,omitempty"`
+	WsPayload   json.RawMessage  `json:"ws_payload,omitempty"`
+}
+
+func (q *queuedNotification) Channels() []string { return q.ChannelList }
+
+func (q *queuedNotification) Mail() *mail.Message { return q.MailMsg }
+
+func (q *queuedNotification) Sms() *sms.SendRequest { return q.SmsReq }
+
+func (q *queuedNotification) Ws() (string, any) { return q.WsUser, q.WsPayload }
+
+// SendAsync serializes ntf and publishes it to the notification queue topic.
+// Only accessors for the requested channels are evaluated, so unserializable
+// payloads fail fast before publishing.
+func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
+	if n == nil {
+		return errors.New("notification: nil notifier")
+	}
+	if ntf == nil {
+		return errors.New("notification: nil notification")
+	}
+	if n.queue == nil {
+		return errors.New("notification: queue not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	channels := uniqueChannels(ntf.Channels())
+	env := &queuedNotification{ChannelList: channels}
+	for _, raw := range channels {
+		switch normalizeChannel(raw) {
+		case "mail":
+			env.MailMsg = ntf.Mail()
+			if env.MailMsg == nil {
+				return fmt.Errorf("notification: channel %q: mail payload is nil", raw)
+			}
+		case "sms":
+			env.SmsReq = ntf.Sms()
+			if env.SmsReq == nil {
+				return fmt.Errorf("notification: channel %q: sms payload is nil", raw)
+			}
+		case "ws":
+			userID, payload := ntf.Ws()
+			if userID == "" {
+				return fmt.Errorf("notification: channel %q: ws user id is empty", raw)
+			}
+			env.WsUser = userID
+			if payload != nil {
+				data, err := json.Marshal(payload)
+				if err != nil {
+					return fmt.Errorf("notification: marshal ws payload: %w", err)
+				}
+				env.WsPayload = data
+			}
+		default:
+			return fmt.Errorf("notification: channel %q: unsupported channel", raw)
+		}
+	}
+	body, err := json.Marshal(env)
+	if err != nil {
+		return fmt.Errorf("notification: marshal: %w", err)
+	}
+	msg := &queue.Message{
+		Body:    body,
+		Headers: map[string]string{"type": "notification"},
+	}
+	if err := n.queue.Publish(ctx, Topic, msg); err != nil {
+		return fmt.Errorf("notification: publish: %w", err)
+	}
+	return nil
+}
+
+// Handle decodes one queued notification message and delivers it (a queue
+// Handler). It can be registered manually or used through Consume.
+func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
+	if msg == nil {
+		return errors.New("notification: nil queue message")
+	}
+	var env queuedNotification
+	if err := json.Unmarshal(msg.Body, &env); err != nil {
+		return fmt.Errorf("notification: decode queue message: %w", err)
+	}
+	return n.Send(ctx, &env)
+}
+
+// Consume runs the notification queue consumer (topic notifications, group
+// notifications) until ctx is canceled.
+func (n *Notifier) Consume(ctx context.Context, opts ...queue.ConsumeOption) error {
+	if n == nil || n.queue == nil {
+		return errors.New("notification: queue not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return n.queue.Consume(ctx, Topic, ConsumerGroup, n.Handle, opts...)
+}
