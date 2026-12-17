@@ -52,6 +52,8 @@ _ = c.Set(ctx, "once:42", "ok", time.Minute)
 v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
 ```
 
+- **错误语义读取(T78,推荐)**:`cache.Fetch(ctx, c, key)` / `cache.FetchAndDelete(ctx, c, key)` 返回 `cache.ReadResult`:`ReadMiss`/`ReadHit`/`ReadCorrupt`/`ReadUnavailable`,用 `Status`(或 `r.Found()/r.Miss()/r.Corrupt()/r.Unavailable()`)判断;`Err` 在后端故障或损坏 payload 时携带诊断原因。损坏条目读取时 best-effort 删除;旧 `Get`/`Has` 仍按 miss 返回,旧 `CacheInterface` 兼容。内置四后端实现 `ErrorAwareReader`;旧自定义驱动可通过 `cache.AsErrorAwareReader` / `cache.LegacyCacheAdapter` 适配,未适配的旧驱动仍按 miss-only 兼容。
+- **框架消费者迁移**:session、JWT refresh、permission、captcha、notification dedup 已使用新契约并 fail-closed(通知 dedup 不可用/损坏时记录告警并按至少一次投递,不丢通知);锁/队列内部继续使用带 error 的 `AtomicLockStore`/驱动原生契约。迁移完成后 `CacheInterface` 的 legacy miss-only 方法保留为业务兼容入口。
 - 自定义复杂类型存入 redis/database 前需在业务初始化时 `gob.Register(MyStruct{})`。
 - `redis`/`database` 后端 `Get` 返回 gob 反序列化副本;`memory`/`ristretto` 在 `Set` 与 `Get`/`GetAndDelete` 时对 map、slice、数组、指针和导出字段 struct 做复制，修改原值或返回的 map/slice 不会污染缓存内容。含未导出字段的 struct（如 `time.Time`）按不可变值/引用处理，调用方仍不应并发修改缓存中的可变对象；更新时整体 `Set` 新值。
 - **键命名空间与 Clear 保护**:框架内部使用统一常量（`cache.KeyPrefixLock`=`axon:lock:`、`KeyPrefixSession`=`session:`、`KeyPrefixSessionLock`=`session:lock:`、`KeyPrefixRefresh`=`axon:refresh:`、`KeyPrefixPermission`=`perm:`、`KeyPrefixCaptcha`=`captcha:`、`KeyPrefixNotification`=`axon:notification:`、`KeyPrefixRateLimit`=`axon:ratelimit:`）。`Clear` 会跳过 `cache.ReservedKeyPrefixes()` 中的保留前缀：锁、session 数据/锁、refresh token、权限缓存、验证码、通知去重和限流键不会被清空，普通业务键照常删除；`Delete`/`DeleteByPrefix` 仍按显式键操作，业务不要占用这些保留前缀。

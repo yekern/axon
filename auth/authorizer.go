@@ -195,10 +195,10 @@ func (a *RBACAuthorizer) CheckContext(ctx context.Context, id *support.Identity,
 	}
 	key := permKey(id.TenantID, id.Guard, int(version), id.UserID)
 	if c != nil {
-		// Cache read errors and corrupt payloads fall back to the provider;
-		// the provider result remains authoritative.
-		if v, ok, err := cache.GetChecked(ctx, c, key); err == nil && ok {
-			if perms, ok := v.([]string); ok {
+		// Cache miss, corrupt payload and unavailable reads all fall back to
+		// the provider; the provider result remains authoritative.
+		if res := cache.Fetch(ctx, c, key); res.Status == cache.ReadHit {
+			if perms, ok := res.Value.([]string); ok {
 				return evaluatePermissions(perms, required), nil
 			}
 		}

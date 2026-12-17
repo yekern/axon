@@ -300,19 +300,21 @@ func (m *Manager) load(id string) (map[string]any, bool, error) {
 	if m == nil || m.store == nil || id == "" {
 		return nil, false, nil
 	}
-	raw, ok, err := cache.GetChecked(context.Background(), m.store, sessionKeyPrefix+id)
-	if err != nil {
-		return nil, false, fmt.Errorf("session: load: %w", err)
-	}
-	if !ok {
+	res := cache.Fetch(context.Background(), m.store, sessionKeyPrefix+id)
+	switch res.Status {
+	case cache.ReadUnavailable:
+		return nil, false, fmt.Errorf("session: load: %w", res.Err)
+	case cache.ReadHit:
+		values, ok := unmarshalValues(res.Value)
+		if !ok {
+			// Corrupt session JSON follows the existing miss policy.
+			return nil, false, nil
+		}
+		return values, true, nil
+	default:
+		// Miss and corrupt cache payloads both resolve as an absent session.
 		return nil, false, nil
 	}
-	values, ok := unmarshalValues(raw)
-	if !ok {
-		// Corrupt session JSON follows the existing miss policy.
-		return nil, false, nil
-	}
-	return values, true, nil
 }
 
 func (m *Manager) storeValues(id string, values map[string]any) error {

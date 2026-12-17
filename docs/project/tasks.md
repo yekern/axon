@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T77 已完成;阶段 6 后续演进任务 T78-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T78 已完成;阶段 6 后续演进任务 T79-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -822,7 +822,7 @@
 - **候选文件**：`cache/{cache.go,memory.go,ristretto.go,redis.go,database.go,compat.go,review_test.go}`、`session/{manager.go,session.go}`、`middleware/session.go`、`auth/{jwt.go,authorizer.go}`、`captcha/{image.go,behavior.go}`、`notification/notification.go`、`docs/architecture/cache.md`、`docs/manual/cache-redis-lock.md`
 - **依赖**：T3、T63、T70
 - **验收线**：`go test ./cache ./session ./middleware ./auth ./captcha ./lock ./queue -count=1` 与 `-race` 全绿；所有内置后端 unavailable/miss/corrupt 行为一致；旧接口兼容层行为明确；故障注入下所有安全消费者保持 fail-closed。
-- **回归测试**：四后端 miss/hit/unavailable/corrupt；legacy 自定义驱动 adapter；session/JWT/permission/captcha/lock 故障注入；跨后端值隔离；**状态**：未开始
+- **回归测试**：四后端 miss/hit/unavailable/corrupt；legacy 自定义驱动 adapter；session/JWT/permission/captcha/lock 故障注入；跨后端值隔离；**状态**：已实现
 
 ### T79 统一 Lease/Fencing 原语（P1）
 

@@ -358,8 +358,21 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 	if n.dedup != nil && env.ID != "" {
 		for _, raw := range uniqueChannels(env.ChannelList) {
 			ch := normalizeChannel(raw)
-			if !notified[ch] && n.dedup.Has(ctx, dedupKey(ch)) {
+			if notified[ch] {
+				continue
+			}
+			res := cache.Fetch(ctx, n.dedup, dedupKey(ch))
+			switch res.Status {
+			case cache.ReadHit:
 				notified[ch] = true
+			case cache.ReadUnavailable:
+				// Dedup is best-effort at-least-once protection; a cache outage
+				// must not drop notifications. Log and proceed without the marker.
+				logger.WithContext(ctx).Warn("notification: dedup marker read failed",
+					zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(res.Err))
+			case cache.ReadCorrupt:
+				logger.WithContext(ctx).Warn("notification: corrupt dedup marker ignored",
+					zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(res.Err))
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -357,5 +358,247 @@ func TestErrorAwareBackendFailuresReturnError(t *testing.T) {
 	}
 	if _, err := dec2.HasWithError(ctx, "k"); err == nil {
 		t.Fatal("closed database HasWithError returned miss instead of error")
+	}
+}
+
+func TestReadResultContractAcrossBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range reviewBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			c := b.open(t)
+			if _, ok := c.(cache.ErrorAwareReader); !ok {
+				t.Fatal("built-in backend must implement ErrorAwareReader")
+			}
+			if r := cache.Fetch(ctx, c, "missing"); r.Status != cache.ReadMiss || r.Value != nil || r.Err != nil {
+				t.Fatalf("Fetch(miss) = %+v", r)
+			}
+			if r := cache.FetchAndDelete(ctx, c, "missing"); r.Status != cache.ReadMiss {
+				t.Fatalf("FetchAndDelete(miss) = %+v", r)
+			}
+			if found, err := cache.HasChecked(ctx, c, "missing"); err != nil || found {
+				t.Fatalf("HasChecked(miss) = %v, %v", found, err)
+			}
+
+			orig := map[string]string{"name": "alice"}
+			if err := c.Set(ctx, "hit", orig, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			orig["name"] = "mutated"
+			r := cache.Fetch(ctx, c, "hit")
+			if r.Status != cache.ReadHit || r.Err != nil {
+				t.Fatalf("Fetch(hit) = %+v", r)
+			}
+			got, ok := r.Value.(map[string]string)
+			if !ok || got["name"] != "alice" {
+				t.Fatalf("Fetch(hit) value = %#v", r.Value)
+			}
+			got["name"] = "mutated-result"
+			r = cache.Fetch(ctx, c, "hit")
+			if r.Status != cache.ReadHit || r.Value.(map[string]string)["name"] != "alice" {
+				t.Fatalf("Fetch returned mutable shared value: %+v", r)
+			}
+			if found, err := cache.HasChecked(ctx, c, "hit"); err != nil || !found {
+				t.Fatalf("HasChecked(hit) = %v, %v", found, err)
+			} else if rr, ok := c.(cache.ErrorAwareReader); !ok {
+				t.Fatal("missing reader")
+			} else if found, err := rr.HasResult(ctx, "hit"); err != nil || !found {
+				t.Fatalf("HasResult(hit) = %v, %v", found, err)
+			}
+			if r := cache.FetchAndDelete(ctx, c, "hit"); r.Status != cache.ReadHit || r.Value.(map[string]string)["name"] != "alice" {
+				t.Fatalf("FetchAndDelete(hit) = %+v", r)
+			}
+			if r := cache.Fetch(ctx, c, "hit"); r.Status != cache.ReadMiss {
+				t.Fatalf("Fetch(after consume) = %+v", r)
+			}
+		})
+	}
+}
+
+func TestReadResultCorruptStatusAcrossSerializedBackends(t *testing.T) {
+	ctx := context.Background()
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	rc, err := cache.New(config.CacheConfig{Driver: "redis", DefaultTTL: time.Minute}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr.Set("axon:cache:corrupt-get", "not-gob")
+	if r := cache.Fetch(ctx, rc, "corrupt-get"); r.Status != cache.ReadCorrupt || r.Value != nil || r.Err == nil {
+		t.Fatalf("redis Fetch(corrupt) = %+v", r)
+	}
+	if rc.Has(ctx, "corrupt-get") {
+		t.Fatal("redis corrupt payload was not deleted")
+	}
+	mr.Set("axon:cache:corrupt-consumed", "not-gob")
+	if r := cache.FetchAndDelete(ctx, rc, "corrupt-consumed"); r.Status != cache.ReadCorrupt || r.Err == nil {
+		t.Fatalf("redis FetchAndDelete(corrupt) = %+v", r)
+	}
+	if rc.Has(ctx, "corrupt-consumed") {
+		t.Fatal("redis corrupt consumed payload was not deleted")
+	}
+
+	db := openCacheTestDB(t)
+	dc, err := cache.NewWithDeps(config.CacheConfig{
+		Driver: "database", DefaultTTL: time.Minute,
+		Database: config.CacheDatabaseConfig{Table: "cache_entries"},
+	}, cache.Deps{DB: db, Env: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"corrupt-db-get", "corrupt-db-consumed"} {
+		if err := db.Exec("INSERT INTO cache_entries (cache_key, payload, expires_at) VALUES (?, ?, NULL)",
+			key, []byte("not-gob")).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := cache.Fetch(ctx, dc, "corrupt-db-get"); r.Status != cache.ReadCorrupt || r.Err == nil {
+		t.Fatalf("database Fetch(corrupt) = %+v", r)
+	}
+	if dc.Has(ctx, "corrupt-db-get") {
+		t.Fatal("database corrupt payload was not deleted")
+	}
+	if r := cache.FetchAndDelete(ctx, dc, "corrupt-db-consumed"); r.Status != cache.ReadCorrupt || r.Err == nil {
+		t.Fatalf("database FetchAndDelete(corrupt) = %+v", r)
+	}
+	if dc.Has(ctx, "corrupt-db-consumed") {
+		t.Fatal("database corrupt consumed payload was not deleted")
+	}
+}
+
+func TestReadResultUnavailableStatus(t *testing.T) {
+	ctx := context.Background()
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	rc, err := cache.New(config.CacheConfig{Driver: "redis", DefaultTTL: time.Minute}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	if r := cache.Fetch(ctx, rc, "k"); r.Status != cache.ReadUnavailable || r.Err == nil {
+		t.Fatalf("closed redis Fetch = %+v", r)
+	}
+	if r := cache.FetchAndDelete(ctx, rc, "k"); r.Status != cache.ReadUnavailable || r.Err == nil {
+		t.Fatalf("closed redis FetchAndDelete = %+v", r)
+	}
+	if _, err := cache.HasChecked(ctx, rc, "k"); err == nil {
+		t.Fatal("closed redis HasChecked returned miss instead of error")
+	}
+
+	db := openCacheTestDB(t)
+	dc, err := cache.NewWithDeps(config.CacheConfig{
+		Driver: "database", DefaultTTL: time.Minute,
+		Database: config.CacheDatabaseConfig{Table: "missing_cache_entries"},
+	}, cache.Deps{DB: db, Env: "production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := cache.Fetch(ctx, dc, "k"); r.Status != cache.ReadUnavailable || r.Err == nil {
+		t.Fatalf("missing-table database Fetch = %+v", r)
+	}
+	if r := cache.FetchAndDelete(ctx, dc, "k"); r.Status != cache.ReadUnavailable || r.Err == nil {
+		t.Fatalf("missing-table database FetchAndDelete = %+v", r)
+	}
+	if _, err := cache.HasChecked(ctx, dc, "k"); err == nil {
+		t.Fatal("missing-table database HasChecked returned miss instead of error")
+	}
+}
+
+type legacyOnlyCache struct {
+	cache.CacheInterface
+}
+
+func (l legacyOnlyCache) Get(ctx context.Context, key string) (any, bool) {
+	return l.CacheInterface.Get(ctx, key)
+}
+
+type oldErrorAwareCache struct {
+	legacyOnlyCache
+	getErr error
+}
+
+func (c oldErrorAwareCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.getErr != nil {
+		return nil, false, c.getErr
+	}
+	v, ok := c.CacheInterface.Get(ctx, key)
+	return v, ok, nil
+}
+
+func (c oldErrorAwareCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.getErr != nil {
+		return nil, false, c.getErr
+	}
+	v, ok := c.CacheInterface.GetAndDelete(ctx, key)
+	return v, ok, nil
+}
+
+func (c oldErrorAwareCache) HasWithError(ctx context.Context, key string) (bool, error) {
+	if c.getErr != nil {
+		return false, c.getErr
+	}
+	return c.CacheInterface.Has(ctx, key), nil
+}
+
+func TestLegacyCacheAdapterAndDriverFallback(t *testing.T) {
+	ctx := context.Background()
+	base, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := legacyOnlyCache{CacheInterface: base}
+	if _, ok := any(legacy).(cache.ErrorAwareReader); ok {
+		t.Fatal("legacy-only cache unexpectedly implements ErrorAwareReader")
+	}
+	if r := cache.Fetch(ctx, legacy, "missing"); r.Status != cache.ReadMiss {
+		t.Fatalf("legacy Fetch(miss) = %+v", r)
+	}
+	if err := legacy.Set(ctx, "k", "v", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if r := cache.Fetch(ctx, legacy, "k"); r.Status != cache.ReadHit || r.Value != "v" {
+		t.Fatalf("legacy Fetch(hit) = %+v", r)
+	}
+	if found, err := cache.HasChecked(ctx, legacy, "k"); err != nil || !found {
+		t.Fatalf("legacy HasChecked = %v, %v", found, err)
+	}
+
+	adapter := cache.AsErrorAwareReader(legacy)
+	var _ cache.ErrorAwareReader = adapter
+	var _ cache.ErrorAwareCache = cache.LegacyCacheAdapter{}
+	if r := adapter.GetResult(ctx, "k"); r.Status != cache.ReadHit || r.Value != "v" {
+		t.Fatalf("adapter GetResult = %+v", r)
+	}
+	if r := adapter.GetAndDeleteResult(ctx, "k"); r.Status != cache.ReadHit || r.Value != "v" {
+		t.Fatalf("adapter GetAndDeleteResult = %+v", r)
+	}
+	if r := adapter.GetResult(ctx, "k"); r.Status != cache.ReadMiss {
+		t.Fatalf("adapter GetResult(after consume) = %+v", r)
+	}
+	oldErr := errors.New("legacy backend down")
+	old := oldErrorAwareCache{legacyOnlyCache: legacy, getErr: oldErr}
+	if r := cache.Fetch(ctx, old, "k"); r.Status != cache.ReadUnavailable || !errors.Is(r.Err, oldErr) {
+		t.Fatalf("old ErrorAwareCache Fetch = %+v, want unavailable wrapping %v", r, oldErr)
+	}
+}
+
+func TestReadStatusStrings(t *testing.T) {
+	want := map[cache.ReadStatus]string{
+		cache.ReadMiss:        "miss",
+		cache.ReadHit:         "hit",
+		cache.ReadCorrupt:     "corrupt",
+		cache.ReadUnavailable: "unavailable",
+	}
+	for status, text := range want {
+		if got := status.String(); got != text {
+			t.Fatalf("ReadStatus(%d).String() = %q, want %q", status, got, text)
+		}
+		r := cache.ReadResult{Status: status}
+		if r.Found() != (status == cache.ReadHit) || r.Miss() != (status == cache.ReadMiss) ||
+			r.Corrupt() != (status == cache.ReadCorrupt) || r.Unavailable() != (status == cache.ReadUnavailable) {
+			t.Fatalf("ReadResult helpers wrong for status %s", status)
+		}
 	}
 }

@@ -66,7 +66,15 @@ func (c *ristrettoCache) Get(ctx context.Context, key string) (any, bool) {
 	return v, ok
 }
 
-func (c *ristrettoCache) GetWithError(_ context.Context, key string) (any, bool, error) {
+func (c *ristrettoCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+func (c *ristrettoCache) GetResult(_ context.Context, key string) ReadResult {
 	v, ok := c.client.Get(key)
 	if !ok {
 		c.mu.Lock()
@@ -78,9 +86,9 @@ func (c *ristrettoCache) GetWithError(_ context.Context, key string) (any, bool,
 		c.mu.Unlock()
 	}
 	if ok {
-		return cloneCacheValue(v), true, nil
+		return ReadResult{Status: ReadHit, Value: cloneCacheValue(v)}
 	}
-	return nil, false, nil
+	return ReadResult{Status: ReadMiss}
 }
 
 func (c *ristrettoCache) recordKeyLocked(key string, ttl time.Duration) {
@@ -139,6 +147,10 @@ func (c *ristrettoCache) Has(ctx context.Context, key string) bool {
 	return ok
 }
 
+func (c *ristrettoCache) HasResult(ctx context.Context, key string) (bool, error) {
+	return c.HasWithError(ctx, key)
+}
+
 func (c *ristrettoCache) HasWithError(ctx context.Context, key string) (bool, error) {
 	_, ok := c.Get(ctx, key)
 	return ok, nil
@@ -149,7 +161,15 @@ func (c *ristrettoCache) GetAndDelete(ctx context.Context, key string) (any, boo
 	return v, ok
 }
 
-func (c *ristrettoCache) GetAndDeleteWithError(_ context.Context, key string) (any, bool, error) {
+func (c *ristrettoCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetAndDeleteResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+func (c *ristrettoCache) GetAndDeleteResult(_ context.Context, key string) ReadResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.client.Get(key)
@@ -157,9 +177,9 @@ func (c *ristrettoCache) GetAndDeleteWithError(_ context.Context, key string) (a
 		c.client.Del(key)
 		c.client.Wait()
 		delete(c.keys, key)
-		return cloneCacheValue(v), true, nil
+		return ReadResult{Status: ReadHit, Value: cloneCacheValue(v)}
 	}
-	return nil, false, nil
+	return ReadResult{Status: ReadMiss}
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------

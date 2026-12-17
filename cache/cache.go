@@ -73,53 +73,44 @@ type CacheInterface interface {
 	Clear(ctx context.Context) error
 }
 
-// ErrorAwareCache is the optional read capability implemented by the built-in
-// backends. It distinguishes a true cache miss from a backend failure while
-// leaving the public CacheInterface signatures unchanged. Corrupt payloads
-// still follow the existing delete/miss policy; transport, connection, query
-// and missing-table errors are returned as errors.
-//
-// Custom drivers that do not implement ErrorAwareCache keep the legacy
-// miss-only behavior through the GetChecked/GetAndDeleteChecked/HasChecked
-// helpers; security-sensitive consumers can type-assert when available.
+// ErrorAwareCache is the previous-generation optional read capability kept for
+// compatibility. Built-in backends now implement ErrorAwareReader (see
+// compat.go); old custom drivers and wrappers continue to work through
+// Fetch/FetchAndDelete and LegacyCacheAdapter. Old reads map corrupt payloads
+// to a miss (found=false, err=nil), preserving T70 behavior.
 type ErrorAwareCache interface {
 	GetWithError(ctx context.Context, key string) (any, bool, error)
 	GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error)
 	HasWithError(ctx context.Context, key string) (bool, error)
 }
 
-// GetChecked reads key with an error channel when the backend implements
-// ErrorAwareCache, otherwise falling back to CacheInterface.Get (miss).
+// GetChecked is the legacy (value, found, error) compatibility wrapper around
+// Fetch: unavailable becomes err, corrupt/miss become found=false without err.
 func GetChecked(ctx context.Context, c CacheInterface, key string) (any, bool, error) {
-	if c == nil {
-		return nil, false, nil
+	r := Fetch(ctx, c, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
 	}
-	if ec, ok := c.(ErrorAwareCache); ok {
-		return ec.GetWithError(ctx, key)
-	}
-	v, ok := c.Get(ctx, key)
-	return v, ok, nil
+	return r.Value, r.Status == ReadHit, nil
 }
 
-// GetAndDeleteChecked atomically consumes key with an error channel when the
-// backend implements ErrorAwareCache, otherwise falling back to
-// CacheInterface.GetAndDelete (miss).
+// GetAndDeleteChecked is the legacy compatibility wrapper around FetchAndDelete.
 func GetAndDeleteChecked(ctx context.Context, c CacheInterface, key string) (any, bool, error) {
-	if c == nil {
-		return nil, false, nil
+	r := FetchAndDelete(ctx, c, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
 	}
-	if ec, ok := c.(ErrorAwareCache); ok {
-		return ec.GetAndDeleteWithError(ctx, key)
-	}
-	v, ok := c.GetAndDelete(ctx, key)
-	return v, ok, nil
+	return r.Value, r.Status == ReadHit, nil
 }
 
-// HasChecked checks key with an error channel when the backend implements
-// ErrorAwareCache, otherwise falling back to CacheInterface.Has.
+// HasChecked checks key with an error channel when the backend supports it,
+// falling back to legacy CacheInterface.Has (miss-only) for old drivers.
 func HasChecked(ctx context.Context, c CacheInterface, key string) (bool, error) {
 	if c == nil {
 		return false, nil
+	}
+	if r, ok := c.(ErrorAwareReader); ok {
+		return r.HasResult(ctx, key)
 	}
 	if ec, ok := c.(ErrorAwareCache); ok {
 		return ec.HasWithError(ctx, key)

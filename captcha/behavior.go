@@ -244,11 +244,11 @@ func (c *behaviorCaptcha) Verify(ctx context.Context, id, answer string) bool {
 	if id == "" {
 		return false
 	}
-	v, ok := c.cache.GetAndDelete(ctx, behaviorKeyPrefix+id)
-	if !ok {
+	res := cache.FetchAndDelete(ctx, c.cache, behaviorKeyPrefix+id)
+	if res.Status != cache.ReadHit {
 		return false
 	}
-	raw, ok := v.(string)
+	raw, ok := res.Value.(string)
 	if !ok {
 		return false
 	}

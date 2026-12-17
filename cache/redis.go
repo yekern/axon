@@ -60,21 +60,28 @@ func (c *redisCache) Get(ctx context.Context, key string) (any, bool) {
 }
 
 func (c *redisCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+func (c *redisCache) GetResult(ctx context.Context, key string) ReadResult {
 	b, err := c.client.Get(ctx, c.key(key)).Bytes()
 	if err != nil {
 		if errors.Is(err, goredis.Nil) {
-			return nil, false, nil
+			return ReadResult{Status: ReadMiss}
 		}
-		return nil, false, fmt.Errorf("cache: redis get: %w", err)
+		return ReadResult{Status: ReadUnavailable, Err: fmt.Errorf("cache: redis get: %w", err)}
 	}
 	v, err := decode(b)
 	if err != nil {
-		// Drop undecodable payloads so Has stays consistent with Get. Decode
-		// corruption is a miss, not a backend error.
+		// Drop undecodable payloads so Has stays consistent with Get.
 		_ = c.client.Del(ctx, c.key(key)).Err()
-		return nil, false, nil
+		return ReadResult{Status: ReadCorrupt, Err: fmt.Errorf("cache: redis decode: %w", err)}
 	}
-	return v, true, nil
+	return ReadResult{Status: ReadHit, Value: v}
 }
 
 func (c *redisCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
@@ -97,6 +104,10 @@ func (c *redisCache) Has(ctx context.Context, key string) bool {
 	return ok
 }
 
+func (c *redisCache) HasResult(ctx context.Context, key string) (bool, error) {
+	return c.HasWithError(ctx, key)
+}
+
 func (c *redisCache) HasWithError(ctx context.Context, key string) (bool, error) {
 	n, err := c.client.Exists(ctx, c.key(key)).Result()
 	if err != nil {
@@ -111,18 +122,26 @@ func (c *redisCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
 }
 
 func (c *redisCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetAndDeleteResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+func (c *redisCache) GetAndDeleteResult(ctx context.Context, key string) ReadResult {
 	b, err := c.client.GetDel(ctx, c.key(key)).Bytes()
 	if err != nil {
 		if errors.Is(err, goredis.Nil) {
-			return nil, false, nil
+			return ReadResult{Status: ReadMiss}
 		}
-		return nil, false, fmt.Errorf("cache: redis getdel: %w", err)
+		return ReadResult{Status: ReadUnavailable, Err: fmt.Errorf("cache: redis getdel: %w", err)}
 	}
 	v, err := decode(b)
 	if err != nil {
-		return nil, false, nil
+		return ReadResult{Status: ReadCorrupt, Err: fmt.Errorf("cache: redis decode: %w", err)}
 	}
-	return v, true, nil
+	return ReadResult{Status: ReadHit, Value: v}
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------

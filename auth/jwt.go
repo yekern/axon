@@ -300,11 +300,16 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 // returned separately from a true miss; a true miss is what triggers reuse
 // detection, while a backend failure must leave the family untouched.
 func (m *JWTManager) consumeRefresh(ctx context.Context, key string) (bool, error) {
-	_, ok, err := cache.GetAndDeleteChecked(ctx, m.cache, key)
-	if err != nil {
-		return false, fmt.Errorf("auth: refresh store unavailable: %w", err)
+	res := cache.FetchAndDelete(ctx, m.cache, key)
+	switch res.Status {
+	case cache.ReadUnavailable:
+		return false, fmt.Errorf("auth: refresh store unavailable: %w", res.Err)
+	case cache.ReadHit:
+		return true, nil
+	default:
+		// Miss and corrupt consumed records are both treated as reuse/replay.
+		return false, nil
 	}
-	return ok, nil
 }
 
 // Revoke invalidates one login/device refresh chain (its token family). It

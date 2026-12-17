@@ -40,19 +40,18 @@ func (s *cacheStore) Set(id string, value string) error {
 
 func (s *cacheStore) Get(id string, clear bool) string {
 	ctx := context.Background()
+	var res cache.ReadResult
 	if clear {
-		v, ok := s.cache.GetAndDelete(ctx, s.key(id))
-		if !ok {
-			return ""
-		}
-		str, _ := v.(string)
-		return str
+		res = cache.FetchAndDelete(ctx, s.cache, s.key(id))
+	} else {
+		res = cache.Fetch(ctx, s.cache, s.key(id))
 	}
-	v, ok := s.cache.Get(ctx, s.key(id))
-	if !ok {
+	if res.Status != cache.ReadHit {
+		// Miss, corrupt payloads and backend errors all fail closed as an
+		// unavailable challenge.
 		return ""
 	}
-	str, _ := v.(string)
+	str, _ := res.Value.(string)
 	return str
 }
 
@@ -124,11 +123,11 @@ func (c *imageCaptcha) Verify(ctx context.Context, id, answer string) bool {
 	if id == "" {
 		return false
 	}
-	v, ok := c.store.cache.GetAndDelete(ctx, c.store.key(id))
-	if !ok {
+	res := cache.FetchAndDelete(ctx, c.store.cache, c.store.key(id))
+	if res.Status != cache.ReadHit {
 		return false
 	}
-	stored, ok := v.(string)
+	stored, ok := res.Value.(string)
 	if !ok {
 		return false
 	}

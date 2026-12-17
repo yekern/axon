@@ -51,18 +51,28 @@ func (c *memoryCache) Get(ctx context.Context, key string) (any, bool) {
 	return v, ok
 }
 
-func (c *memoryCache) GetWithError(_ context.Context, key string) (any, bool, error) {
+func (c *memoryCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+// GetResult implements ErrorAwareReader. The in-process backends cannot hold a
+// serialized corrupt payload, so reads are always hit or miss.
+func (c *memoryCache) GetResult(_ context.Context, key string) ReadResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.items[key]
 	if !ok {
-		return nil, false, nil
+		return ReadResult{Status: ReadMiss}
 	}
 	if !it.expire.IsZero() && time.Now().After(it.expire) {
 		delete(c.items, key)
-		return nil, false, nil
+		return ReadResult{Status: ReadMiss}
 	}
-	return cloneCacheValue(it.value), true, nil
+	return ReadResult{Status: ReadHit, Value: cloneCacheValue(it.value)}
 }
 
 // sweepThreshold bounds map growth: when the map exceeds this many entries,
@@ -110,6 +120,10 @@ func (c *memoryCache) Has(ctx context.Context, key string) bool {
 	return ok
 }
 
+func (c *memoryCache) HasResult(ctx context.Context, key string) (bool, error) {
+	return c.HasWithError(ctx, key)
+}
+
 func (c *memoryCache) HasWithError(_ context.Context, key string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -129,18 +143,26 @@ func (c *memoryCache) GetAndDelete(ctx context.Context, key string) (any, bool) 
 	return v, ok
 }
 
-func (c *memoryCache) GetAndDeleteWithError(_ context.Context, key string) (any, bool, error) {
+func (c *memoryCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	r := c.GetAndDeleteResult(ctx, key)
+	if r.Status == ReadUnavailable {
+		return nil, false, r.Err
+	}
+	return r.Value, r.Status == ReadHit, nil
+}
+
+func (c *memoryCache) GetAndDeleteResult(_ context.Context, key string) ReadResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.items[key]
 	if !ok {
-		return nil, false, nil
+		return ReadResult{Status: ReadMiss}
 	}
 	delete(c.items, key)
 	if !it.expire.IsZero() && time.Now().After(it.expire) {
-		return nil, false, nil
+		return ReadResult{Status: ReadMiss}
 	}
-	return cloneCacheValue(it.value), true, nil
+	return ReadResult{Status: ReadHit, Value: cloneCacheValue(it.value)}
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------
