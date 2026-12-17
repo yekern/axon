@@ -160,6 +160,9 @@ func (s *s3) URL(_ context.Context, key string) string {
 }
 
 func (s *s3) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	u, err := s.client.PresignedGetObject(ctx, s.bucket, key, ttl, nil)
 	if err != nil {
 		return "", err
@@ -168,6 +171,9 @@ func (s *s3) SignedURL(ctx context.Context, key string, ttl time.Duration) (stri
 }
 
 func (s *s3) UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if err := validateTTL(ttl); err != nil {
+		return "", err
+	}
 	u, err := s.client.PresignedPutObject(ctx, s.bucket, key, ttl)
 	if err != nil {
 		return "", err

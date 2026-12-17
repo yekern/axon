@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +16,36 @@ import (
 
 // TestOSS: no AK → memory mock walks the interface; with AK → real client
 // constructs (lazily, no connection) and URL generation is correct.
+func TestS3PresignTTLValidation(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></LocationConstraint>`))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	s, err := newS3(config.StorageDisk{Driver: "s3", Endpoint: host, Bucket: "bucket", AccessKey: "AK", SecretKey: "SK", UseSSL: false})
+	if err != nil {
+		t.Fatalf("newS3: %v", err)
+	}
+	ctx := context.Background()
+	for _, ttl := range []time.Duration{0, -time.Second, 500 * time.Millisecond, maxSignedTTL + time.Second} {
+		if _, err := s.SignedURL(ctx, "k", ttl); err == nil || !strings.Contains(err.Error(), "presign ttl") {
+			t.Fatalf("SignedURL ttl=%s err=%v, want presign ttl validation error", ttl, err)
+		}
+		if _, err := s.UploadURL(ctx, "k", ttl); err == nil || !strings.Contains(err.Error(), "presign ttl") {
+			t.Fatalf("UploadURL ttl=%s err=%v, want presign ttl validation error", ttl, err)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("invalid presign TTL reached SDK/network %d times", calls.Load())
+	}
+	if _, err := s.SignedURL(ctx, "k", maxSignedTTL); err != nil {
+		t.Fatalf("max valid TTL rejected: %v", err)
+	}
+}
+
 func TestOSS(t *testing.T) {
 	// mock path (no AK)
 	s, err := newOSS(config.StorageDisk{Driver: "oss", Bucket: "mybucket", Endpoint: "oss-cn.aliyuncs.com", Domain: "cdn.example.com"})
