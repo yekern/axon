@@ -332,11 +332,11 @@
 
 ### T33 视图渲染
 
-- **行为**：`view.Renderer`（加载 `[view] dir` 下全部模板 + 模板函数 `t/url/csrf/asset`）+ `c.Render(name, data)`（`router/context_view.go`）+ 布局走 `{{define}}`/`{{block}}` 约定；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`view/render.go`、`router/context_view.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`view.Renderer`（`New(dir, funcs)` 递归加载 `*.html`/`*.tmpl`；共享模板 + 每页隔离 clone 支持多页 `{{define "content"}}` 与 `{{define "base"}}`/`{{block}}` 布局；`Render(name,data)` 按模板名/文件别名执行，`RenderWith(...,*view.Request)` 提供请求态；内置函数 `t/url/csrf/method_field/asset`，调用方 funcs 可覆盖）+ `Context.Render(name, data)`（`router/context_view.go`，从 KV `"view"` 取 renderer，传入当前语言/URLGenerator/session CSRF token，缓冲后以 `text/html` 输出，渲染失败返回 `ErrInternal` 500 信封）+ assemble 在存在 `view.dir` 时装配（缺失目录跳过，API-only 应用可无视图）。
+- **文件**：`view/{render.go,view_test.go}`、`router/{context_view.go,context_view_test.go}`、`app_view.go`、`bootstrap/bootstrap.go`
 - **依赖**：T17、T4、T26（i18n/router/csrf 的模板函数）
 - **验收线**：`go test ./view -run 'TestRender|TestFuncs|TestLayout'` 与 `go test ./router -run 'TestContextView'` 全绿；`c.Render` 输出含 `{{t "xx"}}`/`{{csrf}}`/`{{url}}` 的渲染结果
-- **状态**：未开始
+- **状态**：已实现
 
 ### T32 testutil 测试辅助
 
