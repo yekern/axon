@@ -172,11 +172,18 @@ func TestTencent(t *testing.T) {
 		TemplateID: "123456",
 		Params:     []string{"a", "b"},
 	})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
+	var partial *PartialError
+	if !errors.As(err, &partial) {
+		t.Fatalf("Send error = %v, want *PartialError", err)
 	}
 	if res.RequestID != "tc-req" || res.Success != 1 || res.Fail != 1 || res.BizID != "serial-1,serial-2" {
 		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Failures) != 1 || res.Failures[0].Phone != "+8613900000000" || res.Failures[0].Code != "LimitExceeded" {
+		t.Fatalf("failures = %+v", res.Failures)
+	}
+	if partial.Result != res {
+		t.Fatalf("PartialError.Result = %+v, want returned result", partial.Result)
 	}
 	if got := strVal(api.last.SmsSdkAppId); got != "1400006666" {
 		t.Errorf("SmsSdkAppId = %q", got)
@@ -194,6 +201,13 @@ func TestTencent(t *testing.T) {
 		t.Errorf("TemplateParamSet = %v", api.last.TemplateParamSet)
 	}
 
+	// Subsequent successful single-recipient send.
+	api.resp = &tencentSms.SendSmsResponse{Response: &tencentSms.SendSmsResponseParams{
+		RequestId: new("tc-req"),
+		SendStatusSet: []*tencentSms.SendStatus{
+			{Code: new("Ok"), SerialNo: new("serial-ok"), PhoneNumber: new("+8613700000000")},
+		},
+	}}
 	// ParamsMap values are ordered by sorted key for positional vendors.
 	if _, err := s.Send(ctx, SendRequest{
 		Phones:     []string{"+8613700000000"},
@@ -277,11 +291,15 @@ func TestHuawei(t *testing.T) {
 		TemplateID: "T1",
 		Params:     []string{"1234", "5"},
 	})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
+	var partial *PartialError
+	if !errors.As(err, &partial) {
+		t.Fatalf("Send error = %v, want *PartialError", err)
 	}
 	if res.Success != 1 || res.Fail != 1 || res.BizID != "hw-1,hw-2" {
 		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Failures) != 1 || res.Failures[0].Phone != "13900000000" || res.Failures[0].Code != "E000001" {
+		t.Fatalf("failures = %+v", res.Failures)
 	}
 	body := api.last.Body
 	if got := hwContent(body.From); got != "1069031221280012" {
@@ -300,6 +318,11 @@ func TestHuawei(t *testing.T) {
 		t.Errorf("signature = %q, want default sign", got)
 	}
 
+	// Subsequent successful single-recipient send.
+	one := []huaweiModel.SmsId{{SmsMsgId: new("hw-ok"), Status: new("000000"), OriginTo: new("13700000000")}}
+	api.resp = &huaweiModel.BatchSendSmsResponse{
+		Code: new("000000"), Description: new("Success"), Result: &one,
+	}
 	// ParamsMap values sorted by key; explicit Sign overrides the default.
 	if _, err := s.Send(ctx, SendRequest{
 		Phones:     []string{"13700000000"},

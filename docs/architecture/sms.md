@@ -25,12 +25,30 @@ type SendRequest struct {
     ParamsMap  map[string]string
 }
 
+type SendFailure struct {
+    Phone   string
+    Code    string
+    Message string
+}
+
 type SendResult struct {
     RequestID string
     BizID     string // 厂商回执 ID，对账用
     Success   int
     Fail      int
+    Failures  []SendFailure // 厂商同步响应中的逐号码失败明细（如有）
 }
+
+type PartialError struct {
+    Vendor string
+    Result *SendResult
+} // 部分成功：Success>0 && Fail>0，与 Result 一起返回
+
+type AllFailedError struct {
+    Vendor string
+    Result *SendResult
+    Reason string
+} // 全部失败/厂商整批拒绝，与 Result 一起返回
 
 // 驱动接口注入：自定义厂商 = 实现 Driver 接口（Name() + Open），经 Options.SmsDrivers 注入
 type Driver interface {
@@ -49,7 +67,8 @@ func New(cfg *config.SmsConfig, drivers ...Driver) (Sender, error) // 按 [sms] 
 
 - **签名/模板归一**：三家字段（阿里 sign+templateCode、腾讯 sdkAppId+templateId+signName、华为 signId+sender+templateId）统一收敛到 `SendRequest`，驱动内部映射；签名优先级 `SendRequest.Sign` → `sms.default_sign` → 厂商段 `sign_name`（华为使用 `sign_id`/`sender` 时由驱动按模板参数处理）。
 - **参数归一**：`Params`（顺序）与 `ParamsMap`（键值）二选一，驱动按厂商要求转成对应模板变量格式。
-- **回执**：发送结果回执（成功/失败明细）由各厂商 HTTP 回调推送，不在 `Send` 内；框架可另提供回调签名校验工具（可选，后续）。
+- **统一结果/错误契约**：全成功返回 `(res, nil)`；部分收件人失败返回 `(res, *PartialError)`（`res.Success>0 && res.Fail>0`，`res.Failures` 含逐号码 `Phone/Code/Message`）；全部失败或厂商整批拒绝返回 `(res, *AllFailedError)`；网络/SDK 错误返回 `(nil, error)`。调用方用 `errors.As` 识别 typed error。
+- **厂商差异**：腾讯 `SendStatusSet` 与华为 `Result` 提供逐号码同步状态，驱动填充 `Failures`；阿里云同步 `SendSms` 只返回整批 `Code/BizId`（逐号码结果需 `QuerySendDetails` 异步查询），因此 `Code=OK` 视为整批接受，非 `OK` 视为全部失败并填充 `Failures`/`Fail=len(Phones)`。异步送达回执仍由各厂商回调推送，不在 `Send` 内。
 
 ## 3. 配置
 

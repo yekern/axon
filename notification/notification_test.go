@@ -512,6 +512,130 @@ func TestAsync(t *testing.T) {
 	}
 }
 
+type scriptedSMS struct {
+	mu      sync.Mutex
+	calls   []sms.SendRequest
+	results []*sms.SendResult
+	errs    []error
+}
+
+func (s *scriptedSMS) Send(_ context.Context, req sms.SendRequest) (*sms.SendResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := len(s.calls)
+	s.calls = append(s.calls, req)
+	if idx < len(s.results) {
+		var err error
+		if idx < len(s.errs) {
+			err = s.errs[idx]
+		}
+		return s.results[idx], err
+	}
+	return &sms.SendResult{Success: len(req.Phones)}, nil
+}
+
+func (s *scriptedSMS) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.calls)
+}
+
+func TestHandleSMSPartialFailureRetriesWithoutDedup(t *testing.T) {
+	ctx := context.Background()
+	dedup, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := &sms.SendResult{
+		Success: 1,
+		Fail:    1,
+		Failures: []sms.SendFailure{{
+			Phone: "13900000000", Code: "LimitExceeded", Message: "rate limited",
+		}},
+	}
+	sender := &scriptedSMS{
+		results: []*sms.SendResult{
+			partial,
+			{Success: 2},
+		},
+		errs: []error{
+			&sms.PartialError{Vendor: "tencent", Result: partial},
+			nil,
+		},
+	}
+	q := &stubQueue{}
+	n := &Notifier{sms: sender, queue: q}
+	n.SetDedupStore(dedup, time.Hour)
+	ntf := &testNotification{
+		channels: []string{"sms"},
+		smsReq: &sms.SendRequest{
+			Phones:     []string{"13800000000", "13900000000"},
+			TemplateID: "T1",
+		},
+	}
+	if err := n.SendAsync(ctx, ntf); err != nil {
+		t.Fatalf("SendAsync: %v", err)
+	}
+	msg := q.msg
+	key := "axon:notification:delivered:" + msg.ID + ":sms"
+
+	// Partial failure: channel must fail and must not get a dedup marker/header.
+	err = n.Handle(ctx, msg)
+	var partialErr *sms.PartialError
+	if !errors.As(err, &partialErr) {
+		t.Fatalf("first Handle error = %v, want *sms.PartialError", err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("sms calls after partial failure = %d, want 1", sender.count())
+	}
+	if dedup.Has(ctx, key) {
+		t.Fatal("partial SMS failure wrote a dedup marker")
+	}
+	if strings.Contains(msg.Headers[notifiedHeader], "sms") {
+		t.Fatalf("partial failure marked sms in header: %q", msg.Headers[notifiedHeader])
+	}
+
+	// Retry: SMS channel is attempted again and only marked after complete success.
+	if err := n.Handle(ctx, msg); err != nil {
+		t.Fatalf("retry Handle: %v", err)
+	}
+	if sender.count() != 2 {
+		t.Fatalf("sms calls after retry = %d, want 2", sender.count())
+	}
+	if !dedup.Has(ctx, key) {
+		t.Fatal("successful retry did not write dedup marker")
+	}
+	if !strings.Contains(msg.Headers[notifiedHeader], "sms") {
+		t.Fatalf("successful retry header = %q, want sms notified", msg.Headers[notifiedHeader])
+	}
+}
+
+func TestSendSMSPartialResultWithoutErrorTreatedAsFailure(t *testing.T) {
+	ctx := context.Background()
+	sender := &scriptedSMS{
+		results: []*sms.SendResult{{
+			Success: 1,
+			Fail:    1,
+			Failures: []sms.SendFailure{{
+				Phone: "13900000000", Code: "LimitExceeded",
+			}},
+		}},
+	}
+	n := &Notifier{sms: sender}
+	ntf := &testNotification{
+		channels: []string{"sms"},
+		smsReq:   &sms.SendRequest{Phones: []string{"13800000000", "13900000000"}, TemplateID: "T1"},
+	}
+	err := n.Send(ctx, ntf)
+	var partial *sms.PartialError
+	if !errors.As(err, &partial) {
+		t.Fatalf("Send error = %v, want *sms.PartialError", err)
+	}
+	if partial.Result == nil || partial.Result.Fail != 1 {
+		t.Fatalf("partial error result = %+v", partial.Result)
+	}
+}
+
 func TestHandleSkipsAlreadyNotifiedChannels(t *testing.T) {
 	ctx := context.Background()
 	ml := &stubMailer{}

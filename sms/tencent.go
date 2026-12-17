@@ -81,19 +81,42 @@ func (s *tencentSender) Send(ctx context.Context, req SendRequest) (*SendResult,
 	}
 	res := &SendResult{RequestID: strVal(resp.Response.RequestId)}
 	var serials []string
-	for _, status := range resp.Response.SendStatusSet {
+	for i, status := range resp.Response.SendStatusSet {
+		phone := ""
+		if i < len(req.Phones) {
+			phone = req.Phones[i]
+		}
 		if status == nil {
+			res.Fail++
+			res.Failures = append(res.Failures, SendFailure{
+				Phone: phone, Code: "MissingStatus", Message: "vendor returned nil status",
+			})
 			continue
 		}
-		if strVal(status.Code) == "Ok" {
+		if pn := strVal(status.PhoneNumber); pn != "" {
+			phone = pn
+		}
+		code := strVal(status.Code)
+		if code == "Ok" {
 			res.Success++
 		} else {
 			res.Fail++
+			res.Failures = append(res.Failures, SendFailure{
+				Phone: phone, Code: code, Message: strVal(status.Message),
+			})
 		}
 		if sn := strVal(status.SerialNo); sn != "" {
 			serials = append(serials, sn)
 		}
 	}
+	// Defensive: if the vendor omitted statuses for some requested recipients,
+	// do not report those as successful.
+	for i := len(resp.Response.SendStatusSet); i < len(req.Phones); i++ {
+		res.Fail++
+		res.Failures = append(res.Failures, SendFailure{
+			Phone: req.Phones[i], Code: "MissingStatus", Message: "vendor response missing status",
+		})
+	}
 	res.BizID = strings.Join(serials, ",")
-	return res, nil
+	return finalizeSendResult("tencent", res)
 }

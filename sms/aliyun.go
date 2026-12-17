@@ -90,12 +90,24 @@ func (s *aliyunSender) Send(ctx context.Context, req SendRequest) (*SendResult, 
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("sms: aliyun send: empty response")
 	}
+	requestID := tea.StringValue(resp.Body.RequestId)
+	bizID := tea.StringValue(resp.Body.BizId)
 	if code := tea.StringValue(resp.Body.Code); code != "OK" {
-		return nil, fmt.Errorf("sms: aliyun send: %s: %s", code, tea.StringValue(resp.Body.Message))
+		msg := tea.StringValue(resp.Body.Message)
+		res := &SendResult{
+			RequestID: requestID,
+			BizID:     bizID,
+			Fail:      len(req.Phones),
+			Failures:  failuresFor(req.Phones, code, msg),
+		}
+		return finalizeSendResult("aliyun", res)
 	}
-	return &SendResult{
-		RequestID: tea.StringValue(resp.Body.RequestId),
-		BizID:     tea.StringValue(resp.Body.BizId),
+	// The synchronous Aliyun batch API returns one status for the whole
+	// PhoneNumbers request; partial per-recipient outcomes are exposed only via
+	// the receipt query API, so a Code=OK batch is treated as fully accepted.
+	return finalizeSendResult("aliyun", &SendResult{
+		RequestID: requestID,
+		BizID:     bizID,
 		Success:   len(req.Phones),
-	}, nil
+	})
 }

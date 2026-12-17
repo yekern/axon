@@ -193,8 +193,20 @@ func (n *Notifier) sendSMS(ctx context.Context, ntf Notification) error {
 	if req == nil {
 		return errors.New("sms payload is nil")
 	}
-	_, err := n.sms.Send(ctx, *req)
-	return err
+	res, err := n.sms.Send(ctx, *req)
+	if err != nil {
+		return err
+	}
+	if res != nil && res.Fail > 0 {
+		// A custom/legacy Sender may return a result with failures and a nil
+		// error; never mark the SMS channel delivered unless every recipient
+		// succeeded.
+		if res.Success > 0 {
+			return &sms.PartialError{Result: res}
+		}
+		return &sms.AllFailedError{Result: res}
+	}
+	return nil
 }
 
 func (n *Notifier) sendWS(ctx context.Context, ntf Notification) error {

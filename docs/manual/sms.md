@@ -41,7 +41,8 @@ _ = res // *sms.SendResult:Success 数量、BizID、厂商原始信息等
 
 - `Params` 与 `ParamsMap` **不能同时提供**(驱动统一拒绝,`validateParams`);阿里云模板变量是命名的,必须用 `ParamsMap`,其它厂商二者均可(二选一)。
 - 手机号为空返回 `sms: no recipient phones`;多个手机号一次请求由各驱动批量发送。
-- 自定义厂商通过 `bootstrap.Options.SmsDrivers` 注入(实现 `sms.Driver`: `Name() string` + `Open(cfg *config.SmsConfig) (Sender, error)`)。
+- 结果契约:全成功 `(res, nil)`;部分号码失败返回 `(res, *sms.PartialError)`(可用 `errors.As` 识别,`res.Failures` 含失败 `Phone/Code/Message`);全部失败返回 `(res, *sms.AllFailedError)`;SDK/网络错误返回 `(nil, error)`。阿里云同步批量 API 无逐号码状态,`Code=OK` 按整批接受,非 `OK` 按全部失败并填 `Failures`。
+- 自定义厂商通过 `bootstrap.Options.SmsDrivers` 注入(实现 `sms.Driver`: `Name() string` + `Open(cfg *config.SmsConfig) (Sender, error)`);自定义 `Send` 在部分失败时应返回 `*sms.PartialError`。
 
 ## 3. 示例与验证
 
@@ -63,4 +64,4 @@ go test ./sms
 
 - **模板变量顺序不一致**:优先用 `ParamsMap`;需要有序 `Params` 时只传一种。
 - **生产启动失败**:切换真实厂商驱动并配置凭据;检查 `default_sign`/厂商签名。
-- **返回业务失败**:`Send` 返回 error;`SendResult` 含成功数量与厂商请求 ID,可按需记录/审计。
+- **返回业务失败**:`Send` 返回 error;`SendResult` 含成功/失败数量、失败明细与厂商请求 ID,可按需记录/审计。部分失败时 `res` 仍非 nil,先检查 `err` 再读取 `res.Failures`。通知通道只有在 `Success==总数 && Fail==0` 时才写入 dedup marker,部分失败会令该通道返回错误并在队列重试。

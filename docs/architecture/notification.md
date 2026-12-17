@@ -25,9 +25,10 @@ func (n *Notifier) Send(ctx context.Context, ntf Notification) error      // 遍
 func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error // 走 queue 异步
 ```
 
-- **单通道失败隔离**：某通道 error 记日志继续投递其余通道，最终返回聚合 error（不因邮件失败阻断短信）。
+- **单通道失败隔离**：某通道 error 记日志继续投递其余通道，最终返回聚合 error（不因邮件失败阻断短信）；短信返回 `*sms.PartialError`/`*sms.AllFailedError` 或任何 `SendResult.Fail>0` 都视为该通道失败，不会写入 dedup marker，也不记入 `axon:notified`，队列重试会重发该通道；只有通道完全成功才记录已送达。
 - **异步投递**：默认同步；`SendAsync` 走 [queue.md](queue.md)（邮件/短信批量场景）。每条异步通知在消息体与 `Message.ID` 中带唯一 ID；已成功通道记录在 `msg.Headers["axon:notified"]`，同时写入注入的 cache（`axon:notification:delivered:<id>:<channel>`，默认 24h）。队列重试时只重发失败通道：Redis/database/memory/RabbitMQ 由头部记录保证；NSQ/RocketMQ 重投原始消息丢失更新后的头部时，由 cache 标记跳过已成功通道。`Notifier.SetDedupStore(cache, ttl)` 可调整 TTL 或关闭去重（传 nil）；Provider 中一旦显式调用（含传 nil），bootstrap 不再用 app.Cache 默认值覆盖。
 - **复用**：不重写 mail/sms/ws，只做多通道编排与失败隔离。
+- **部分失败语义**：短信多收件人部分失败时按“通道失败”处理(整个 sms 通道重试，已成功收件人可能重复收到，业务需接受 at-least-once 或拆单发送)；阿里云同步批量接口不能提供逐号码部分结果，见 [sms.md](../architecture/sms.md)。
 
 ## 3. 决策
 

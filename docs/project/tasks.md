@@ -610,11 +610,11 @@
 
 - **来源**：F-16（腾讯/华为云发送部分号码失败仍返回 nil error；Notification 标记整通道成功）
 - **行为**：统一 SMS 驱动的结果/错误契约：全部失败返回 error，部分失败返回包含 Fail 信息的 typed error/结果；Notification 仅在通道完全成功时写 dedup marker，部分失败按失败通道重试/记录；不新增短信供应商。
-- **文件**：`sms/tencent.go`、`sms/huawei.go`、`sms/aliyun.go`、`sms/review_regression_test.go`（新增）、`notification/notification.go`、`notification/notification_test.go`、`docs/manual/sms.md`、`docs/architecture/notification.md`
+- **文件**：`sms/sms.go`、`sms/tencent.go`、`sms/huawei.go`、`sms/aliyun.go`、`sms/cloud_test.go`、`sms/review_regression_test.go`（新增）、`notification/notification.go`、`notification/notification_test.go`、`docs/manual/sms.md`、`docs/architecture/sms.md`、`docs/architecture/notification.md`
 - **依赖**：T20、T21、T38
 - **验收线**：`go test ./sms ./notification` 全绿；模拟厂商响应中部分收件人失败时，Send 返回可识别部分失败错误，Notification 不把该通道标记为全部成功且会进入重试；全成功保持原行为。
 - **回归测试**：为腾讯/华为/阿里响应构造 fixture（全成功、全失败、部分失败），断言 SendResult 与 error；Notification 部分失败回调测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T61 make policy 多词资源键一致性（必须修复 · P1）
 

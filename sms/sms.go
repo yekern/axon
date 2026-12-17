@@ -28,13 +28,125 @@ type SendRequest struct {
 	ParamsMap  map[string]string
 }
 
-// SendResult summarizes a send: vendor receipt ids plus per-phone success and
-// failure counts.
+// SendFailure records one recipient that failed at the vendor.
+type SendFailure struct {
+	Phone   string
+	Code    string
+	Message string
+}
+
+// SendResult summarizes a send: vendor receipt ids, per-phone success/failure
+// counts, and per-recipient failure details when the vendor reports them.
 type SendResult struct {
 	RequestID string
 	BizID     string
 	Success   int
 	Fail      int
+	Failures  []SendFailure
+}
+
+// PartialError is returned alongside a non-nil SendResult when some recipients
+// succeeded and some failed. Inspect Result (and Result.Failures) for details.
+type PartialError struct {
+	Vendor string
+	Result *SendResult
+}
+
+func (e *PartialError) Error() string {
+	if e == nil {
+		return "sms: partial failure"
+	}
+	vendor := e.Vendor
+	prefix := "sms: "
+	if vendor != "" {
+		prefix += vendor + ": "
+	}
+	success, fail := 0, 0
+	detail := ""
+	if e.Result != nil {
+		success, fail = e.Result.Success, e.Result.Fail
+		if len(e.Result.Failures) > 0 {
+			detail = ": " + failureDetail(e.Result.Failures[0])
+		}
+	}
+	return fmt.Sprintf("%spartial failure: %d succeeded, %d failed%s", prefix, success, fail, detail)
+}
+
+// AllFailedError is returned alongside the SendResult when every recipient
+// failed (or the vendor rejected the whole request).
+type AllFailedError struct {
+	Vendor string
+	Result *SendResult
+	Reason string
+}
+
+func (e *AllFailedError) Error() string {
+	if e == nil {
+		return "sms: all recipients failed"
+	}
+	vendor := e.Vendor
+	prefix := "sms: "
+	if vendor != "" {
+		prefix += vendor + ": "
+	}
+	fail := 0
+	reason := e.Reason
+	if e.Result != nil {
+		fail = e.Result.Fail
+		if reason == "" && len(e.Result.Failures) > 0 {
+			reason = failureDetail(e.Result.Failures[0])
+		}
+	}
+	if reason != "" {
+		return fmt.Sprintf("%sall %d recipients failed: %s", prefix, fail, reason)
+	}
+	return fmt.Sprintf("%sall %d recipients failed", prefix, fail)
+}
+
+func failureDetail(f SendFailure) string {
+	detail := f.Code
+	if f.Phone != "" {
+		if detail != "" {
+			detail = f.Phone + ": " + detail
+		} else {
+			detail = f.Phone
+		}
+	}
+	if f.Message != "" {
+		if detail != "" {
+			detail += ": " + f.Message
+		} else {
+			detail = f.Message
+		}
+	}
+	return detail
+}
+
+func failuresFor(phones []string, code, message string) []SendFailure {
+	if len(phones) == 0 {
+		return nil
+	}
+	out := make([]SendFailure, 0, len(phones))
+	for _, p := range phones {
+		out = append(out, SendFailure{Phone: p, Code: code, Message: message})
+	}
+	return out
+}
+
+// finalizeSendResult applies the unified SMS contract: complete success returns
+// (res, nil); partial success returns (res, *PartialError); zero success with
+// failures returns (res, *AllFailedError).
+func finalizeSendResult(vendor string, res *SendResult) (*SendResult, error) {
+	if res == nil {
+		return nil, errors.New("sms: empty send result")
+	}
+	if res.Fail == 0 {
+		return res, nil
+	}
+	if res.Success > 0 {
+		return res, &PartialError{Vendor: vendor, Result: res}
+	}
+	return res, &AllFailedError{Vendor: vendor, Result: res}
 }
 
 // Sender is the SMS sending contract consumed by business code.

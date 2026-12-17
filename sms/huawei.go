@@ -110,22 +110,49 @@ func (s *huaweiSender) Send(ctx context.Context, req SendRequest) (*SendResult, 
 		return nil, errors.New("sms: huawei send: empty response")
 	}
 	if code := strVal(resp.Code); code != "" && code != "000000" {
-		return nil, fmt.Errorf("sms: huawei send: %s: %s", code, strVal(resp.Description))
+		desc := strVal(resp.Description)
+		res := &SendResult{
+			Fail:     len(req.Phones),
+			Failures: failuresFor(req.Phones, code, desc),
+		}
+		return finalizeSendResult("huawei", res)
 	}
 	res := &SendResult{}
+	var statuses []huaweiModel.SmsId
 	if resp.Result != nil {
-		var ids []string
-		for _, item := range *resp.Result {
-			if item.Status != nil && *item.Status == "000000" {
-				res.Success++
-			} else {
-				res.Fail++
-			}
-			if id := strVal(item.SmsMsgId); id != "" {
-				ids = append(ids, id)
-			}
-		}
-		res.BizID = strings.Join(ids, ",")
+		statuses = *resp.Result
 	}
-	return res, nil
+	var ids []string
+	for i, item := range statuses {
+		phone := ""
+		if i < len(req.Phones) {
+			phone = req.Phones[i]
+		}
+		if origin := strVal(item.OriginTo); origin != "" {
+			phone = origin
+		}
+		code := strVal(item.Status)
+		if code == "000000" {
+			res.Success++
+		} else {
+			res.Fail++
+			msg := ""
+			if code == "" {
+				code = "MissingStatus"
+				msg = "vendor status missing"
+			}
+			res.Failures = append(res.Failures, SendFailure{Phone: phone, Code: code, Message: msg})
+		}
+		if id := strVal(item.SmsMsgId); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	for i := len(statuses); i < len(req.Phones); i++ {
+		res.Fail++
+		res.Failures = append(res.Failures, SendFailure{
+			Phone: req.Phones[i], Code: "MissingStatus", Message: "vendor response missing status",
+		})
+	}
+	res.BizID = strings.Join(ids, ",")
+	return finalizeSendResult("huawei", res)
 }
