@@ -68,12 +68,13 @@ HTML 表单原生只支持 GET/POST，SSR 表单要用 PUT/PATCH/DELETE 时，�
 
 ```go
 // middleware/method_override.go
-func MethodOverride() router.HandlerFunc  // POST 时读 _method（body/query）覆盖为 PUT/PATCH/DELETE
+func MethodOverride() func(*http.Request)  // POST 时读 _method（query/body）覆盖为 PUT/PATCH/DELETE
 ```
 
-- 只对 `POST` 生效，`_method` 取值白名单 `PUT/PATCH/DELETE`（其它忽略）。
+- 只对 `POST` 生效，`_method` 取值白名单 `PUT/PATCH/DELETE`（其它忽略）；表单 body 在改写方法前解析，保证 `_csrf` 等后续字段仍可读。
+- 经 `Router.UseBeforeRouting(middleware.MethodOverride())` 在路由匹配前改写，bootstrap 负责注册；预路由读取请求体受 `Router.SetMaxBodyBytes` 限制（已知超限返回 413，未知长度用 `MaxBytesReader` 限读）。
+- 改写后的 PUT/PATCH/DELETE 仍为非安全方法，由 CSRF 中间件正常校验 token。
 - 视图模板函数 `method_field`（[view.md](view.md)）生成 `<input type="hidden" name="_method" value="PUT">`。
-- 纳入固定装配顺序（CSRF 之后、路由匹配之前）。
 
 ## 5. 健康检查
 

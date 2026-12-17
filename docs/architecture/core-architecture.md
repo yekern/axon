@@ -266,18 +266,18 @@ type ResourceController struct {
     Index   HandlerFunc // GET    /photos
     Create  HandlerFunc // GET    /photos/create（表单页）
     Store   HandlerFunc // POST   /photos
-    Show    HandlerFunc // GET    /photos/{id}
-    Edit    HandlerFunc // GET    /photos/{id}/edit（表单页）
-    Update  HandlerFunc // PUT/PATCH /photos/{id}
-    Destroy HandlerFunc // DELETE /photos/{id}
+    Show    HandlerFunc // GET    /photos/:id
+    Edit    HandlerFunc // GET    /photos/:id/edit（表单页）
+    Update  HandlerFunc // PUT/PATCH /photos/:id
+    Destroy HandlerFunc // DELETE /photos/:id
 }
 
-func (r *Router) Resource(path string, c ResourceController) *Router // 未设置的 action 不注册
-func (r *Router) Fallback(h HandlerFunc)                             // 未匹配路由（仅 GET/HEAD，404）
+func (r *Router) Resource(path string, c ResourceController) *ResourceRoute // 未设置的 action 不注册
+func (r *Router) Fallback(h HandlerFunc)                                    // 未匹配路由（仅 GET/HEAD，404）
 ```
 
-- `Resource` 自动带 `.Name()`（`photos.index`/`photos.show`…）与 `{id}` 参数，可继续链式 `.Auth().Perm(...)`。
-- 配合 `middleware.MethodOverride`（[middleware.md](middleware.md) §5）让 HTML 表单能 PUT/PATCH/DELETE。
+- `Resource` 自动带 `.Name()`（`photos.index`/`photos.show`…）与 `:id` 参数（Update 同时注册 PUT/PATCH），返回 `*ResourceRoute` 可继续链式 `.Auth()/.Perm(...)/.Middleware(...)`。
+- 配合 `middleware.MethodOverride`（[middleware.md](middleware.md) §4，经 `Router.UseBeforeRouting` 在路由匹配前改写）让 HTML 表单能 PUT/PATCH/DELETE。
 - 路由参数绑模型见 [database.md](database.md) `FromRoute`。
 
 **鉴权钩子（避免 router→middleware 成环）**：`Router` 定义注入点，由 bootstrap 装配 `middleware` 的实现：

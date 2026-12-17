@@ -284,11 +284,11 @@
 
 ### T34 路由增强（借鉴 Laravel Go）
 
-- **行为**：`Router.Resource`（7 CRUD + 自动 `.Name()` + `{id}` 参数）+ `Router.Fallback`（404）+ `middleware.MethodOverride`（`_method` 白名单 PUT/PATCH/DELETE）+ `database.FromRoute` 绑模型。
-- **文件**：`router/route.go`（Resource/Fallback）、`middleware/method_override.go`、`database/bind.go`
+- **行为**：`Router.Resource`（7 CRUD 动作 + 自动 `.Name()` + `:id` 参数；Update 注册 PUT+PATCH；未设 handler 不注册；返回 `*ResourceRoute` 可链式 `.Auth()/.AuthOptional()/.Guard()/.Perm()/.Middleware()/.NoCSRF()`）+ `Router.Fallback`（未匹配 GET/HEAD 走 fallback；其它方法保持默认 404）+ `Router.UseBeforeRouting`（请求级预路由 + `SetMaxBodyBytes` 预解析限体 + panic recover）+ `middleware.MethodOverride`（POST 读取 query/form `_method`，白名单 PUT/PATCH/DELETE，路由匹配前改写；表单在改写前解析）+ `database.FromRoute`（读 route param → `FirstByID` 参数绑定查询，未找到 404，其它 DB 错误内部错误并携带 cause）。
+- **文件**：`router/{route.go,router.go,resource_test.go}`、`middleware/{method_override.go,method_override_test.go}`、`database/{bind.go,bind_test.go}`、`bootstrap/bootstrap.go`（装配 MethodOverride）
 - **依赖**：T4、T3（FromRoute 用 Repository）
-- **验收线**：`go test ./router -run 'TestResource|TestFallback'` 与 `go test ./middleware -run 'TestMethodOverride'` 与 `go test ./database -run 'TestFromRoute'` 全绿；`Resource` 注册出 7 条路由、`_method=DELETE` POST 命中 Destroy、`FromRoute` 找不到返回 404
-- **状态**：未开始
+- **验收线**：`go test ./router -run 'TestResource|TestFallback'` 与 `go test ./middleware -run 'TestMethodOverride'` 与 `go test ./database -run 'TestFromRoute'` 全绿；`Resource` 注册出 7 个 CRUD 动作 / 8 条方法路由（Update 同时 PUT+PATCH）、`_method=DELETE` POST 命中 Destroy、`FromRoute` 找不到返回 404
+- **状态**：已实现
 
 ### T36 授权策略 Policy
 
