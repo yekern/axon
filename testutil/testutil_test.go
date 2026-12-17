@@ -329,10 +329,10 @@ func TestDB(t *testing.T) {
 		t.Fatalf("concurrent count = %d, %v", concCount, err)
 	}
 
-	// Versioned SQL migrations run and are recorded.
+	// Goose SQL migrations (single file Up/Down) run and are recorded.
 	migDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(migDir, "0001_create_widgets.up.sql"),
-		[]byte("CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT);"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(migDir, "00001_create_widgets.sql"),
+		[]byte("-- +goose Up\nCREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT);\n-- +goose Down\nDROP TABLE widgets;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	db3 := testutil.TestDB(t, testutil.WithMigrations(migDir))
@@ -343,8 +343,8 @@ func TestDB(t *testing.T) {
 	if err := db3.Table("widgets").Count(&widgets).Error; err != nil || widgets != 1 {
 		t.Fatalf("widgets count = %d, %v", widgets, err)
 	}
-	if !db3.Migrator().HasTable("schema_migrations") {
-		t.Fatal("schema_migrations table missing")
+	if !db3.Migrator().HasTable("goose_db_version") {
+		t.Fatal("goose_db_version table missing")
 	}
 
 	// Explicit connection override (sqlite file).

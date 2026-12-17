@@ -110,19 +110,48 @@ func TestMakeSeeder(t *testing.T) {
 
 func TestMakeMigration(t *testing.T) {
 	dir := projectDir(t)
+	// Two back-to-back calls must not overwrite or share a goose version.
 	if err := Make(dir, "migration", "create_users", ""); err != nil {
-		t.Fatalf("Make migration: %v", err)
+		t.Fatalf("Make migration 1: %v", err)
+	}
+	if err := Make(dir, "migration", "create_users", ""); err != nil {
+		t.Fatalf("Make migration 2: %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, "migrations"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 2 {
-		t.Fatalf("expected 2 migration files, got %d", len(entries))
+		t.Fatalf("expected 2 goose migration files, got %d", len(entries))
 	}
+	versions := map[string]bool{}
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), "_create_users.up.sql") && !strings.HasSuffix(e.Name(), "_create_users.down.sql") {
-			t.Errorf("unexpected migration file %q", e.Name())
+		name := e.Name()
+		if !strings.HasSuffix(name, "_create_users.sql") {
+			t.Fatalf("unexpected migration file %q", name)
+		}
+		prefix, _, ok := strings.Cut(name, "_")
+		if !ok || prefix == "" {
+			t.Fatalf("migration name missing numeric version: %q", name)
+		}
+		for _, r := range prefix {
+			if r < '0' || r > '9' {
+				t.Fatalf("migration version %q is not numeric", prefix)
+			}
+		}
+		if versions[prefix] {
+			t.Fatalf("duplicate migration version %q", prefix)
+		}
+		versions[prefix] = true
+		b, err := os.ReadFile(filepath.Join(dir, "migrations", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(b)
+		for _, want := range []string{"-- +goose Up", "-- +goose Down", "CreateUsers"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("migration missing %q:\n%s", want, got)
+			}
 		}
 	}
 }

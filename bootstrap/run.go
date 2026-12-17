@@ -51,6 +51,8 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 		newServeCmd(boot),
 		newMigrateCmd(boot),
 		newMigrateRollbackCmd(boot),
+		newMigrateStatusCmd(boot),
+		newMigrateFreshCmd(boot),
 		newRoutesCmd(boot),
 		newKeygenCmd(),
 		newSeedCmd(boot),

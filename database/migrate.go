@@ -1,229 +1,390 @@
 package database
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 	"gorm.io/gorm"
 )
 
 // AutoMigrate is the development fast-path: gorm AutoMigrate creates tables
-// from model structs. Production uses versioned migrations only (bootstrap
-// rejects AutoMigrate when app.env=production; see database.md §4).
+// from model structs. Production uses migrations only (database.md §4).
 func AutoMigrate(db *gorm.DB, models ...any) error {
 	return db.AutoMigrate(models...)
 }
 
-// Migration is one row of the schema_migrations bookkeeping table.
-type Migration struct {
-	Version   string    `gorm:"primaryKey;size:191"`
+// MigrationStatus is one row of Migrator.Status: a single migration source
+// merged with goose_db_version state.
+type MigrationStatus struct {
+	Version   int64
+	Name      string
+	Path      string
+	Applied   bool
 	AppliedAt time.Time
 }
 
-// TableName pins the bookkeeping table to schema_migrations (SingularTable
-// would otherwise derive "migration").
-func (Migration) TableName() string { return "schema_migrations" }
-
-// EnsureMigrationTable creates the version bookkeeping table if absent.
-func EnsureMigrationTable(db *gorm.DB) error {
-	if db.Migrator().HasTable(&Migration{}) {
-		return nil
-	}
-	return db.Migrator().CreateTable(&Migration{})
+// Migrator runs goose SQL migrations from Dir against a GORM connection.
+// SQL files are single-file migrations with goose annotations:
+//
+//	-- +goose Up
+//	CREATE TABLE ...;
+//	-- +goose Down
+//	DROP TABLE ...;
+//
+// Migrations are recorded by goose in goose_db_version. Go migrations
+// registered with goose.AddMigration are also merged by the provider.
+type Migrator struct {
+	DB  *gorm.DB
+	Dir string
+	// Starting is called with each pending migration name before the batch is
+	// applied (useful for CLI progress output).
+	Starting func(name string)
 }
 
-// RunMigrations applies pending versioned SQL migrations from dir (files named
-// <version>_<name>.up.sql), recording each applied version in schema_migrations.
-// Each SQL statement and its bookkeeping row commit in one transaction.
+// RunMigrations applies all pending migrations in dir. It is the legacy
+// convenience wrapper around Migrator.Migrate.
 func RunMigrations(db *gorm.DB, dir string) error {
-	if err := EnsureMigrationTable(db); err != nil {
-		return err
+	_, err := Migrator{DB: db, Dir: dir}.Migrate(context.Background())
+	return err
+}
+
+// RollbackMigration rolls back the most recently applied migration using its
+// goose Down block.
+func RollbackMigration(db *gorm.DB, dir string) error {
+	return Migrator{DB: db, Dir: dir}.Rollback(context.Background())
+}
+
+var errNoMigrations = errors.New("database: no migration files")
+
+func (m Migrator) dir() string {
+	if m.Dir == "" {
+		return "./migrations"
 	}
-	files, err := migrationFiles(dir, ".up.sql")
+	return m.Dir
+}
+
+func gooseDialect(name string) (goose.Dialect, error) {
+	switch name {
+	case "sqlite", "sqlite3":
+		return goose.DialectSQLite3, nil
+	case "mysql":
+		return goose.DialectMySQL, nil
+	case "postgres", "postgresql":
+		return goose.DialectPostgres, nil
+	default:
+		return "", fmt.Errorf("database: unsupported migration dialect %q", name)
+	}
+}
+
+func (m Migrator) validateDir() error {
+	dir := m.dir()
+	info, err := os.Stat(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("database: migrations dir %q: %w", dir, err)
 	}
-	for _, f := range files {
-		applied, err := migrationApplied(db, f.version)
-		if err != nil {
-			return err
-		}
-		if applied {
-			continue
-		}
-		sql, err := os.ReadFile(f.path)
-		if err != nil {
-			return err
-		}
-		err = db.Transaction(func(tx *gorm.DB) error {
-			for _, stmt := range splitSQLStatements(string(sql)) {
-				if err := tx.Exec(stmt).Error; err != nil {
-					return fmt.Errorf("database: migrate %s: %w", f.version, err)
-				}
-			}
-			return tx.Create(&Migration{Version: f.version, AppliedAt: time.Now()}).Error
-		})
-		if err != nil {
-			return err
-		}
+	if !info.IsDir() {
+		return fmt.Errorf("database: migrations path %q is not a directory", dir)
 	}
 	return nil
 }
 
-// RollbackMigration rolls back the latest applied migration (applies its
-// .down.sql and removes the version), in one transaction.
-func RollbackMigration(db *gorm.DB, dir string) error {
-	if err := EnsureMigrationTable(db); err != nil {
-		return err
+func (m Migrator) provider(ctx context.Context) (*goose.Provider, error) {
+	if m.DB == nil {
+		return nil, errors.New("database: nil migration DB")
 	}
-	var latest Migration
-	if err := db.Order("version desc").First(&latest).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New("database: no migrations to roll back")
-		}
-		return err
+	if err := m.validateDir(); err != nil {
+		return nil, err
 	}
-	files, err := migrationFiles(dir, ".down.sql")
+	sqlDB, err := m.DB.DB()
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("database: migration handle: %w", err)
 	}
-	var downPath string
-	for _, f := range files {
-		if f.version == latest.Version {
-			downPath = f.path
-			break
-		}
-	}
-	if downPath == "" {
-		return fmt.Errorf("database: no .down.sql for version %q", latest.Version)
-	}
-	sql, err := os.ReadFile(downPath)
-	if err != nil {
-		return err
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		for _, stmt := range splitSQLStatements(string(sql)) {
-			if err := tx.Exec(stmt).Error; err != nil {
-				return fmt.Errorf("database: rollback %s: %w", latest.Version, err)
-			}
-		}
-		return tx.Delete(&Migration{}, "version = ?", latest.Version).Error
-	})
-}
-
-// splitSQLStatements splits a migration file into statements on ';' outside
-// single/double quotes and line/block comments. MySQL's default DSN does not
-// enable multiStatements, so a multi-statement .sql must be executed one
-// statement at a time within the migration transaction.
-func splitSQLStatements(sql string) []string {
-	var stmts []string
-	var b strings.Builder
-	var inSingle, inDouble, inLineComment, inBlockComment bool
-	runes := []rune(sql)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		switch {
-		case inLineComment:
-			b.WriteRune(r)
-			if r == '\n' {
-				inLineComment = false
-			}
-		case inBlockComment:
-			if r == '*' && i+1 < len(runes) && runes[i+1] == '/' {
-				b.WriteString("*/")
-				i++
-				inBlockComment = false
-			} else {
-				b.WriteRune(r)
-			}
-		case inSingle:
-			b.WriteRune(r)
-			if r == '\\' && i+1 < len(runes) {
-				b.WriteRune(runes[i+1])
-				i++
-			} else if r == '\'' {
-				inSingle = false
-			}
-		case inDouble:
-			b.WriteRune(r)
-			if r == '\\' && i+1 < len(runes) {
-				b.WriteRune(runes[i+1])
-				i++
-			} else if r == '"' {
-				inDouble = false
-			}
-		default:
-			switch {
-			case r == '\'':
-				inSingle = true
-				b.WriteRune(r)
-			case r == '"':
-				inDouble = true
-				b.WriteRune(r)
-			case r == '-' && i+1 < len(runes) && runes[i+1] == '-':
-				inLineComment = true
-				b.WriteString("--")
-				i++
-			case r == '/' && i+1 < len(runes) && runes[i+1] == '*':
-				inBlockComment = true
-				b.WriteString("/*")
-				i++
-			case r == ';':
-				if s := strings.TrimSpace(b.String()); s != "" {
-					stmts = append(stmts, s)
-				}
-				b.Reset()
-			default:
-				b.WriteRune(r)
-			}
-		}
-	}
-	if s := strings.TrimSpace(b.String()); s != "" {
-		stmts = append(stmts, s)
-	}
-	return stmts
-}
-
-func migrationApplied(db *gorm.DB, version string) (bool, error) {
-	var count int64
-	if err := db.Model(&Migration{}).Where("version = ?", version).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
-}
-
-type migrationFile struct {
-	version string
-	path    string
-}
-
-func migrationFiles(dir, suffix string) ([]migrationFile, error) {
-	entries, err := os.ReadDir(dir)
+	dialect, err := gooseDialect(m.DB.Dialector.Name())
 	if err != nil {
 		return nil, err
 	}
-	var files []migrationFile
-	seen := map[string]string{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) {
+	opts := []goose.ProviderOption{
+		goose.WithAllowOutofOrder(true),
+		goose.WithLogger(goose.NopLogger()),
+	}
+	switch dialect {
+	case goose.DialectPostgres:
+		locker, err := lock.NewPostgresSessionLocker()
+		if err != nil {
+			return nil, fmt.Errorf("database: postgres migration locker: %w", err)
+		}
+		opts = append(opts, goose.WithSessionLocker(locker))
+	case goose.DialectMySQL:
+		// goose's table locker uses a second pool connection while the
+		// provider also holds one; a one-connection pool would deadlock.
+		if sqlDB.Stats().MaxOpenConnections == 1 {
+			return nil, errors.New("database: mysql migration locker requires database max_open_conns >= 2")
+		}
+		locker, err := lock.NewMySQLTableLocker()
+		if err != nil {
+			return nil, fmt.Errorf("database: mysql migration locker: %w", err)
+		}
+		opts = append(opts, goose.WithLocker(locker))
+	}
+	provider, err := goose.NewProvider(dialect, sqlDB, os.DirFS(m.dir()), opts...)
+	if err != nil {
+		if errors.Is(err, goose.ErrNoMigrations) {
+			return nil, errNoMigrations
+		}
+		return nil, fmt.Errorf("database: migration provider: %w", err)
+	}
+	return provider, nil
+}
+
+func sourceName(src *goose.Source) string {
+	if src == nil {
+		return ""
+	}
+	if src.Path != "" {
+		return src.Path
+	}
+	return strconv.FormatInt(src.Version, 10)
+}
+
+// Migrate applies all pending migrations and returns the number applied.
+func (m Migrator) Migrate(ctx context.Context) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provider, err := m.provider(ctx)
+	if errors.Is(err, errNoMigrations) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	statuses, err := provider.Status(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("database: migration status: %w", err)
+	}
+	var pending []int64
+	for _, st := range statuses {
+		if st.State == goose.StatePending && st.Source != nil {
+			pending = append(pending, st.Source.Version)
+			if m.Starting != nil {
+				m.Starting(sourceName(st.Source))
+			}
+		}
+	}
+	results, err := provider.Up(ctx)
+	if err != nil {
+		ran := len(results)
+		var partial *goose.PartialError
+		if errors.As(err, &partial) && partial != nil {
+			ran = len(partial.Applied)
+		} else if ran == 0 && len(pending) > 0 {
+			// Last-resort fallback for errors that don't wrap PartialError.
+			if after, serr := provider.Status(ctx); serr == nil {
+				applied := make(map[int64]bool, len(after))
+				for _, st := range after {
+					if st.State == goose.StateApplied && st.Source != nil {
+						applied[st.Source.Version] = true
+					}
+				}
+				for _, v := range pending {
+					if applied[v] {
+						ran++
+					}
+				}
+			}
+		}
+		return ran, fmt.Errorf("database: migrate: %w", err)
+	}
+	return len(results), nil
+}
+
+// Status returns the merged filesystem/database migration state.
+func (m Migrator) Status(ctx context.Context) ([]MigrationStatus, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provider, err := m.provider(ctx)
+	if errors.Is(err, errNoMigrations) {
+		return []MigrationStatus{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := provider.Status(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("database: migration status: %w", err)
+	}
+	out := make([]MigrationStatus, 0, len(statuses))
+	for _, st := range statuses {
+		if st == nil || st.Source == nil {
 			continue
 		}
-		base := strings.TrimSuffix(e.Name(), suffix)
-		version := base
-		if i := strings.IndexByte(base, '_'); i >= 0 {
-			version = base[:i]
-		}
-		if prev, dup := seen[version]; dup {
-			return nil, fmt.Errorf("database: duplicate migration version %q (%s and %s)", version, prev, e.Name())
-		}
-		seen[version] = e.Name()
-		files = append(files, migrationFile{version: version, path: filepath.Join(dir, e.Name())})
+		out = append(out, MigrationStatus{
+			Version:   st.Source.Version,
+			Name:      sourceName(st.Source),
+			Path:      st.Source.Path,
+			Applied:   st.State == goose.StateApplied,
+			AppliedAt: st.AppliedAt,
+		})
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
-	return files, nil
+	return out, nil
+}
+
+// Rollback rolls back the most recently applied migration (goose Down).
+func (m Migrator) Rollback(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provider, err := m.provider(ctx)
+	if errors.Is(err, errNoMigrations) {
+		return errors.New("database: no migrations to roll back")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		if errors.Is(err, goose.ErrNoNextVersion) {
+			return errors.New("database: no migrations to roll back")
+		}
+		return fmt.Errorf("database: rollback: %w", err)
+	}
+	return nil
+}
+
+// Fresh drops all tables/views and re-applies every migration from scratch.
+func (m Migrator) Fresh(ctx context.Context) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if m.DB == nil {
+		return 0, errors.New("database: nil migration DB")
+	}
+	if err := m.validateDir(); err != nil {
+		return 0, err
+	}
+	if err := dropAllTables(ctx, m.DB); err != nil {
+		return 0, fmt.Errorf("database: fresh: %w", err)
+	}
+	return m.Migrate(ctx)
+}
+
+func execPinned(conn *gorm.DB, ctx context.Context, query string) error {
+	rctx := context.WithoutCancel(ctx)
+	if conn != nil && conn.Statement != nil {
+		if pool := conn.Statement.ConnPool; pool != nil {
+			if execer, ok := pool.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			}); ok {
+				_, err := execer.ExecContext(rctx, query)
+				return err
+			}
+		}
+	}
+	return conn.WithContext(rctx).Exec(query).Error
+}
+
+func dropAllTables(ctx context.Context, db *gorm.DB) error {
+	dialect := db.Dialector.Name()
+	return db.WithContext(ctx).Connection(func(conn *gorm.DB) (err error) {
+		var restore func() error
+		defer func() {
+			if restore == nil {
+				return
+			}
+			if rerr := restore(); rerr != nil {
+				if err == nil {
+					err = rerr
+				} else {
+					err = errors.Join(err, rerr)
+				}
+			}
+		}()
+
+		var views, matviews, tables []string
+		switch dialect {
+		case "mysql":
+			var fk int
+			if err := conn.Raw("SELECT @@FOREIGN_KEY_CHECKS").Scan(&fk).Error; err != nil {
+				return err
+			}
+			if err := conn.Exec("SET FOREIGN_KEY_CHECKS = 0").Error; err != nil {
+				return err
+			}
+			restore = func() error {
+				return execPinned(conn, ctx, fmt.Sprintf("SET FOREIGN_KEY_CHECKS = %d", fk))
+			}
+			if err := conn.Raw("SELECT table_name FROM information_schema.views WHERE table_schema = DATABASE()").Scan(&views).Error; err != nil {
+				return err
+			}
+			if err := conn.Raw("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'").Scan(&tables).Error; err != nil {
+				return err
+			}
+		case "postgres":
+			if err := conn.Raw("SELECT table_name FROM information_schema.views WHERE table_schema = current_schema()").Scan(&views).Error; err != nil {
+				return err
+			}
+			if err := conn.Raw(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'm' AND n.nspname = current_schema()`).Scan(&matviews).Error; err != nil {
+				return err
+			}
+			if err := conn.Raw("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tables).Error; err != nil {
+				return err
+			}
+		default: // sqlite
+			var fk int
+			if err := conn.Raw("PRAGMA foreign_keys").Scan(&fk).Error; err != nil {
+				return err
+			}
+			if err := conn.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+				return err
+			}
+			restore = func() error {
+				return execPinned(conn, ctx, fmt.Sprintf("PRAGMA foreign_keys = %d", fk))
+			}
+			if err := conn.Raw("SELECT name FROM sqlite_master WHERE type = 'view' AND name NOT LIKE 'sqlite_%'").Scan(&views).Error; err != nil {
+				return err
+			}
+			if err := conn.Raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").Scan(&tables).Error; err != nil {
+				return err
+			}
+		}
+		for _, v := range views {
+			stmt := "DROP VIEW IF EXISTS " + quoteIdent(dialect, v)
+			if dialect == "postgres" {
+				stmt += " CASCADE"
+			}
+			if err := conn.Exec(stmt).Error; err != nil {
+				return err
+			}
+		}
+		for _, mv := range matviews {
+			if err := conn.Exec("DROP MATERIALIZED VIEW IF EXISTS " + quoteIdent(dialect, mv) + " CASCADE").Error; err != nil {
+				return err
+			}
+		}
+		for _, t := range tables {
+			stmt := "DROP TABLE IF EXISTS " + quoteIdent(dialect, t)
+			if dialect == "postgres" {
+				stmt += " CASCADE"
+			}
+			if err := conn.Exec(stmt).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func quoteIdent(dialect, name string) string {
+	if dialect == "mysql" {
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }

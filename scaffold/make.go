@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -109,15 +110,48 @@ func Make(dir, kind, name, fieldsSpec string) error {
 	}
 
 	if kind == "migration" {
-		ts := time.Now().Format("20060102150405.000000") // microsecond → unique version
-		for _, dirn := range []string{"up", "down"} {
-			src := "templates/make/migration." + dirn + ".sql.tmpl"
-			dst := filepath.Join(dir, "migrations", fmt.Sprintf("%s_%s.%s.sql", ts, data.FileName, dirn))
-			if err := renderMake(src, dst, data); err != nil {
+		// Goose versions are numeric; milliseconds give a 17-digit
+		// millisecond timestamp that still fits in int64. Bump past any
+		// existing version so two calls in the same millisecond never
+		// collide or overwrite.
+		now := time.Now()
+		base, err := strconv.ParseInt(fmt.Sprintf("%s%03d", now.Format("20060102150405"), now.Nanosecond()/1e6), 10, 64)
+		if err != nil {
+			return fmt.Errorf("scaffold: migration version: %w", err)
+		}
+		version, err := nextMigrationVersion(dir, base)
+		if err != nil {
+			return err
+		}
+		src := "templates/make/migration.sql.tmpl"
+		for {
+			dst := filepath.Join(dir, "migrations", fmt.Sprintf("%d_%s.sql", version, data.FileName))
+			out, err := renderBytes(src, dst, data)
+			if err != nil {
 				return err
 			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				if os.IsExist(err) {
+					version++
+					continue
+				}
+				return err
+			}
+			if _, err := f.Write(out); err != nil {
+				_ = f.Close()
+				_ = os.Remove(dst)
+				return err
+			}
+			if err := f.Close(); err != nil {
+				_ = os.Remove(dst)
+				return err
+			}
+			return nil
 		}
-		return nil
 	}
 
 	spec, ok := kinds[kind]
@@ -133,6 +167,36 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		data.Fields = fields
 	}
 	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, data.FileName+spec.ext), data)
+}
+
+// nextMigrationVersion returns the smallest version >= base not present in
+// migrations/, keeping versions strictly increasing within a millisecond.
+func nextMigrationVersion(dir string, base int64) (int64, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, "migrations"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return base, nil
+		}
+		return 0, err
+	}
+	v := base
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(e.Name(), "_")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			continue
+		}
+		if n >= v {
+			v = n + 1
+		}
+	}
+	return v, nil
 }
 
 func renderMake(src, dst string, data makeData) error {
