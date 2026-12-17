@@ -30,7 +30,7 @@ apidoc.Generate(routes, Options) -> OpenAPI Document (typed structs)
 
 - `router` 只定义与 OpenAPI 无关的文档数据: `RouteDocs`、`RouteResponseDoc` 与 fluent 方法,不依赖 `apidoc`。
 - `apidoc` 只依赖 `router` 与 Go 标准库,不引入第三方 OpenAPI 库;OpenAPI JSON 结构由 `apidoc` 强类型结构体序列化,字段顺序/键稳定。
-- `bootstrap` 负责 CLI 与运行时装配: `docs:generate` 通过 `boot()` 加载真实业务路由;`registerAPIDocs` 在 `finalizeRouter` 注册 raw 路由,惰性 `sync.Once` 生成并缓存 spec。
+- `bootstrap`/`bootstrap/internal/routerwire` 负责 CLI 与运行时装配: `docs:generate` 通过 `boot()` 加载真实业务路由;`routerwire.RegisterAPIDocs` 在 `routerwire.FinalizeRouter` 注册 raw 路由,惰性 `sync.Once` 生成并缓存 spec。
 
 ### 2.2 Route 文档元数据
 

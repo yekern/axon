@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/routerwire"
 )
 
 func TestCloseApplicationRunsHooksOnce(t *testing.T) {
@@ -111,7 +112,7 @@ func TestStaticHandler(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("next"))
 	})
-	h := staticHandler(next, dir)
+	h := routerwire.StaticHandler(next, dir)
 	do := func(method, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
@@ -152,7 +153,7 @@ func TestStaticHandlerRejectsSymlinkEscape(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("next"))
 	})
-	h := staticHandler(next, dir)
+	h := routerwire.StaticHandler(next, dir)
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/link/secret.txt", nil))

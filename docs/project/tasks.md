@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T102 已完成,T103-T107 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T103 已完成,T104-T107 待实施。
 
 ### 任务分类总览
 
@@ -1235,7 +1235,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/apidocs.go`、`bootstrap/internal/configcheck/*`、`bootstrap/internal/routerwire/*`、`bootstrap/*_test.go`、`docs/architecture/core-architecture.md`
 - **依赖**：T102
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/configcheck ./bootstrap/internal/routerwire ./router ./middleware -count=1` 与 `-race` 全绿；现有配置错误文本、API docs 生产禁用、静态目录逃逸、路由契约/健康检查测试不回归；Router 不 import 能力装配包。
-- **回归测试**：production 安全校验、API docs 配置/注册、中间件顺序、服务注入器、Raw+Auth 拒绝、路由冲突、/healthz /readyz、静态 root/symlink；**状态**:未开始
+- **回归测试**：production 安全校验、API docs 配置/注册、中间件顺序、服务注入器、Raw+Auth 拒绝、路由冲突、/healthz /readyz、静态 root/symlink；**状态**:已实现
 
 ### T104 能力装配器阶段化（P2/P3）
 - **来源**：`bootstrap.go:753` 的 `assemble` 约 412 行，连续构造 cipher/cookie/database/redis/cache/auth/filesystem/httpclient/queue/event/i18n/validator/captcha/sms/mail/session/view/cron/websocket/notifier 并穿插 Options 分支、错误返回、close hook 与 tracing/event 绑定，难以局部理解与修改。

@@ -8,11 +8,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
-	"net"
-	"net/http"
 	"os"
-	"path"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -22,6 +18,8 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/bootstrap/internal/configcheck"
+	"github.com/yekern/axon/bootstrap/internal/routerwire"
 	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/captcha"
@@ -44,7 +42,6 @@ import (
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
-	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/tracing"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/view"
@@ -120,7 +117,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	app.SetEnv(cfg.App.Env)
 	// Config-only safety checks run before any process-global state changes or
 	// resource opens (fail fast).
-	if err := validateConfig(cfg); err != nil {
+	if err := configcheck.ValidateConfig(cfg); err != nil {
 		return nil, err
 	}
 	appLoc := time.Local
@@ -265,7 +262,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 				return nil, fmt.Errorf("bootstrap: provider %d: %w", i, err)
 			}
 		}
-		if err := validateRoutes(app); err != nil {
+		if err := routerwire.ValidateRoutes(app); err != nil {
 			return nil, err
 		}
 		app.Seal()
@@ -295,7 +292,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 
 	// Create the router (fixed middleware) before business providers mount
 	// routes (core-architecture §3 step 6).
-	if err := createRouter(app, traceInst); err != nil {
+	if err := routerwire.CreateRouter(app, traceInst); err != nil {
 		return nil, err
 	}
 
@@ -348,10 +345,10 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
 	// health routes) now that business providers have run.
-	if err := finalizeRouter(app, &defaults); err != nil {
+	if err := routerwire.FinalizeRouter(app, routerwire.Defaults{UserLimiter: defaults.userLimiter}); err != nil {
 		return nil, err
 	}
-	if err := validateRoutes(app); err != nil {
+	if err := routerwire.ValidateRoutes(app); err != nil {
 		return nil, err
 	}
 	// Materialize routes during bootstrap so invalid contracts (Raw+Auth,
@@ -452,44 +449,6 @@ func registerProbes(app *axon.Application) {
 	})
 }
 
-// createRouter builds the router (fixed middleware) before business providers
-// mount routes (core-architecture §3 step 4).
-func createRouter(app *axon.Application, traceInst *tracing.Instance) error {
-	cfg := app.Config()
-	r := router.NewRouter(cfg.App.URL)
-	r.SetPolicyRegistry(app.PolicyRegistry())
-	r.SetMaxBodyBytes(cfg.Server.MaxBodyBytes)
-	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
-		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
-	}
-	// Fixed framework middleware (middleware.md §1), registered before provider
-	// assembly so business middleware registered later runs after them. The
-	// outermost scope middleware binds this Application's logger/tracer to the
-	// request context so concurrent Applications never share request routing.
-	r.Use(func(c *router.Context) {
-		ctx := c.Request.Context()
-		if l := app.Logger(); l != nil {
-			ctx = logger.WithLogger(ctx, l)
-		}
-		if traceInst != nil && traceInst.Enabled() {
-			ctx = tracing.WithProvider(ctx, traceInst.Provider())
-		}
-		c.Request = c.Request.WithContext(ctx)
-		c.Next()
-	})
-	r.Use(middleware.AccessLog())
-	r.Use(middleware.Recovery())
-	r.Use(middleware.RequestID())
-	if traceInst != nil && traceInst.Enabled() {
-		r.Use(middleware.Tracing())
-	}
-	r.Use(middleware.CORS(cfg.Cors))
-	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
-	r.Use(middleware.Lang(cfg.I18n.Default))
-	app.SetRouter(r)
-	return nil
-}
-
 // assembledDefaults records framework-built orchestrators that bootstrap
 // rebinds after providers may have overridden their dependencies.
 type assembledDefaults struct {
@@ -557,7 +516,7 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 	if err := db.Validate(ctx); err != nil {
 		return err
 	}
-	if err := createRouter(app, nil); err != nil {
+	if err := routerwire.CreateRouter(app, nil); err != nil {
 		return err
 	}
 	memCfg := config.CacheConfig{Driver: "memory", DefaultTTL: cfg.Cache.DefaultTTL}
@@ -992,324 +951,4 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.SetNotifier(notifier)
 
 	return nil
-}
-
-// finalizeRouter applies auth factories, the websocket hub, rate limiting, and
-// health routes after business providers have run.
-func finalizeRouter(app *axon.Application, defaults *assembledDefaults) error {
-	r := app.Router()
-
-	var userLimiter *middleware.RateLimiter
-	if defaults != nil {
-		userLimiter = defaults.userLimiter
-	}
-	if userLimiter != nil {
-		// user/ip+user rate limiting needs the authenticated identity, so it
-		// runs in the post-auth slot. Auth/permission failures use the IP
-		// fallback bucket so pre-auth rejections are throttled without
-		// double-counting authenticated requests.
-		r.SetPostAuth(userLimiter.Middleware())
-	}
-
-	if app.JWT() != nil {
-		authz := app.Authorizer()
-		r.SetAuthFactories(
-			func(mode router.AuthMode, guard string) router.MiddlewareFunc {
-				switch mode {
-				case router.AuthRequired:
-					if userLimiter != nil {
-						return middleware.AuthRequired(app.JWT(), guard, userLimiter.CheckFallback)
-					}
-					return middleware.AuthRequired(app.JWT(), guard)
-				case router.AuthOptional:
-					return middleware.AuthOptional(app.JWT(), guard)
-				default:
-					return nil
-				}
-			},
-			func(perms []string) router.MiddlewareFunc {
-				var failure []func(*router.Context) bool
-				if userLimiter != nil {
-					failure = append(failure, userLimiter.CheckFallback)
-				}
-				return middleware.Require(authz, perms, failure...)
-			},
-		)
-	}
-
-	// websocket hub (created in assemble; wired here for Upgrade routes).
-	r.SetWebSocket(app.WebSocket())
-
-	// Localization manager for Context.T and Fail MsgID lookup.
-	r.SetI18n(app.I18n())
-	// Struct validator for Context.BindAndValidate.
-	r.SetValidator(app.Validator())
-
-	// Per-request service injection (core-architecture §4.1): bootstrap provides
-	// the injector that stores resolved singletons into the request KV.
-	r.SetServices(func(c *router.Context) {
-		c.Set(support.DBKey, app.DB())
-		c.Set(support.CacheKey, app.Cache())
-		c.Set(support.RedisKey, app.Redis())
-		c.Set(support.LoggerKey, app.Logger())
-		c.Set(support.ConfigKey, app.Config())
-		c.Set(support.AuthorizerKey, app.Authorizer())
-		c.Set(support.CookieKey, app.Cookie())
-		c.Set(support.ViewKey, app.View())
-	})
-
-	registerHealthRoutes(app, r)
-	if err := registerAPIDocs(app); err != nil {
-		return fmt.Errorf("bootstrap: api docs: %w", err)
-	}
-	return nil
-}
-
-func registerHealthRoutes(app *axon.Application, r *router.Router) {
-	// Raw routes: probes bypass session/CSRF/rate limiting/access logging so
-	// they are side-effect-free and never throttled (kubelet probes from one
-	// node IP can otherwise exhaust the global rate limit).
-	r.GET("/healthz", func(c *router.Context) {
-		c.Status(200)
-	}).Raw()
-	r.GET("/readyz", func(c *router.Context) {
-		if failures := app.RunProbes(); len(failures) > 0 {
-			details := make(map[string]string, len(failures))
-			for name, err := range failures {
-				details[name] = err.Error()
-			}
-			c.JSON(503, gin.H{"status": "unready", "checks": details})
-			return
-		}
-		c.Status(200)
-	}).Raw()
-}
-
-// validateConfig runs config-only startup safety checks before any resource is
-// opened. Production-only checks that depend on abilities not yet implemented
-// (crypt/sms/mail — T16/T20/T22) are added alongside those tasks.
-func validateConfig(cfg *config.Config) error {
-	switch cfg.App.Env {
-	case "local", "dev", "production":
-	default:
-		return fmt.Errorf("bootstrap: invalid app.env %q (want local|dev|production)", cfg.App.Env)
-	}
-	if cfg.App.SnowflakeNode < 0 || cfg.App.SnowflakeNode > 1023 {
-		return fmt.Errorf("bootstrap: invalid app.snowflake_node %d (want 0..1023)", cfg.App.SnowflakeNode)
-	}
-	if cfg.App.Timezone != "" {
-		if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
-			return fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
-		}
-	}
-	for _, o := range cfg.Cors.AllowedOrigins {
-		if o == "*" && cfg.Cors.AllowCredentials {
-			return errors.New("bootstrap: cors.allowed_origins '*' cannot be combined with allow_credentials=true")
-		}
-	}
-	if cfg.App.Env == "production" && cfg.App.Key == "" {
-		return errors.New("bootstrap: app.key is required in production")
-	}
-	if cfg.App.Env == "production" {
-		if !cfg.Session.Secure {
-			return errors.New("bootstrap: session.secure must be true in production")
-		}
-		if !cfg.Cookie.Secure {
-			return errors.New("bootstrap: cookie.secure must be true in production")
-		}
-		if cfg.APIDocs.Enabled {
-			return errors.New("bootstrap: api_docs.enabled must be false in production (local/dev only)")
-		}
-	}
-	if cfg.Server.MaxBodyBytes < 0 {
-		return fmt.Errorf("bootstrap: invalid server.max_body_bytes %d (want >= 0)", cfg.Server.MaxBodyBytes)
-	}
-	if err := cfg.HttpClient.Validate(); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
-		return fmt.Errorf("bootstrap: invalid server.port %d (want 0..65535)", cfg.Server.Port)
-	}
-	if err := validateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
-		return err
-	}
-	if cfg.Cron.Timezone != "" {
-		if _, err := time.LoadLocation(cfg.Cron.Timezone); err != nil {
-			return fmt.Errorf("bootstrap: invalid cron.timezone %q: %w", cfg.Cron.Timezone, err)
-		}
-	}
-	if err := sms.CheckProduction(&cfg.Sms, cfg.App.Env); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	if err := mail.CheckProduction(&cfg.Mail, cfg.App.Env); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	switch strings.ToLower(strings.TrimSpace(cfg.Session.SameSite)) {
-	case "", "lax", "strict":
-	case "none":
-		if !cfg.Session.Secure {
-			return errors.New("bootstrap: session.same_site=none requires session.secure=true")
-		}
-	default:
-		return fmt.Errorf("bootstrap: invalid session.same_site %q", cfg.Session.SameSite)
-	}
-	if cfg.Cookie.MaxAge < 0 {
-		return fmt.Errorf("bootstrap: invalid cookie.max_age %d (want >= 0)", cfg.Cookie.MaxAge)
-	}
-	switch strings.ToLower(strings.TrimSpace(cfg.Cookie.SameSite)) {
-	case "", "lax", "strict":
-	case "none":
-		if !cfg.Cookie.Secure {
-			return errors.New("bootstrap: cookie.same_site=none requires cookie.secure=true")
-		}
-	default:
-		return fmt.Errorf("bootstrap: invalid cookie.same_site %q", cfg.Cookie.SameSite)
-	}
-	if err := validateAPIDocsConfig(cfg); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	return nil
-}
-
-// validateTrustedProxies rejects wildcard and all-address entries so a
-// misconfigured proxy range cannot let clients spoof ClientIP / rate-limit
-// buckets via X-Forwarded-For.
-func validateTrustedProxies(proxies []string) error {
-	for _, raw := range proxies {
-		entry := strings.TrimSpace(raw)
-		if entry == "" {
-			return errors.New("bootstrap: server.trusted_proxies contains an empty entry")
-		}
-		if entry == "*" {
-			return errors.New("bootstrap: server.trusted_proxies wildcard \"*\" is not allowed; configure explicit proxy CIDRs")
-		}
-		if strings.Contains(entry, "/") {
-			_, network, err := net.ParseCIDR(entry)
-			if err != nil {
-				return fmt.Errorf("bootstrap: invalid server.trusted_proxies entry %q: %w", raw, err)
-			}
-			if ones, _ := network.Mask.Size(); ones == 0 {
-				return fmt.Errorf("bootstrap: server.trusted_proxies entry %q trusts all addresses; configure explicit proxy CIDRs", raw)
-			}
-			continue
-		}
-		if net.ParseIP(entry) == nil {
-			return fmt.Errorf("bootstrap: invalid server.trusted_proxies entry %q (want IP or CIDR)", raw)
-		}
-	}
-	return nil
-}
-
-// validateRoutes cross-checks route guards against the JWT registry so a
-// .Guard("typo") fails startup with an error instead of panicking inside Build.
-func validateRoutes(app *axon.Application) error {
-	routes := app.Router().Routes()
-	// Fail fast on duplicate method+path registrations or duplicate route
-	// names (both would otherwise panic inside gin Build or make URL
-	// generation ambiguous at serve time).
-	seenPath := make(map[string]bool, len(routes))
-	seenName := make(map[string]string, len(routes))
-	for _, rt := range routes {
-		key := rt.Method + " " + rt.Path
-		if seenPath[key] {
-			return fmt.Errorf("bootstrap: duplicate route %s %s", rt.Method, rt.Path)
-		}
-		seenPath[key] = true
-		if rt.Name != "" {
-			if prev, ok := seenName[rt.Name]; ok {
-				return fmt.Errorf("bootstrap: duplicate route name %q (%s and %s)", rt.Name, prev, key)
-			}
-			seenName[rt.Name] = key
-		}
-	}
-	reg := app.JWT()
-	if reg == nil {
-		return nil
-	}
-	known := map[string]bool{}
-	for _, name := range reg.Names() {
-		known[name] = true
-	}
-	for _, rt := range routes {
-		if rt.Guard != "" && !known[rt.Guard] {
-			return fmt.Errorf("bootstrap: route %s %s references unknown jwt guard %q", rt.Method, rt.Path, rt.Guard)
-		}
-	}
-	return nil
-}
-
-// staticHandler wraps next to serve existing files under dir for GET/HEAD
-// (robots, favicon, .well-known, built assets) without registering a gin
-// catch-all route (a root catch-all conflicts with every other GET route).
-// Missing dir returns next unchanged; directories without index.html fall
-// through (no directory listing).
-func staticHandler(next http.Handler, dir string) http.Handler {
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return next
-	}
-	root, err := filepath.Abs(dir)
-	if err != nil {
-		return next
-	}
-	// Resolve the root itself so symlinked public directories still compare
-	// correctly against per-file EvalSymlinks results.
-	if realRoot, rerr := filepath.EvalSymlinks(root); rerr == nil {
-		root = realRoot
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			next.ServeHTTP(w, r)
-			return
-		}
-		clean := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
-		rel := strings.TrimPrefix(clean, "/")
-		if rel == "" {
-			rel = "index.html"
-		}
-		full, ok := resolveStaticPath(root, rel)
-		if !ok {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if fi, err := os.Stat(full); err == nil {
-			if fi.IsDir() {
-				if idx, iok := resolveStaticPath(root, path.Join(rel, "index.html")); iok {
-					if ifi, ierr := os.Stat(idx); ierr == nil && !ifi.IsDir() {
-						http.ServeFile(w, r, idx)
-						return
-					}
-				}
-			} else {
-				http.ServeFile(w, r, full)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// resolveStaticPath maps a cleaned URL-relative path to a real path under root,
-// rejecting traversal and symlinks that resolve outside the root.
-func resolveStaticPath(root, rel string) (string, bool) {
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	if !withinStaticRoot(root, full) {
-		return "", false
-	}
-	real, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return "", false
-	}
-	if !withinStaticRoot(root, real) {
-		return "", false
-	}
-	return real, true
-}
-
-func withinStaticRoot(root, p string) bool {
-	rel, err := filepath.Rel(root, p)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return false
-	}
-	return true
 }

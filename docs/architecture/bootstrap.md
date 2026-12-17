@@ -286,3 +286,21 @@ T102 将 boot 串行锁、global epoch/ownership、active Application、fallback
 | `go list -deps ./cmd` | 986 | 987 |
 
 公共 shim `OnClose/RegisterProbe/RunCloseHooks/RunProbes` 保持原签名；`serve` 的 Gin mode 冲突边界由 `runtime.BeginServing` 负责，runtime 包不反向 import public `bootstrap`。
+
+### T103 后增量度量
+
+T103 将配置安全校验迁入 `bootstrap/internal/configcheck`，将 Router 创建/最终化、固定中间件顺序、路由校验、健康检查、静态文件 root-safe handler 与 API docs runtime 迁入 `bootstrap/internal/routerwire`；`bootstrap/apidocs.go` 暂只保留 `docs:generate` CLI 包装（T106 继续迁移）。
+
+| 指标 | T102 后 | T103 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 8280 | 7778 |
+| 根包生产代码行数 | 2976 | 2473 |
+| 根包测试行数 | 5304 | 5305 |
+| `bootstrap/bootstrap.go` | 1315 | 954 |
+| `bootstrap/internal` 包数 | 1 | 3 |
+| `bootstrap/internal/configcheck` 生产代码 | — | 182 |
+| `bootstrap/internal/routerwire` 生产代码 | — | 377（router 187 + apidocs 105 + static 85） |
+| `go list -deps ./bootstrap` | 979 | 981 |
+| `go list -deps ./cmd` | 987 | 989 |
+
+边界约束：`internal/configcheck` 只依赖 config/sms/mail 校验接口；`internal/routerwire` 只依赖 root `axon`、router/middleware/apidocs/logger/tracing 等 HTTP 相关包，不依赖 `internal/assemble`，也不反向 import 公共 `bootstrap`。Router wire 所需的 rate-limiter 由小型 `routerwire.Defaults` 值结构显式传入。

@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/routerwire"
 	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/logger"
 )
@@ -59,7 +60,7 @@ func serve(app *axon.Application) error {
 	defer cancelBase()
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
-		Handler:           staticHandler(app.Router().Handler(), publicDir),
+		Handler:           routerwire.StaticHandler(app.Router().Handler(), publicDir),
 		ReadTimeout:       time.Duration(cfg.Server.ReadTimeout) * time.Second,
 		WriteTimeout:      time.Duration(cfg.Server.WriteTimeout) * time.Second,
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeout) * time.Second,
