@@ -42,28 +42,6 @@ func TestCipher(t *testing.T) {
 	}
 }
 
-func TestHash(t *testing.T) {
-	c, _ := NewCipher(testKey(t))
-	h, err := c.Hash("password")
-	if err != nil {
-		t.Fatalf("Hash: %v", err)
-	}
-	if !strings.HasPrefix(h, "argon2id$m=65536,t=3,p=4$") {
-		t.Fatalf("hash format = %q", h)
-	}
-}
-
-func TestVerifyHash(t *testing.T) {
-	c, _ := NewCipher(testKey(t))
-	h, _ := c.Hash("password")
-	if !c.VerifyHash("password", h) {
-		t.Fatal("correct password rejected")
-	}
-	if c.VerifyHash("wrong", h) {
-		t.Fatal("wrong password accepted")
-	}
-}
-
 func TestRandom(t *testing.T) {
 	c, _ := NewCipher(testKey(t))
 	a, err := c.Random(16)
@@ -186,21 +164,6 @@ func TestDecryptAcrossSecondRotation(t *testing.T) {
 		got, err := c3.Decrypt(tc.ct)
 		if err != nil || got != tc.want {
 			t.Fatalf("Decrypt(%q) = %q, %v; want %q", tc.ct, got, err, tc.want)
-		}
-	}
-}
-
-func TestVerifyHashMalformed(t *testing.T) {
-	c, _ := NewCipher(testKey(t))
-	for _, bad := range []string{
-		"",
-		"argon2id$m=0,t=0,p=0$c2FsdA$",
-		"argon2id$m=65536,t=0,p=4$c2FsdA$aGFzaA",
-		"argon2id$m=65536,t=3,p=0$c2FsdA$aGFzaA",
-		"argon2id$m=65536,t=3,p=4$c2FsdA$",
-	} {
-		if c.VerifyHash("password", bad) {
-			t.Fatalf("malformed hash accepted: %q", bad)
 		}
 	}
 }

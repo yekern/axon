@@ -94,3 +94,35 @@ func TestPaginate(t *testing.T) {
 		t.Fatalf("cap = %+v", p)
 	}
 }
+
+func TestCursorPaginate(t *testing.T) {
+	r := newTestRouter(t)
+	r.GET("/feed", func(c *Context) {
+		c.SuccessCursor([]string{"a", "b"}, c.CursorPaginate(200, "abc", true, 42))
+	})
+	w := doRequest(t, r, "GET", "/feed")
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	cur, ok := body["cursor"].(map[string]any)
+	if !ok {
+		t.Fatalf("cursor envelope missing: %v", body)
+	}
+	if cur["limit"] != float64(100) || cur["next_cursor"] != "abc" || cur["has_more"] != true || cur["total"] != float64(42) {
+		t.Fatalf("cursor envelope = %v", cur)
+	}
+	if _, exists := body["pagination"]; exists {
+		t.Fatalf("unexpected page pagination: %v", body)
+	}
+
+	// defaults / no more pages clears next cursor / optional total
+	p := (&Context{}).CursorPaginate(0, "ignored", false)
+	if p.Limit != 20 || p.NextCursor != "" || p.HasMore || p.Total != nil {
+		t.Fatalf("cursor defaults = %+v", p)
+	}
+	p = (&Context{}).CursorPaginate(50, "next", true, 7)
+	if p.Total == nil || *p.Total != 7 {
+		t.Fatalf("cursor total = %+v", p)
+	}
+}

@@ -94,7 +94,7 @@ go build ./...
 - 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
 - `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
 - 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
-- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n),随 `go build ./...` 编译校验,可按需复制到业务。
+- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils),随 `go build ./...` 编译校验,可按需复制到业务。
 
 ## 4. 示例与验证
 

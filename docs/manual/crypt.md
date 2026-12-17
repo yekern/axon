@@ -33,9 +33,9 @@ dec, err := c.Decrypt(enc)       // 支持当前/previous 密钥版本
 raw, err := c.EncryptBytes([]byte{1, 2, 3})
 plain, err := c.DecryptBytes(raw)
 
-// 单向哈希 + 恒定时间校验(密码/令牌指纹,不可逆)
-hash, err := c.Hash("password")   // argon2id PHC 格式:"argon2id$m=...,t=...,p=...$salt$hash"
-ok := c.VerifyHash("password", hash) // 参数非法/格式错误/长度越界返回 false,不 panic
+// 用户密码哈希(bcrypt,独立于 app.key,不需要 Cipher/配置)
+hash, err := crypt.HashPassword("password") // bcrypt 哈希(形如 $2a$10$... / $2b$10$...)
+ok := crypt.VerifyPassword("password", hash) // 不匹配/非法 hash/超过 72 字节均返回 false
 
 // 安全随机串(32 字节 base64url;RandomHex 为 hex)
 s, err := crypt.Random(32)
@@ -62,11 +62,12 @@ _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 不清�
 
 ## 4. 示例与验证
 
-- 生成项目:`examples/crypto.go`(`CryptDemo`、`SecretRecord`)。
-- 测试:`go test ./crypt` 覆盖 Encrypt/Decrypt 轮换/多历史密钥、错误密钥、Encrypted Scan/Value、Hash/VerifyHash 恶意参数。
+- 生成项目:`examples/crypto.go`(`CryptDemo`、`HashPasswordDemo`、`SecretRecord`)。
+- 测试:`go test ./crypt` 覆盖 Encrypt/Decrypt 轮换/多历史密钥、错误密钥、Encrypted Scan/Value、bcrypt `HashPassword`/`VerifyPassword`、72 字节上限与非法 hash。
 
 ## 5. 注意
 
 - 修改/轮换 app.key:先设置 `AXON_APP_PREVIOUS_KEY` 为旧密钥并发布,再解密+重加密旧数据,最后移除旧键;否则历史数据无法读取。
 - 不要在错误信息/日志中打印明文或密钥;`logger` 的 `Mask` 不覆盖任意业务日志字符串。
-- 加密不可用于校验密码(用 `Hash`/`VerifyHash`);哈希校验失败统一返回 false/通用错误,避免泄露细节。
+- 加密不可用于校验密码:用独立的 `crypt.HashPassword`/`crypt.VerifyPassword`(bcrypt,不依赖 `app.key`);校验失败统一返回 false/通用错误,避免泄露细节。
+- bcrypt 输入上限为 72 字节;`HashPassword` 显式拒绝超长密码,`VerifyPassword` 对超长输入返回 false,不会静默截断。

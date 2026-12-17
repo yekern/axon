@@ -1,0 +1,21 @@
+package examples
+
+import (
+	"time"
+
+	"github.com/yekern/axon/util"
+)
+
+// UtilsDemo shows the built-in web helpers in github.com/yekern/axon/util:
+// string/slice/time/number helpers and typed conversions for request params.
+func UtilsDemo(rawPage, rawActive string) (int, bool, string, []string) {
+	page := util.ToIntDefault(rawPage, 1)
+	active := util.ToBoolDefault(rawActive, false)
+
+	keywords := util.SplitAndTrim(" axon, web, , toolkit ", ",")
+	keywords = util.Unique(keywords)
+	names := util.Map(keywords, util.ToPascalCase)
+
+	now := time.Date(2024, 3, 15, 13, 45, 56, 0, time.UTC)
+	return util.Clamp(page, 1, 100), active, util.FormatDateTime(now), names
+}

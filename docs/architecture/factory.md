@@ -11,7 +11,7 @@
 
 ## 2. faker（假数据）
 
-引用 `github.com/brianvoe/gofakeit/v7`（Go 事实标准，活跃维护），**直接引用、不封装**（同 lancet）：
+引用 `github.com/brianvoe/gofakeit/v7`（Go 事实标准，活跃维护），**直接引用、不封装**：
 
 - 业务/测试代码 `import "github.com/brianvoe/gofakeit/v7"` 即用；`axon new` 生成的 `go.mod` 直接带该依赖（归入 T9）。
 - **确定性**：`faker := gofakeit.New(seed)`，同 seed 同数据，测试可复现。注意 gofakeit v7 的 `seed == 0` 会改用 crypto 随机源；需要包含 0 的确定性请用 `gofakeit.NewFaker(rand.NewPCG(seed, seed), true)`（`factory` 包已这样构建）。

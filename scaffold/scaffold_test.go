@@ -61,6 +61,7 @@ func TestGenerate(t *testing.T) {
 		"examples/notification.go", "examples/queue_event.go", "examples/cron.go",
 		"examples/storage_http.go", "examples/captcha_ws.go", "examples/validation.go",
 		"examples/database.go", "examples/mail_sms.go", "examples/i18n.go",
+		"examples/utils.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models", "internal/notifications",
 		"database/factories/factories.go", "database/factories/post.go", "database/seeders/seeders.go", "database/seeders/post.go",
@@ -76,10 +77,13 @@ func TestGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	gomod := string(b)
-	for _, want := range []string{"module example.com/demo", "gofakeit", "lancet", "github.com/yekern/axon"} {
+	for _, want := range []string{"module example.com/demo", "gofakeit", "github.com/yekern/axon"} {
 		if !strings.Contains(gomod, want) {
 			t.Errorf("go.mod missing %q:\n%s", want, gomod)
 		}
+	}
+	if strings.Contains(gomod, "duke-git/lancet") {
+		t.Errorf("go.mod should not depend on lancet:\n%s", gomod)
 	}
 
 	// main.go imports the generated module's app package.
@@ -253,15 +257,16 @@ func TestGenerate(t *testing.T) {
 	for file, wants := range map[string][]string{
 		"examples/auth.go":         {"JWT().Default().Sign", "auth.Can("},
 		"examples/cache.go":        {"app.Cache()", "c.Set(", "lock.New("},
-		"examples/crypto.go":       {"Cipher().Encrypt", "crypt.Encrypted"},
+		"examples/crypto.go":       {"Cipher().Encrypt", "crypt.Encrypted", "HashPasswordDemo"},
 		"examples/notification.go": {"Notifier().Send", "notifications.NewWelcome()"},
 		"examples/queue_event.go":  {"EventDispatcher().EmitQueue", "Queue().Publish"},
 		"examples/cron.go":         {"Cron().Add"},
 		"examples/storage_http.go": {"Filesystem().Disk", "HTTPClient().Get"},
 		"examples/captcha_ws.go":   {"Captcha().Generate", "WebSocket().Broadcast"},
-		"examples/database.go":     {"repositories.NewPostRepository", "repo.Create"},
+		"examples/database.go":     {"repositories.NewPostRepository", "repo.Create", "ListCursor"},
 		"examples/mail_sms.go":     {"app.Mailer().Send", "app.SMS().Send"},
 		"examples/i18n.go":         {"app.I18n().TLang"},
+		"examples/utils.go":        {"util.ToIntDefault", "util.ToPascalCase", "util.FormatDateTime"},
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, file))
 		if err != nil {

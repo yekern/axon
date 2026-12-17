@@ -14,7 +14,7 @@
 | 关注点 | 做法 |
 |---|---|
 | 测试运行器 | Go 标准 `testing` + `net/http/httptest`（不重造） |
-| 断言 / mock | `github.com/stretchr/testify`（`assert`/`require`/`mock`），直接引用（同 lancet） |
+| 断言 / mock | `github.com/stretchr/testify`（`assert`/`require`/`mock`），直接引用 |
 | 测试数据 | [factory.md](factory.md) 的 factory/faker |
 | 竞态 | 收尾统一跑 `go test -race ./...`（框架自身与业务都建议） |
 
@@ -49,7 +49,7 @@ func (r *Response) JSON(v any)                        // 反序列化 body
 ```
 
 - 底层 `httptest`；`WithAuth` 通过鉴权钩子直接注入 `Identity`，测试不需要构造/签发真实 JWT。
-- 断言直接吃框架的 [core-architecture.md](core-architecture.md) §5 统一信封（`code`/`message`/`data`/`pagination`）。
+- 断言直接吃框架的 [core-architecture.md](core-architecture.md) §5 统一信封（`code`/`message`/`data`/`pagination`/`cursor`）。
 - `Option`：`WithConfig`、`WithMiddleware`、`WithAuthFactory`（注入 jwt/authorizer stub）。
 
 ### 3.2 DB 测试 helper

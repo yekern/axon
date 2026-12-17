@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -21,6 +23,10 @@ var (
 // subquery/advanced where fall back to DB() (database.md §2.3).
 type Repository[T any] struct {
 	db *gorm.DB
+
+	schemaOnce       sync.Once
+	modelSchemaValue *schema.Schema
+	schemaErr        error
 }
 
 // NewRepository wraps a gorm connection.
@@ -138,7 +144,10 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 		page = 1
 	}
 	if size < 1 {
-		size = 20
+		size = DefaultPageSize
+	}
+	if size > MaxPageSize {
+		size = MaxPageSize
 	}
 
 	db := r.conn(ctx).WithContext(ctx).Model(new(T))
@@ -163,7 +172,7 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 		return nil, err
 	}
 
-	items := make([]T, 0)
+	items := make([]T, 0, size)
 	if err := db.Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
 		return nil, err
 	}
@@ -171,15 +180,8 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 }
 
 func validateListQuery(q Query) error {
-	for col := range q.Where {
-		if !columnNameRe.MatchString(col) {
-			return fmt.Errorf("database: invalid where column %q", col)
-		}
-	}
-	for col := range q.Like {
-		if !columnNameRe.MatchString(col) {
-			return fmt.Errorf("database: invalid like column %q", col)
-		}
+	if err := validateWhereLike(q.Where, q.Like); err != nil {
+		return err
 	}
 	if q.Order != "" {
 		for _, raw := range strings.Split(q.Order, ",") {
@@ -189,12 +191,40 @@ func validateListQuery(q Query) error {
 			}
 		}
 	}
-	for _, p := range q.Preload {
+	return validatePreloads(q.Preload)
+}
+
+func validateWhereLike(where map[string]any, like map[string]string) error {
+	for col := range where {
+		if !columnNameRe.MatchString(col) {
+			return fmt.Errorf("database: invalid where column %q", col)
+		}
+	}
+	for col := range like {
+		if !columnNameRe.MatchString(col) {
+			return fmt.Errorf("database: invalid like column %q", col)
+		}
+	}
+	return nil
+}
+
+func validatePreloads(preloads []string) error {
+	for _, p := range preloads {
 		if !preloadNameRe.MatchString(p) {
 			return fmt.Errorf("database: invalid preload %q", p)
 		}
 	}
 	return nil
+}
+
+func applyWhereLike(db *gorm.DB, where map[string]any, like map[string]string) *gorm.DB {
+	for col, v := range where {
+		db = db.Where(col+" = ?", v)
+	}
+	for col, v := range like {
+		db = db.Where(col+" LIKE ?", "%"+v+"%")
+	}
+	return db
 }
 
 // Transaction runs fn inside a transaction. fn's ctx carries the transaction,

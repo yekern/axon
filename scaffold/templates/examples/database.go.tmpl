@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/database"
 
 	"{{.Module}}/internal/models"
 	"{{.Module}}/internal/repositories"
@@ -18,4 +19,16 @@ func CreatePostDemo(app *axon.Application, ctx context.Context, title, body stri
 		return 0, err
 	}
 	return post.ID, nil
+}
+
+// ListPostsCursorDemo shows keyset pagination on a Repository. Pass the
+// previous result's NextCursor as cursor; filters/order must stay unchanged
+// between pages.
+func ListPostsCursorDemo(app *axon.Application, ctx context.Context, limit int, cursor, order string) (*database.CursorResult[models.Post], error) {
+	repo := repositories.NewPostRepository(app)
+	return repo.ListCursor(ctx, database.CursorQuery{
+		Limit:  limit,
+		Cursor: cursor,
+		Order:  order,
+	})
 }

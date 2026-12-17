@@ -31,7 +31,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 
 - `app/`: 组合与接线（`providers.go` 汇总 `ServiceProvider` 与 Commands，`provider_*.go` 按领域装配 App/Route/Event/Cron，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
 - `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
-- `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n）；随 `go build ./...` 编译校验，不影响运行入口
+- `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n/utils）；随 `go build ./...` 编译校验，不影响运行入口
 - `database/`: `factories/` 模型工厂（starter `posts`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
 - `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `axon make migration` 生成）
 - `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
@@ -57,16 +57,17 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 |---|---|---|
 | `examples/auth.go` | JWT 签发/刷新、Policy+RBAC 授权 | `IssueToken`、`CanUpdate` |
 | `examples/cache.go` | 缓存读写删、分布式锁 | `CacheDemo`、`LockDemo` |
-| `examples/crypto.go` | AES-256-GCM 加解密、gorm `crypt.Encrypted` 字段 | `CryptDemo`、`SecretRecord` |
+| `examples/crypto.go` | AES-256-GCM 加解密 + gorm `crypt.Encrypted` 字段 + bcrypt 密码哈希(独立于 app.key) | `CryptDemo`、`HashPasswordDemo`、`SecretRecord` |
 | `examples/notification.go` | 多通道通知（starter `notifications.Welcome`） | `NotifyDemo`（可改 `SendAsync`） |
 | `examples/queue_event.go` | 事件同步/队列桥、队列发布 | `EventDemo`、`EventQueueDemo`、`JobPublishDemo` |
 | `examples/cron.go` | 定时任务注册 | `CronDemo` |
 | `examples/storage_http.go` | 本地/对象存储、出站 HTTP 客户端 | `StorageDemo`、`HTTPGetDemo` |
 | `examples/captcha_ws.go` | 验证码生成、WebSocket 广播/定向推送 | `CaptchaDemo`、`WebSocketBroadcastDemo`、`WebSocketSendToUserDemo` |
 | `examples/validation.go` | validate tag 与 i18n 校验消息键说明 | `ValidateExample` |
-| `examples/database.go` | starter Post 模型 + Repository + 迁移后持久化 | `CreatePostDemo` |
+| `examples/database.go` | starter Post 模型 + Repository + 迁移后持久化 + cursor 分页 | `CreatePostDemo`、`ListPostsCursorDemo` |
 | `examples/mail_sms.go` | Mailer / SMS 直发（本地 log 驱动） | `SendMailDemo`、`SendSMSDemo` |
 | `examples/i18n.go` | 后台/非请求上下文翻译 | `TranslateDemo` |
+| `examples/utils.go` | 通用工具：字符串/切片/时间/数字/参数转换 | `UtilsDemo` |
 
 这些示例文件只用于演示 API 用法，不注册路由也不在启动时执行；复制到 `internal/services` 或 handler 中调用即可。
 
@@ -98,6 +99,19 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 注册约定：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 使用 `init` 注册，已在生成项目自动接线；业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
 
 ## 能力用法速查
+
+### 通用工具（util）
+
+`github.com/yekern/axon/util` 提供字符串、泛型切片、日期时间、数字与参数转换（零外部依赖），示例见 `examples/utils.go`：
+
+```go
+page := util.ToIntDefault("2", 1)               // query/form 参数转换
+tags := util.SplitAndTrim("api, web, ,go", ",") // ["api","web","go"]
+uniq := util.Unique(tags)
+names := util.Map(uniq, util.ToPascalCase)      // ["Api" "Web" "Go"]
+_ = util.FormatDateTime(time.Now())
+_ = util.FormatThousands(1234567)
+```
 
 ### 数据库（gorm + Repository）
 

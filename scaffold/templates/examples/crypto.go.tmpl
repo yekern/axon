@@ -22,3 +22,14 @@ func CryptDemo(app *axon.Application, plain string) (string, bool) {
 	dec, err := app.Cipher().Decrypt(enc)
 	return dec, err == nil
 }
+
+// HashPasswordDemo shows standalone bcrypt password hashing: unlike
+// CryptDemo, user-password hashing does not use app.key.
+func HashPasswordDemo(app *axon.Application, password string) (string, bool) {
+	_ = app // passwords do not require the application cipher/key
+	hash, err := crypt.HashPassword(password)
+	if err != nil {
+		return "", false
+	}
+	return hash, crypt.VerifyPassword(password, hash)
+}

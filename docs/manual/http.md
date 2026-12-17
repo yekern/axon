@@ -59,11 +59,13 @@ func registerAPI(r *router.Router) {
 ```go
 c.Success(data)
 c.Success(list, c.Paginate(page, pageSize, total)) // page>=1,size=20 默认,最大100
+c.SuccessCursor(list, c.CursorPaginate(limit, nextCursor, hasMore)) // 游标分页(limit 默认20/最大100;无下一页时自动清空 nextCursor)
+c.SuccessCursor(list, c.CursorPaginate(limit, nextCursor, hasMore, total)) // 仅在查询启用 IncludeTotal 时传 total
 c.Fail(http.ErrForbidden)
 c.FailWithData(http.ErrBadRequest, map[string]string{"field": "invalid"})
 ```
 
-统一信封:`{code, message, data?, pagination?, request_id?}`;`code=0` 成功。内置错误:
+统一信封:`{code, message, data?, pagination?, cursor?, request_id?}`;`code=0` 成功。`pagination` 用于 offset 分页;`cursor` 用于游标分页(`limit/next_cursor?/has_more/total?`),两者互斥。内置错误:
 
 | 变量 | code | HTTP | 含义 |
 |---|---|---|---|

@@ -55,7 +55,7 @@
 ├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /）
 ├── views/              # html/template 模板（home.html / prefs.html）
 ├── migrations/         # 版本化迁移（starter 00001_create_posts.sql + make migration）
-└── examples/           # 能力示例包（auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n；随 go build 编译）
+└── examples/           # 能力示例包（auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils；随 go build 编译）
 ```
 
 > `public/` 提交进 git（静态资源、验证文件），`storage/` 是运行时数据（git 忽略）——两者生命周期不同，故不合并。
@@ -72,7 +72,7 @@
 - **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`EventServiceProvider.Register` 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
 - **Policy**：`internal/policies` 被 `app/providers.go` blank import；`make policy` 生成文件在 `init` 调用 `auth.RegisterPolicy` 自动生效。
 - **定时任务**：`internal/tasks` 注册表由 `CronServiceProvider.Register` 在 bootstrap 时 `Apply(app.Cron())`；`serve` 启动调度器，`make task` 生成文件通过 `init` 自动注册。
-- **能力示例包**：`examples/*.go` 按能力提供可编译的函数级示例(auth JWT/Policy、cache+lock、crypt+GORM Encrypted、notification、queue/event、cron、storage/httpclient、captcha/websocket、validation、database、mail_sms、i18n)；不注册路由、不影响启动,随 `go build ./...` 编译校验,并与 `internal/notifications/welcome.go` starter 配套；完整配置/用法见仓库 `docs/manual/README.md`(按能力拆分多篇文档;生成项目 README 列出对应文件)。
+- **能力示例包**：`examples/*.go` 按能力提供可编译的函数级示例(auth JWT/Policy、cache+lock、crypt+GORM Encrypted、notification、queue/event、cron、storage/httpclient、captcha/websocket、validation、database、mail_sms、i18n、utils)；不注册路由、不影响启动,随 `go build ./...` 编译校验,并与 `internal/notifications/welcome.go` starter 配套；完整配置/用法见仓库 `docs/manual/README.md`(按能力拆分多篇文档;生成项目 README 列出对应文件)。
 
 **异步 worker（queue / event bridge / notification）**：
 
@@ -87,7 +87,7 @@
 
 > 本文中的 `make <kind>` 均指在生成项目根目录执行 `axon make <kind>`；`axon` CLI 需已构建并在 PATH 中（`go build -o axon ./cmd`）。
 
-在生成的项目目录内运行（`axon new` 之后），按约定生成单个文件，复用 `new` 的模板引擎与命名转换（lancet `strutil`）：
+在生成的项目目录内运行（`axon new` 之后），按约定生成单个文件，复用 `new` 的模板引擎与命名转换（`util.ToSnakeCase`/`util.ToPascalCase`）：
 
 | 命令 | 生成文件 | 说明 |
 |---|---|---|
@@ -123,7 +123,7 @@
 | 编号 | 问题 | 结论 |
 |---|---|---|
 | Q-1 | 模块定位 | 脚手架生成器（框架库 + `axon new` 模板生成） |
-| Q-21 | make 命令 | 文件生成 18 类：model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder，复用 `new` 模板引擎 + lancet 命名转换 |
+| Q-21 | make 命令 | 文件生成 18 类：model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder，复用 `new` 模板引擎 + `util` 命名转换 |
 | Q-22 | 路由组织 | 生成项目使用独立 `app/routes` 包（`routes.go` + `web.go` + `api.go`），`app/providers.go` 只做装配；starter 带 web/api handler 与 service 示例 |
 | Q-23 | provider 组织 | 模板按领域拆 `provider_*.go`（App/Route/Event/Cron），根 `providers.go` 用 `providerList(...)` 显式聚合；核心装配仍在框架 `bootstrap`（kernel），不新增容器/两阶段。`make provider <Name>` 生成 `ServiceProvider` 骨架，加入 `providerList(...)` 即生效 |
 | Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter，`make command` 生成 `app/console/<name>.go`；业务命令注册后自动 `defer shutdownBooted()`，返回与报错路径都清理单例资源 |
@@ -156,5 +156,5 @@
 | Worker starter | `go run . worker` 启动后 SIGTERM | 日志 `worker started: jobs=[...]`；退出码 0；无 panic |
 | make 全量 | 生成 `model/repository/handler/test/service/request/event/listener/job/notification/policy/task/provider/command/middleware/migration/factory/seeder` 后 `go mod tidy && go build ./... && go test ./...` | 全部生成物编译/测试通过；`repository` 引用 `models.<Name>`；`test` 基于 `testutil` 断言 200/0 |
 | 配置与 README | 检查生成 `config.toml` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]` 等段；README 含 quickstart、make 表与能力示例 |
-| 能力示例包 | 生成项目 `examples/*.go` + `internal/notifications/welcome.go` 后 `go build ./...` | 示例全部编译通过;README 示例对照表列出 auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n;字段与 APP 名正确渲染 |
-| 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 按能力拆分 28 篇;每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |
+| 能力示例包 | 生成项目 `examples/*.go` + `internal/notifications/welcome.go` 后 `go build ./...` | 示例全部编译通过;README 示例对照表列出 auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils;字段与 APP 名正确渲染 |
+| 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 全局入门 3 篇 + 能力文档 28 篇(共 32 篇);每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |

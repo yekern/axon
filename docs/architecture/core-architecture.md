@@ -220,7 +220,7 @@ func (r *Router) mountContext() gin.HandlerFunc {
 
 | 方法 | 文件 | 归属任务 | 依赖 |
 |---|---|---|---|
-| `Success/Fail/FailWithData/Paginate` | `router/context_response.go` | T6 | http |
+| `Success/SuccessCursor/Fail/FailWithData/Paginate/CursorPaginate` | `router/context_response.go` | T6 | http |
 | `T/Lang` | `router/context_i18n.go` | T17 | i18n（读 KV `i18n` + 语言） |
 | `BindAndValidate` | `router/context_validate.go` | T24 | validate |
 | `Session` | `router/context_session.go` | T25 | session |
@@ -338,14 +338,22 @@ type Response struct {
     Code       int         `json:"code"`                  // 业务错误码（0=成功）
     Message    string      `json:"message"`
     Data       any         `json:"data,omitempty"`
-    Pagination *Pagination `json:"pagination,omitempty"`  // 分页信封（列表接口）
-    ReqID      string      `json:"request_id,omitempty"`
+    Pagination *Pagination       `json:"pagination,omitempty"` // offset 分页信封
+    Cursor     *CursorPagination `json:"cursor,omitempty"`     // keyset 分页信封
+    ReqID      string            `json:"request_id,omitempty"`
 }
 
 type Pagination struct {
     Total    int64 `json:"total"`
     Page     int   `json:"page"`
     PageSize int   `json:"page_size"`
+}
+
+type CursorPagination struct {
+    Limit      int    `json:"limit"`
+    NextCursor string `json:"next_cursor,omitempty"`
+    HasMore    bool   `json:"has_more"`
+    Total      *int64 `json:"total,omitempty"` // 仅在查询启用 IncludeTotal 时存在
 }
 
 // http/errors.go
@@ -375,9 +383,9 @@ var (
 
 ### 5.1 分页
 
-- 请求 query：`page`（默认 1）、`page_size`（默认 20，上限 100，超限截断）。
-- 响应：`{code:0, data:[...], pagination:{total,page,page_size}}`。
-- `Context.Paginate(page, pageSize int, total int64)` 生成分页信封（`router/context_response.go`，T6）。
+- **offset/page 模式**：请求 query `page`（默认 1）、`page_size`（默认 20，上限 100，超限截断）；响应 `{code:0, data:[...], pagination:{total,page,page_size}}`；`Context.Paginate(page, pageSize int, total int64)` 生成信封。`Repository.List` 同步限制 `PageSize <= 100`。
+- **cursor/keyset 模式**：请求 query `limit`（默认 20，上限 100）、`cursor`（上一页 `next_cursor`）；响应 `{code:0, data:[...], cursor:{limit,next_cursor?,has_more,total?}}`；`Context.CursorPaginate(limit, nextCursor, hasMore, total...)` + `Context.SuccessCursor(data, cursor)`。下一页存在时返回不透明 `next_cursor`；`has_more=false` 时清空 `next_cursor`；`total` 仅在调用方传值时出现（对应 `Repository.ListCursor(IncludeTotal:true)`）。
+- 两种模式互斥使用；游标分页保证同一排序下不重复/不跳过，排序字段需非空且分页期间稳定，过滤条件与排序必须保持不变。
 
 ### 5.2 序列化约定
 

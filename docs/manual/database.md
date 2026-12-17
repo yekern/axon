@@ -91,14 +91,28 @@ err = repo.Delete(ctx, post)       // 软删
 err = repo.Restore(ctx, post.ID)   // 恢复软删
 err = repo.ForceDelete(ctx, post.ID) // 物理删除(参数绑定)
 
-// 分页/排序/过滤
+// offset/page 分页（管理后台/需要 total）
 // Where/Like 的键、Order 的排序项、Preload 的关联名必须为合法标识符
 // （列名/table.column/关联路径 + ASC|DESC）；原始 SQL 表达式会被拒绝，需走 repo.DB()
+// Page 默认 1，PageSize 默认 20、上限 100（超限截断）；每次都会执行 COUNT 取 Total。
 res, err := repo.List(ctx, database.Query{
     Page: 1, PageSize: 20, Order: "id DESC, created_at DESC",
     Where: map[string]any{"status": "published"},
     Like:  map[string]string{"title": "H"},
 })
+
+// cursor/keyset 分页（信息流/大表；无 Offset 漂移、默认不执行 COUNT）
+// Order 支持列 + ASC/DESC；缺少主键时自动追加主键作为 tie-breaker（方向跟随最后一项）。
+// 排序字段需非 NULL 且分页期间保持稳定；Where/Like/Order 必须与上一页一致。
+cursorRes, err := repo.ListCursor(ctx, database.CursorQuery{
+    Limit:        20,                 // 默认 20，上限 100
+    Cursor:       "",                 // 首页传空；下一页传上一页的 NextCursor
+    Order:        "created_at DESC",  // 自动变为 created_at DESC, id DESC
+    Where:        map[string]any{"status": "published"},
+    IncludeTotal: false,              // true 时额外 COUNT 并填充 Total *int64
+})
+// cursorRes.Items / cursorRes.HasMore / cursorRes.NextCursor / cursorRes.Total(nil 或 *int64)
+// 需要 limit/offset 的裸 GORM 复杂查询仍可用 repo.DB().Offset(...).Limit(...).Find(&rows)
 
 // 事务:ctx 透传给嵌套 Repository 调用会自动复用同一事务
 err = repo.Transaction(ctx, func(txCtx context.Context) error {

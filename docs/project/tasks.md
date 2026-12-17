@@ -130,10 +130,10 @@
 
 ### T9 脚手架生成器（new）
 
-- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、完整注释 `config.toml`、`.env.example`、`README.md`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api/ws）+ `app/console/`（hello/token/worker）、`internal/`（models/repositories/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`（starter `00001_create_posts.sql`）、`views/`、`examples/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` + `views/prefs.html`（session/cookie/CSRF 表单），路由 `/`、`/prefs`、`/api/ping`、`/api/me`、`/api/echo`、`/ws`；starter 数据库链路 Post/Repository/Factory/Seeder；`token:issue` 演示 JWT 签发，`/api/me` 需 `.Auth()`；`new` 无参列模板。
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、完整注释 `config.toml`、`.env.example`、`README.md`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api/ws）+ `app/console/`（hello/token/worker）、`internal/`（models/repositories/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`（starter `00001_create_posts.sql`）、`views/`、`examples/`）；`go.mod` 带框架 + gofakeit 依赖（通用工具由框架内置 `util` 提供，不引入 lancet）；starter 视图 `views/home.html` + `views/prefs.html`（session/cookie/CSRF 表单），路由 `/`、`/prefs`、`/api/ping`、`/api/me`、`/api/echo`、`/ws`；starter 数据库链路 Post/Repository/Factory/Seeder；`token:issue` 演示 JWT 签发，`/api/me` 需 `.Auth()`；`new` 无参列模板。
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
-- **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
+- **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 gofakeit（不含 lancet）
 - **状态**：已实现
 
 ### T9b make 命令（文件生成）
@@ -188,10 +188,10 @@
 
 ### T16 加解密
 
-- **行为**：`Cipher` AES-256-GCM/HMAC/Hash/`RandomBytes`/`VerifyHash` + 密钥版本前缀 `v<N>:` + `AXON_APP_PREVIOUS_KEY` 临时轮换 + 缺 `app.key` 启动失败 + gorm `Encrypted` 落库（固定 argon2id）；assemble 装配 + `crypt.SetDefault` 桥接。
+- **行为**：`Cipher` AES-256-GCM/HMAC/`RandomBytes` + 密钥版本前缀 `v<N>:` + `AXON_APP_PREVIOUS_KEY` 临时轮换 + 缺 `app.key` 启动失败 + gorm `Encrypted` 落库；用户密码哈希独立使用 bcrypt 封装 `crypt.HashPassword`/`VerifyPassword`（不依赖 `app.key`）；assemble 装配 + `crypt.SetDefault` 桥接。
 - **文件**：`crypt/{cipher.go,encrypted.go}`、`app_crypt.go`、`bootstrap/bootstrap.go`（追加）、scaffold 模板（生成 `app.key`）
 - **依赖**：T3
-- **验收线**：`go test ./crypt -run 'TestCipher|TestEncrypted|TestHash|TestVerifyHash|TestRandom|TestRotation|TestMissingKey'` 全绿；gorm 模型 `Encrypted` 字段落库为密文、读出为明文；旧版本前缀密文可回读
+- **验收线**：`go test ./crypt -run 'TestCipher|TestEncrypted|TestHashPassword|TestVerifyPassword|TestRandom|TestRotation|TestMissingKey'` 全绿；gorm 模型 `Encrypted` 字段落库为密文、读出为明文；旧版本前缀密文可回读
 - **状态**：已实现
 
 ### T17 本地化

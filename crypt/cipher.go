@@ -1,6 +1,7 @@
-// Package crypt provides an app-key driven cipher: AES-256-GCM encryption,
-// HMAC-SHA256 signing, fixed argon2id password hashing, and crypto/rand tokens
-// — crypt.md.
+// Package crypt provides an app-key driven cipher (AES-256-GCM encryption,
+// HMAC-SHA256 signing, crypto/rand tokens) plus standalone bcrypt password
+// hashing (HashPassword/VerifyPassword) that does not depend on app.key —
+// crypt.md.
 package crypt
 
 import (
@@ -9,15 +10,12 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
-
-	"golang.org/x/crypto/argon2"
 )
 
 // Cipher encrypts/decrypts with a 32-byte app key. An optional previous key
@@ -148,48 +146,6 @@ func (c *Cipher) HMAC(data string) string {
 	mac := hmac.New(sha256.New, c.key)
 	mac.Write([]byte(data))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
-}
-
-// Hash returns an argon2id password hash (PHC-style) with fixed parameters
-// (t=3, m=64MiB, p=4). The algorithm is not configurable (crypt.md §2).
-func (c *Cipher) Hash(plain string) (string, error) {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	hash := argon2.IDKey([]byte(plain), salt, 3, 64*1024, 4, 32)
-	return fmt.Sprintf("argon2id$m=%d,t=%d,p=%d$%s$%s",
-		64*1024, 3, 4,
-		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(hash)), nil
-}
-
-// VerifyHash reports whether plain matches a Hash output (constant-time).
-func (c *Cipher) VerifyHash(plain, hash string) bool {
-	parts := strings.Split(hash, "$")
-	if len(parts) != 4 || parts[0] != "argon2id" {
-		return false
-	}
-	var m, t, p uint32
-	if _, err := fmt.Sscanf(parts[1], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
-		return false
-	}
-	salt, err := base64.RawStdEncoding.DecodeString(parts[2])
-	if err != nil {
-		return false
-	}
-	expected, err := base64.RawStdEncoding.DecodeString(parts[3])
-	if err != nil || len(expected) == 0 || len(salt) == 0 {
-		return false
-	}
-	// Reject malformed/absurd parameters before argon2 allocates or panics.
-	// Tight caps keep a corrupted/untrusted hash from forcing gigabytes of
-	// allocation or minutes of CPU work.
-	if t == 0 || t > 10 || m == 0 || m > 256*1024 || p == 0 || p > 16 {
-		return false
-	}
-	actual := argon2.IDKey([]byte(plain), salt, t, m, uint8(p), uint32(len(expected)))
-	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
 // Random returns n random bytes base64url-encoded (tokens/ids). It does not

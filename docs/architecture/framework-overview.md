@@ -45,10 +45,10 @@
 | 文件存储 | 自有 `Storage` 接口 + 多驱动 | 本地 / S3 / OSS / COS / OBS / Kodo |
 | 消息队列 | 自有 `Queue` 接口 + 多驱动 | Redis Streams / RocketMQ / RabbitMQ / NSQ |
 | 事件系统 | 自研 `Dispatcher` | 进程内事件 + 队列桥接 |
-| 加解密 | `golang.org/x/crypto`（AES-GCM/argon2） | 应用密钥 + 敏感字段加密 |
+| 加解密 | `golang.org/x/crypto`（AES-GCM/bcrypt） | 应用密钥 + 敏感字段加密 + 密码哈希（独立于 app.key） |
 | 本地化 | `github.com/nicksnyder/go-i18n/v2` | 多语言消息 |
 | 定时任务 | `github.com/robfig/cron/v3` | cron 调度 + 分布式锁 |
-| 通用工具 | `github.com/duke-git/lancet/v2` | 700+ 通用函数（直接引用，不封装） |
+| 通用工具 | 自有 `util` 包（仅标准库） | 字符串/切片/日期/数字/参数转换，零外部依赖 |
 | 数据填充 | `github.com/brianvoe/gofakeit/v7` | 测试假数据（直接引用，不封装） |
 | 雪花 ID | `github.com/bwmarrin/snowflake` | 分布式主键（`database.Model` 默认 ID） |
 | HTTP 客户端 | `github.com/go-resty/resty/v2` | 出站 HTTP（默认超时/重试/日志/request-id） |
@@ -93,16 +93,20 @@
 | 会话 + CSRF | [session.md](session.md) | Q-19 / Q-20 |
 | 定时任务 | [cron.md](cron.md) | Q-13 |
 | WebSocket | [websocket.md](websocket.md) | Q-4 |
-| 通用工具（lancet） | 本节 §5 | Q-14 |
+| 通用工具（util） | [utils.md](utils.md) | Q-14 |
 | 工厂 + 数据填充（factory/faker/seeder） | [factory.md](factory.md) | Q-22 |
 
-## 5. 通用工具（lancet）
+## 5. 通用工具（util）
 
-引入 `github.com/duke-git/lancet/v2`（700+ 泛型函数：`slice`/`strutil`/`maputil`/`datetime`/`random`/`validator`/`formatter`/`fileutil`/`convertor`/`tuple`/`concurrency`/`datastructure`…），**直接引用、不封装**：
+框架内置 `github.com/yekern/axon/util`（**仅标准库、零外部依赖**），提供 Web 项目高频的纯函数工具，详见 [utils.md](utils.md)：
 
-- 业务代码 `import "github.com/duke-git/lancet/v2/strutil"` 即用；`axon new` 生成的 `go.mod` 直接带该依赖（归入 T9）；
-- 框架自身只在 `support/` 放框架专属工具（耦合 logger/context、lancet 没有的），不做薄 re-export——纯函数无状态无生命周期，再包一层等于白维护 API 面；
-- 边界：`cryptor` 不替代 [crypt.md](crypt.md)（缺 app.key 驱动与 gorm `Encrypted`）；`retry` 不替代 [queue.md](queue.md) 队列重试（缺 ack/死信语义）；`concurrency` 不替代 [event.md](event.md) worker pool（缺 panic 恢复中间件）。
+- **类型转换**（`convert.go`）：`ToString`/`ToInt`/`ToInt64`/`ToUint`/`ToUint64`/`ToFloat64`/`ToBool` 及 `ToIntDefault`/`ToInt64Default`/`ToFloat64Default`/`ToBoolDefault`，适合 query/form/JSON 参数；带溢出/非法值检查。
+- **字符串**（`string.go`）：`IsBlank`/`Default`/`Truncate`/`SplitAndTrim`/`JoinNonEmpty`/`HasAnyPrefix`/`HasAnySuffix`/`ContainsAny`/`ReverseString`/`ToSnakeCase`/`ToPascalCase`/`ToCamelCase`/`ToKebabCase`。
+- **切片**（`slice.go`）：泛型 `Contains`/`IndexOf`/`Unique`/`Filter`/`Map`/`Reduce`/`Reverse`/`Chunk`/`Concat`/`Difference`/`Intersection`/`Any`/`All`/`Find`。
+- **日期时间**（`datetime.go`）：`FormatDate`/`FormatDateTime`/`Format`/`ParseDate`/`ParseDateTime`/`ParseLayout`/`StartOfDay`/`EndOfDay`/`StartOfMonth`/`EndOfMonth`/`IsSameDay`/`DaysBetween`/`AddDays`/Unix 秒毫秒互转。
+- **数字**（`number.go`）：泛型 `Clamp`/`Round`/`Floor`/`Ceil`/`FormatFloat`/`FormatThousands`/`Divide`。
+
+边界：`support/` 只放跨包共享值类型/context key；`util` 不替代 [crypt.md](crypt.md)（app.key/HMAC/哈希/GORM `Encrypted`）、[queue.md](queue.md) 的重试/死信语义或 [event.md](event.md) worker pool（panic 恢复）。生成项目 `go.mod` 不再引入 lancet；`examples/utils.go` 展示用法，脚手架命名转换复用 `util.ToSnakeCase`/`util.ToPascalCase`。
 
 ## 6. 配置契约
 
@@ -564,10 +568,10 @@ trust_proxy = true
 | Q-8 | 日志 | 统一 `logger` 包：业务/gorm/gin 三处同出口，按日 + 按大小轮转 | [logger.md](logger.md) |
 | Q-9 | 消息队列 | 自建 `Queue` 接口 + 4 驱动，统一重试与死信 | [queue.md](queue.md) |
 | Q-10 | 事件系统 | 自研进程内 `Dispatcher`（worker pool + panic 恢复 + 队列桥接） | [event.md](event.md) |
-| Q-11 | 加解密 | `app.key` + AES-256-GCM + 固定 argon2id + gorm `Encrypted` | [crypt.md](crypt.md) |
+| Q-11 | 加解密 | `app.key` + AES-256-GCM + bcrypt 密码哈希(独立于 app.key) + gorm `Encrypted` | [crypt.md](crypt.md) |
 | Q-12 | 本地化 | go-i18n/v2 + TOML 消息文件，错误码映射本地化 | [i18n.md](i18n.md) |
 | Q-13 | 定时任务 | robfig/cron/v3 + Redis 分布式锁防重复执行 | [cron.md](cron.md) |
-| Q-14 | 通用工具 | 引入 lancet/v2 直接引用不封装 | 本节 §5 |
+| Q-14 | 通用工具 | 自研 `util` 包（仅标准库），移除 lancet 依赖 | 本节 §5、[utils.md](utils.md) |
 | Q-15 | 验证码 | 双模式 image + behavior，存储复用框架 cache | [captcha.md](captcha.md) |
 | Q-16 | 短信 | `Sender` 接口 + 驱动接口注入（阿里/腾讯/华为/log） | [sms.md](sms.md) |
 | Q-17 | 邮件 | `Mailer` 接口 + 驱动接口注入（SMTP/阿里/腾讯/SendCloud/log） | [mail.md](mail.md) |
@@ -615,7 +619,7 @@ axon/
 │   ├── router.go             # Router + buildChain + Routes() + 鉴权钩子
 │   ├── route.go              # Route / HandlerFunc / MiddlewareFunc / AuthMode
 │   ├── context.go            # Context 核心（KV + 输入 getter + Identity）
-│   ├── context_response.go   # c.Success/Fail/FailWithData/Paginate（T6）
+│   ├── context_response.go   # c.Success/Fail/FailWithData/Paginate/SuccessCursor/CursorPaginate（T6）
 │   ├── context_i18n.go       # c.T/Lang（T17）
 │   ├── context_validate.go   # c.BindAndValidate（T24）
 │   ├── context_session.go    # c.Session（T25）
@@ -746,6 +750,12 @@ axon/
 │   ├── request.go
 │   ├── response.go
 │   └── db.go
+├── util/                     # 通用工具（仅标准库）：字符串/切片/日期/数字/类型转换
+│   ├── convert.go
+│   ├── string.go
+│   ├── slice.go
+│   ├── datetime.go
+│   └── number.go
 └── support/                  # 共享值类型（Identity + context key 常量），零依赖
     ├── identity.go
     └── keys.go

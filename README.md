@@ -3,7 +3,7 @@
 Go 单体应用框架（Laravel-for-Go 风格）：**扁平装配、开箱即用的能力 + 脚手架生成业务项目**。
 框架本身是 Go module `github.com/yekern/axon`；业务项目通过 `axon new` 生成，不复制框架代码，只 import 框架库。
 
-内置能力：HTTP 路由与统一响应、固定中间件链、JWT 多守卫鉴权/RBAC/Policy、Session/CSRF/Cookie、GORM Repository/迁移/工厂/填充、Redis/cache/分布式锁、队列（Redis/database/RocketMQ/RabbitMQ/NSQ/sync）、事件/异步 worker、通知、邮件、短信、文件存储（local/S3/OSS/COS/OBS/Kodo）、cron（多实例 leader 租约）、WebSocket、i18n、模板视图/Vite、验证码、表单校验、日志/追踪、配置与 CLI 脚手架。
+内置能力：HTTP 路由与统一响应、固定中间件链、JWT 多守卫鉴权/RBAC/Policy、Session/CSRF/Cookie、GORM Repository/迁移/工厂/填充、Redis/cache/分布式锁、队列（Redis/database/RocketMQ/RabbitMQ/NSQ/sync）、事件/异步 worker、通知、邮件、短信、文件存储（local/S3/OSS/COS/OBS/Kodo）、cron（多实例 leader 租约）、WebSocket、i18n、模板视图/Vite、验证码、表单校验、通用工具 `util`（字符串/切片/日期/数字/类型转换）、日志/追踪、配置与 CLI 脚手架。
 
 > 第一次使用请直接看 [docs/manual/getting-started.md](docs/manual/getting-started.md)；目录说明见 [docs/manual/project-structure.md](docs/manual/project-structure.md)；完整配置说明见 [docs/manual/configuration.md](docs/manual/configuration.md)。能力级文档索引在 [docs/manual/README.md](docs/manual/README.md)。
 
@@ -149,7 +149,7 @@ demo/
 | [docs/manual/getting-started.md](docs/manual/getting-started.md) | 安装、创建项目、启动步骤、验证、常见问题 |
 | [docs/manual/project-structure.md](docs/manual/project-structure.md) | 生成项目目录结构、请求链路、ServiceProvider、扩展位置 |
 | [docs/manual/configuration.md](docs/manual/configuration.md) | 全局配置加载、全配置段说明、生产校验、多实例清单 |
-| [docs/manual/README.md](docs/manual/README.md) | 能力使用手册索引（27 篇：路由/鉴权/队列/cron/存储…） |
+| [docs/manual/README.md](docs/manual/README.md) | 能力使用手册索引（28 篇：路由/鉴权/队列/cron/存储/通用工具…） |
 | [docs/architecture/framework-overview.md](docs/architecture/framework-overview.md) | 框架总体设计与配置总契约 |
 | [docs/architecture/core-architecture.md](docs/architecture/core-architecture.md) | 组合根、扁平装配、bootstrap、路由/响应/权限、CLI |
 | [docs/architecture/scaffold.md](docs/architecture/scaffold.md) | `axon new` / `make` 与生成项目模板 |

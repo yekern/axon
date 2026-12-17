@@ -19,6 +19,13 @@ func (c *Context) Success(data any, pagination ...*http.Pagination) {
 	c.JSON(nethttp.StatusOK, resp)
 }
 
+// SuccessCursor writes a 200 envelope with the cursor-pagination envelope.
+func (c *Context) SuccessCursor(data any, cursor *http.CursorPagination) {
+	resp := http.OK(data, c.RequestID())
+	resp.Cursor = cursor
+	c.JSON(nethttp.StatusOK, resp)
+}
+
 // Fail writes the error envelope with the mapped HTTP status (core §5).
 func (c *Context) Fail(err *http.Error) {
 	c.FailWithData(err, nil)
@@ -58,4 +65,25 @@ func (c *Context) Paginate(page, pageSize int, total int64) *http.Pagination {
 		pageSize = 100
 	}
 	return &http.Pagination{Total: total, Page: page, PageSize: pageSize}
+}
+
+// CursorPaginate builds a cursor pagination envelope. Limit defaults to 20 and
+// is capped at 100; when hasMore is false NextCursor is cleared. Pass total
+// only when the repository query used IncludeTotal.
+func (c *Context) CursorPaginate(limit int, nextCursor string, hasMore bool, total ...int64) *http.CursorPagination {
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if !hasMore {
+		nextCursor = ""
+	}
+	p := &http.CursorPagination{Limit: limit, NextCursor: nextCursor, HasMore: hasMore}
+	if len(total) > 0 {
+		t := total[0]
+		p.Total = &t
+	}
+	return p
 }
