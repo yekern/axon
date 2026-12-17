@@ -196,3 +196,100 @@ func TestBootstrapSetCachePropagatesToBuiltComponents(t *testing.T) {
 		t.Fatal("session did not write to overridden cache")
 	}
 }
+
+func TestBootstrapRejectsRawProtectedRoute(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/raw-admin", func(c *router.Context) { c.Success("leak") }).Auth().Raw()
+			return nil
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "raw route") {
+		t.Fatalf("Bootstrap error = %v, want raw route contract error", err)
+	}
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapResourceUpdateBuildsAtStartup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().Resource("/photos", router.ResourceController{
+				Update: func(c *router.Context) { c.String(http.StatusOK, "update:"+c.Param("id")) },
+			}).NoCSRF()
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap Resource: %v", err)
+	}
+	defer app.Close()
+	names := map[string]string{}
+	for _, rt := range app.Router().Routes() {
+		if rt.Path == "/photos/:id" && (rt.Method == http.MethodPut || rt.Method == http.MethodPatch) {
+			names[rt.Method] = rt.Name
+		}
+	}
+	if names[http.MethodPut] != "photos.update" || names[http.MethodPatch] != "photos.patch" {
+		t.Fatalf("resource update names = %v, want PUT photos.update / PATCH photos.patch", names)
+	}
+	h := app.Router().Handler()
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, "/photos/42", nil))
+		if w.Code != http.StatusOK || w.Body.String() != "update:42" {
+			t.Fatalf("%s /photos/42 = %d %q", method, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestBootstrapRejectsGinRouteConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/users/:id", func(c *router.Context) { c.Status(http.StatusOK) })
+			a.Router().GET("/users/:name", func(c *router.Context) { c.Status(http.StatusOK) })
+			return nil
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "build routes") {
+		t.Fatalf("Bootstrap error = %v, want gin route conflict error", err)
+	}
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapEarlyHandlerDoesNotLoseFinalizedRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	var early http.Handler
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			early = a.Router().Handler() // must not freeze the route set here
+			a.Router().GET("/late", func(c *router.Context) { c.String(http.StatusOK, "late") })
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer app.Close()
+	for _, path := range []string{"/late", "/healthz"} {
+		w := httptest.NewRecorder()
+		early.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("early Handler GET %s = %d %s, want 200", path, w.Code, w.Body.String())
+		}
+	}
+}

@@ -54,3 +54,78 @@ func TestToAbsoluteHonorsRequestURLScheme(t *testing.T) {
 		t.Fatalf("ToAbsolute = %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestBuildRejectsRawWithSecurityMetadata(t *testing.T) {
+	mw := func(c *Context) { c.Next() }
+	cases := []struct {
+		name  string
+		build func(*Router)
+	}{
+		{
+			name: "auth",
+			build: func(r *Router) {
+				r.GET("/raw", func(c *Context) { c.Status(200) }).Auth().Raw()
+			},
+		},
+		{
+			name: "guard",
+			build: func(r *Router) {
+				r.GET("/raw", func(c *Context) { c.Status(200) }).Guard("admin").Raw()
+			},
+		},
+		{
+			name: "perm",
+			build: func(r *Router) {
+				r.GET("/raw", func(c *Context) { c.Status(200) }).Perm("admin:read").Raw()
+			},
+		},
+		{
+			name: "middleware",
+			build: func(r *Router) {
+				r.GET("/raw", func(c *Context) { c.Status(200) }).Middleware(mw).Raw()
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRouter(t)
+			r.SetAuthFactories(
+				func(AuthMode, string) MiddlewareFunc { return func(c *Context) { c.Next() } },
+				func([]string) MiddlewareFunc { return func(c *Context) { c.Next() } },
+			)
+			tc.build(r)
+			if err := r.Build(); err == nil || !strings.Contains(err.Error(), "raw route") {
+				t.Fatalf("Build error = %v, want raw route contract error", err)
+			}
+		})
+	}
+}
+
+func TestBuildConvertsGinConflictToError(t *testing.T) {
+	r := newTestRouter(t)
+	r.GET("/users/:id", func(c *Context) { c.Status(200) })
+	r.GET("/users/:name", func(c *Context) { c.Status(200) })
+	if err := r.Build(); err == nil {
+		t.Fatal("expected Build error for conflicting route parameters")
+	}
+	// Build failure is cached and Handler responds 500 without panicking.
+	if err2 := r.Build(); err2 == nil {
+		t.Fatal("second Build should return cached error")
+	}
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/users/1", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("Handler after conflict = %d, want 500", w.Code)
+	}
+}
+
+func TestHandlerCallBeforeRoutesDoesNotFreezeBuild(t *testing.T) {
+	r := newTestRouter(t)
+	h := r.Handler() // must not materialize routes yet
+	r.GET("/late", func(c *Context) { c.String(http.StatusOK, "late") })
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/late", nil))
+	if w.Code != http.StatusOK || w.Body.String() != "late" {
+		t.Fatalf("early Handler did not see late route: %d %q", w.Code, w.Body.String())
+	}
+}

@@ -276,7 +276,9 @@ func (r *Router) Resource(path string, c ResourceController) *ResourceRoute // �
 func (r *Router) Fallback(h HandlerFunc)                                    // 未匹配路由（仅 GET/HEAD，404）
 ```
 
-- `Resource` 自动带 `.Name()`（`photos.index`/`photos.show`…）与 `:id` 参数（Update 同时注册 PUT/PATCH），返回 `*ResourceRoute` 可继续链式 `.Auth()/.Perm(...)/.Middleware(...)`。
+- `Resource` 自动带 `.Name()`（`photos.index`/`photos.show`…）与 `:id` 参数（Update 同时注册 PUT/PATCH：PUT 名为 `photos.update`，PATCH 名为 `photos.patch`，保证路由名唯一），返回 `*ResourceRoute` 可继续链式 `.Auth()/.Perm(...)/.Middleware(...)`。不同前缀同末段资源（如 `/api/users` 与 `/admin/users`）后注册者自动使用路径限定名（如 `admin.users.index`），避免路由名冲突。
+- **Raw 安全契约**：`Route.Raw()` 只允许无状态探针/特殊回调使用，不能同时声明 `.Auth()/.AuthOptional()/.Guard()/.Perm()` 或 route/group middleware；`Router.Build()`/Bootstrap 启动期会返回明确错误，禁止静默丢弃安全元数据。
+- **路由物化**：`Router.Build() error` 显式执行路由校验与 gin 注册（重复路由/名称、缺 auth/perm 工厂、Gin 路由树冲突均返回错误），Bootstrap 在 `finalizeRouter` 后调用并作为启动失败返回；`Handler()` 延迟到首次请求前物化路由，避免 Provider 提前获取 Handler 导致 finalizeRouter 追加的 health/auth/docs 路由丢失。构建失败的 Handler 返回 500 而不在请求期 panic。
 - 配合 `middleware.MethodOverride`（[middleware.md](middleware.md) §4，经 `Router.UseBeforeRouting` 在路由匹配前改写）让 HTML 表单能 PUT/PATCH/DELETE。
 - 路由参数绑模型见 [database.md](database.md) `FromRoute`。
 

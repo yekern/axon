@@ -251,15 +251,18 @@ func TestScope(t *testing.T) {
 	}
 }
 
-func TestBuildMissingFactoryPanics(t *testing.T) {
+func TestBuildMissingFactoryReturnsError(t *testing.T) {
 	r := newTestRouter(t)
 	r.GET("/x", func(c *Context) {}).Auth()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected panic for .Auth() without an auth factory")
-		}
-	}()
-	r.Handler() // Build → fail closed
+	if err := r.Build(); err == nil || !strings.Contains(err.Error(), "auth factory") {
+		t.Fatalf("Build error = %v, want missing auth factory", err)
+	}
+	// Handler must return a safe 500 instead of panicking when Build failed.
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("Handler after failed Build = %d, want 500", w.Code)
+	}
 }
 
 func TestBuildParamNameCollision(t *testing.T) {

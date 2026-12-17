@@ -514,7 +514,7 @@
 - **依赖**：T4、T8、T48
 - **验收线**：`go test ./router ./bootstrap` 全绿；`Raw+Auth/Perm/Guard/Middleware` 启动报错；`Resource{Update}` 在真实 Bootstrap 中可启动且 PUT/PATCH 均可用；`/users/:id` 与 `/users/:name` 路由冲突在 `Bootstrap` 返回错误而非 serve panic。
 - **回归测试**：`router` 新增 Raw 安全组合/资源命名/路由冲突测试；`bootstrap` 新增 Resource Update 集成启动测试、重复名和路径冲突启动错误测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T51 Session 懒创建与持久化边界（必须修复 · P1）
 

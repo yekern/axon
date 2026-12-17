@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -43,6 +44,10 @@ type Router struct {
 	pool          sync.Pool
 	buildMu       sync.Mutex
 	built         bool
+	buildErr      error
+	handlerOnce   sync.Once
+	handler       http.Handler
+	handlerErr    error
 }
 
 // NewRouter creates a Router over a bare gin engine (no default middleware;
@@ -139,12 +144,30 @@ func (r *Router) Routes() []RouteInfo {
 	return out
 }
 
-// Handler materializes routes (if needed) and returns the HTTP handler. When
-// pre-routing request rewriters are registered (e.g. MethodOverride), they run
-// before gin matches the route so they can rewrite the request method; bodies
-// read by them are bounded by SetMaxBodyBytes and panics are recovered.
+// Handler returns the HTTP handler for this router. Build is deferred until the
+// first request when callers obtain Handler before the final bootstrap route
+// set is complete, so an early Handler() call cannot freeze routes added by
+// finalizeRouter. A failed Build is returned as a 500 response rather than
+// panicking in serve; Bootstrap still calls Build explicitly and returns the
+// error during startup.
 func (r *Router) Handler() http.Handler {
-	r.Build()
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.handlerOnce.Do(func() {
+			r.handlerErr = r.Build()
+			if r.handlerErr == nil {
+				r.handler = r.newHTTPHandler()
+			}
+		})
+		if r.handlerErr != nil {
+			logger.WithContext(req.Context()).Error("router: build failed", zap.Error(r.handlerErr))
+			writeRouterError(w, axonhttp.ErrInternal)
+			return
+		}
+		r.handler.ServeHTTP(w, req)
+	})
+}
+
+func (r *Router) newHTTPHandler() http.Handler {
 	engine := r.engine
 	pre := append([]func(*http.Request){}, r.beforeRouting...)
 	maxBody := r.maxBodyBytes
@@ -186,25 +209,75 @@ func writeRouterError(w http.ResponseWriter, err *axonhttp.Error) {
 	_ = json.NewEncoder(w).Encode(axonhttp.ErrorEnvelope(err, "", nil))
 }
 
-// Build registers every recorded route into the gin engine with its final
-// middleware/auth/permission chain. Idempotent and concurrency-safe; routes and
-// middleware must be registered before the first Build.
-func (r *Router) Build() {
+// Validate checks route metadata and middleware wiring without mutating the gin
+// engine. Build calls it before registering routes; Bootstrap uses it for an
+// early, error-returning startup check.
+func (r *Router) Validate() error {
+	r.buildMu.Lock()
+	defer r.buildMu.Unlock()
+	return r.validateLocked()
+}
+
+func (r *Router) validateLocked() error {
+	seenPath := make(map[string]bool, len(r.routes))
+	seenName := make(map[string]string, len(r.routes))
+	for _, rt := range r.routes {
+		if rt.raw && (rt.auth != AuthNone || rt.guard != "" || len(rt.permissions) > 0 || len(rt.middleware) > 0) {
+			return fmt.Errorf("router: raw route %s %s cannot declare auth, guard, permissions, or route middleware", rt.method, rt.path)
+		}
+		if rt.auth != AuthNone && r.authFactory == nil {
+			return fmt.Errorf("router: route %s %s requires auth but no auth factory is configured", rt.method, rt.path)
+		}
+		if len(rt.permissions) > 0 && r.permFactory == nil {
+			return fmt.Errorf("router: route %s %s requires permissions but no permission factory is configured", rt.method, rt.path)
+		}
+		key := rt.method + " " + rt.path
+		if seenPath[key] {
+			return fmt.Errorf("router: duplicate route %s %s", rt.method, rt.path)
+		}
+		seenPath[key] = true
+		if rt.name != "" {
+			if prev, ok := seenName[rt.name]; ok {
+				return fmt.Errorf("router: duplicate route name %q (%s and %s)", rt.name, prev, key)
+			}
+			seenName[rt.name] = key
+		}
+	}
+	return nil
+}
+
+// Build validates and registers every recorded route into the gin engine with
+// its final middleware/auth/permission chain. Idempotent and concurrency-safe;
+// routes and middleware must be registered before the first Build. The returned
+// error covers invalid route contracts, missing factories, duplicate routes,
+// and gin radix-tree conflicts; registration panics are converted to errors.
+func (r *Router) Build() error {
 	r.buildMu.Lock()
 	defer r.buildMu.Unlock()
 	if r.built {
-		return
+		return nil
 	}
-	// Fail fast when a protected route has no auth/permission factory wired —
-	// otherwise .Auth()/.Perm() routes would silently serve anonymously.
-	for _, rt := range r.routes {
-		if rt.auth != AuthNone && r.authFactory == nil {
-			panic("router: route has .Auth() but no auth factory (call SetAuthFactories)")
-		}
-		if len(rt.permissions) > 0 && r.permFactory == nil {
-			panic("router: route has .Perm() but no permission factory (call SetAuthFactories)")
-		}
+	if r.buildErr != nil {
+		return r.buildErr
 	}
+	if err := r.validateLocked(); err != nil {
+		r.buildErr = err
+		return err
+	}
+	if err := r.registerRoutesLocked(); err != nil {
+		r.buildErr = err
+		return err
+	}
+	r.built = true
+	return nil
+}
+
+func (r *Router) registerRoutesLocked() (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("router: build routes: %v", p)
+		}
+	}()
 	for _, rt := range r.routes {
 		if rt.raw {
 			r.engine.Handle(rt.method, rt.path, r.wrapRaw(rt.handler))
@@ -225,7 +298,7 @@ func (r *Router) Build() {
 	// CORS headers, request-id, access logs, recovery, and body limits apply to
 	// 404s and CORS preflights too.
 	r.engine.NoRoute(r.buildChain(Route{method: http.MethodGet, path: "<no-route>", handler: terminal})...)
-	r.built = true
+	return nil
 }
 
 // registerPreflightOptions auto-registers an OPTIONS(204) route for every path

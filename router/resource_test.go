@@ -56,8 +56,8 @@ func TestResource(t *testing.T) {
 			t.Errorf("missing route name %q", name)
 		}
 	}
-	if names["photos.update"] != 2 {
-		t.Errorf("photos.update count = %d, want 2 (PUT+PATCH)", names["photos.update"])
+	if names["photos.update"] != 1 || names["photos.patch"] != 1 {
+		t.Errorf("update/patch names = update:%d patch:%d, want 1/1", names["photos.update"], names["photos.patch"])
 	}
 	wantRoutes := []string{
 		"GET /photos",
@@ -106,6 +106,28 @@ func TestResource(t *testing.T) {
 	}
 	if partial[0].Method != http.MethodGet || partial[0].Path != "/api/users" || partial[0].Name != "users.index" {
 		t.Fatalf("partial route = %+v", partial[0])
+	}
+}
+
+func TestResourcePrefixNameCollision(t *testing.T) {
+	r := newTestRouter(t)
+	ok := func(c *Context) { c.String(http.StatusOK, c.Request.URL.Path) }
+	r.Resource("/api/users", ResourceController{Index: ok})
+	r.Resource("/admin/users", ResourceController{Index: ok})
+	names := map[string]bool{}
+	for _, rt := range r.Routes() {
+		names[rt.Name] = true
+	}
+	for _, want := range []string{"users.index", "admin.users.index"} {
+		if !names[want] {
+			t.Errorf("missing resource name %q in %v", want, names)
+		}
+	}
+	if w := doRequest(t, r, http.MethodGet, "/api/users"); w.Code != http.StatusOK || w.Body.String() != "/api/users" {
+		t.Fatalf("GET /api/users = %d %q", w.Code, w.Body.String())
+	}
+	if w := doRequest(t, r, http.MethodGet, "/admin/users"); w.Code != http.StatusOK || w.Body.String() != "/admin/users" {
+		t.Fatalf("GET /admin/users = %d %q", w.Code, w.Body.String())
 	}
 }
 

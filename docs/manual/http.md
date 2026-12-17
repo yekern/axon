@@ -51,8 +51,9 @@ func registerAPI(r *router.Router) {
 
 - `Group(path, mws...)`:分组前缀 + 组中间件;`r.Use(mws...)`:业务全局中间件(在框架固定链之后、组/路由中间件之前)。
 - 路由方法:`GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD`;链式元数据:`Auth()`、`AuthOptional()`、`Guard(name)`、`Perm(perms...)`、`Name(name)`、`Middleware(mws...)`、`NoCSRF()`、`Raw()`。
-- 资源路由:`r.Resource("/posts", router.ResourceController{Index,Show,Store,Update,Destroy,...})`;未匹配兜底:`r.Fallback(handler)`(GET/HEAD 404 自定义页)。
+- 资源路由:`r.Resource("/posts", router.ResourceController{Index,Show,Store,Update,Destroy,...})`;拒绝未设置 action;PUT/PATCH 的 Update 路由名分别为`posts.update`/`posts.patch`;同名末段的不同前缀资源自动使用路径限定名(如`admin.users.index`);未匹配兜底:`r.Fallback(handler)`(GET/HEAD 404 自定义页)。
 - 命名路由 URL:`c.URL().To("api.ping", nil)`;模板内 `{{url "api.ping"}}`。
+- `.Raw()` 仅用于健康探针/特殊回调;与 `.Auth()/.AuthOptional()/.Guard()/.Perm()` 或 route/group middleware 组合会在启动期报错,不会静默丢弃安全链。路由在 Bootstrap 最终阶段显式 `Build`,Gin 路由冲突/缺工厂/重复路由都会启动失败;`Handler()` 首次请求前延迟物化,提前获取不会冻结后续路由。
 
 ## 3. 响应信封与错误码
 
@@ -136,4 +137,4 @@ bootstrap 固定装配:
 
 - `c.Redirect` 为 gin 方法;`c.RedirectToRoute(name, params)` 按命名路由跳转。
 - 文件上传由 `c.FormFile`/`c.SaveUploadedFile` 等 gin 能力处理,再调用 `storage` 驱动持久化。
-- 不需要全局中间件(探针/特殊回调)才使用 `Route.Raw()`;业务路由一般不要使用。
+- 不需要全局中间件(探针/特殊回调)才使用 `Route.Raw()`;业务路由一般不要使用,且 Raw 路由禁止组合 Auth/Guard/Perm/route middleware。

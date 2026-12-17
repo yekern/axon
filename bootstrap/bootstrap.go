@@ -351,6 +351,12 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	if err := validateRoutes(app); err != nil {
 		return nil, err
 	}
+	// Materialize routes during bootstrap so invalid contracts (Raw+Auth,
+	// missing auth/perm factories) and gin radix-tree conflicts become startup
+	// errors instead of a panic on the first serve request.
+	if err := app.Router().Build(); err != nil {
+		return nil, fmt.Errorf("bootstrap: router: %w", err)
+	}
 
 	success = true
 	bootSucceeded = true
