@@ -85,17 +85,25 @@ func runReencrypt(ctx context.Context, out io.Writer, db *gorm.DB, cipher *crypt
 	defer reporter.Close()
 
 	var backupFile *os.File
+	tailRepaired := false
 	if strings.TrimSpace(opts.backupFile) != "" && !opts.dryRun {
-		backupFile, err = os.OpenFile(opts.backupFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		backupFile, err = os.OpenFile(opts.backupFile, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
 		if err != nil {
 			return fmt.Errorf("crypt:reencrypt: open backup file: %w", err)
 		}
 		defer backupFile.Close()
+		tailRepaired, err = repairReencryptJournalTail(backupFile)
+		if err != nil {
+			return fmt.Errorf("crypt:reencrypt: repair backup journal: %w", err)
+		}
 	}
 
 	mode := "reencrypt"
 	if opts.dryRun {
 		mode = "dry-run"
+	}
+	if tailRepaired {
+		fmt.Fprintf(reporter.out, "%s warning=repaired_incomplete_trailing_backup_journal\n", mode)
 	}
 	totalScanned, totalRows, totalCols, totalSkipped, totalFailures := 0, 0, 0, 0, 0
 	offset, batchNo := 0, 0

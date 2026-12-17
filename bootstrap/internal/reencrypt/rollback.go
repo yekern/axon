@@ -27,80 +27,9 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 	if err := guardReencryptProduction(opts); err != nil {
 		return err
 	}
-	f, err := os.Open(opts.rollbackFile)
+	entries, err := readRollbackJournal(opts.rollbackFile, out)
 	if err != nil {
-		return fmt.Errorf("crypt:reencrypt: open rollback file: %w", err)
-	}
-	defer f.Close()
-	var entries []reencryptJournalEntry
-	journalTable, journalIDColumn := "", ""
-	seenEntries := make(map[string]int)
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	line := 0
-	for scanner.Scan() {
-		line++
-		text := strings.TrimSpace(scanner.Text())
-		if text == "" {
-			continue
-		}
-		var entry reencryptJournalEntry
-		if err := json.Unmarshal([]byte(text), &entry); err != nil {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: %w", line, err)
-		}
-		if entry.Version != 1 || !reencryptTableIdent.MatchString(entry.Table) ||
-			!reencryptColumnIdent.MatchString(entry.IDColumn) || entry.ID == "" ||
-			len(entry.Old) == 0 || len(entry.New) == 0 {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: malformed journal entry", line)
-		}
-		for col := range entry.Old {
-			if !reencryptColumnIdent.MatchString(col) {
-				return fmt.Errorf("crypt:reencrypt: rollback line %d: invalid column %q", line, col)
-			}
-		}
-		for col := range entry.New {
-			if !reencryptColumnIdent.MatchString(col) {
-				return fmt.Errorf("crypt:reencrypt: rollback line %d: invalid column %q", line, col)
-			}
-		}
-		if journalTable == "" {
-			journalTable, journalIDColumn = entry.Table, entry.IDColumn
-		} else if entry.Table != journalTable || entry.IDColumn != journalIDColumn {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: table/id_column mismatch (%s.%s, expected %s.%s)",
-				line, entry.Table, entry.IDColumn, journalTable, journalIDColumn)
-		}
-		if len(entry.Old) != len(entry.New) {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: old/new column field mismatch", line)
-		}
-		for col := range entry.Old {
-			if _, ok := entry.New[col]; !ok {
-				return fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from new fields", line, col)
-			}
-		}
-		for col := range entry.New {
-			if _, ok := entry.Old[col]; !ok {
-				return fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from old fields", line, col)
-			}
-		}
-		canonical, err := json.Marshal(struct {
-			Old map[string]string `json:"old"`
-			New map[string]string `json:"new"`
-		}{Old: entry.Old, New: entry.New})
-		if err != nil {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: canonicalize entry: %w", line, err)
-		}
-		fingerprint := entry.Table + "\x00" + entry.IDColumn + "\x00" + entry.ID + "\x00" + string(canonical)
-		if firstLine, exists := seenEntries[fingerprint]; exists {
-			return fmt.Errorf("crypt:reencrypt: rollback line %d: duplicate journal entry (first seen line %d)", line, firstLine)
-		}
-		seenEntries[fingerprint] = line
-		entries = append(entries, entry)
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("crypt:reencrypt: read rollback file: %w", err)
-	}
-	if len(entries) == 0 {
-		return errors.New("crypt:reencrypt: rollback file contains no entries")
+		return err
 	}
 	if out == nil {
 		out = io.Discard
@@ -239,6 +168,109 @@ func runReencryptRollback(ctx context.Context, out io.Writer, db *gorm.DB, opts 
 	}
 	fmt.Fprintf(out, "%s summary restored_rows=%d skipped=%d failures=%d\n", mode, restored, skipped, failures)
 	return nil
+}
+
+func readRollbackJournal(path string, out io.Writer) ([]reencryptJournalEntry, error) {
+	if out == nil {
+		out = io.Discard
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("crypt:reencrypt: open rollback file: %w", err)
+	}
+	defer f.Close()
+	var entries []reencryptJournalEntry
+	journalTable, journalIDColumn := "", ""
+	seenEntries := make(map[string]int)
+	reader := bufio.NewReaderSize(f, 64*1024)
+	line := 0
+	ignoredTrailing := 0
+	for {
+		raw, readErr := reader.ReadString('\n')
+		if len(raw) == 0 && readErr == io.EOF {
+			break
+		}
+		line++
+		terminated := strings.HasSuffix(raw, "\n")
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			if readErr != nil && readErr != io.EOF {
+				return nil, fmt.Errorf("crypt:reencrypt: read rollback file: %w", readErr)
+			}
+			if readErr == io.EOF {
+				break
+			}
+			continue
+		}
+		if readErr != nil && readErr != io.EOF {
+			return nil, fmt.Errorf("crypt:reencrypt: read rollback file: %w", readErr)
+		}
+		var entry reencryptJournalEntry
+		if err := json.Unmarshal([]byte(text), &entry); err != nil {
+			if !terminated && readErr == io.EOF {
+				ignoredTrailing = line
+				break
+			}
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: %w", line, err)
+		}
+		if entry.Version != 1 || !reencryptTableIdent.MatchString(entry.Table) ||
+			!reencryptColumnIdent.MatchString(entry.IDColumn) || entry.ID == "" ||
+			len(entry.Old) == 0 || len(entry.New) == 0 {
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: malformed journal entry", line)
+		}
+		for col := range entry.Old {
+			if !reencryptColumnIdent.MatchString(col) {
+				return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: invalid column %q", line, col)
+			}
+		}
+		for col := range entry.New {
+			if !reencryptColumnIdent.MatchString(col) {
+				return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: invalid column %q", line, col)
+			}
+		}
+		if journalTable == "" {
+			journalTable, journalIDColumn = entry.Table, entry.IDColumn
+		} else if entry.Table != journalTable || entry.IDColumn != journalIDColumn {
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: table/id_column mismatch (%s.%s, expected %s.%s)",
+				line, entry.Table, entry.IDColumn, journalTable, journalIDColumn)
+		}
+		if len(entry.Old) != len(entry.New) {
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: old/new column field mismatch", line)
+		}
+		for col := range entry.Old {
+			if _, ok := entry.New[col]; !ok {
+				return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from new fields", line, col)
+			}
+		}
+		for col := range entry.New {
+			if _, ok := entry.Old[col]; !ok {
+				return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: column %q missing from old fields", line, col)
+			}
+		}
+		canonical, err := json.Marshal(struct {
+			Old map[string]string `json:"old"`
+			New map[string]string `json:"new"`
+		}{Old: entry.Old, New: entry.New})
+		if err != nil {
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: canonicalize entry: %w", line, err)
+		}
+		fingerprint := entry.Table + "\x00" + entry.IDColumn + "\x00" + entry.ID + "\x00" + string(canonical)
+		if firstLine, exists := seenEntries[fingerprint]; exists {
+			return nil, fmt.Errorf("crypt:reencrypt: rollback line %d: duplicate journal entry (first seen line %d)", line, firstLine)
+		}
+		seenEntries[fingerprint] = line
+		entries = append(entries, entry)
+		if readErr == io.EOF {
+			break
+		}
+	}
+	if ignoredTrailing > 0 {
+		fmt.Fprintf(out, "rollback warning: ignored incomplete trailing journal line %d\n", ignoredTrailing)
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("crypt:reencrypt: rollback file contains no entries")
+	}
+	return entries, nil
 }
 
 func sortStrings(s []string) {
