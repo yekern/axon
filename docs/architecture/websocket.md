@@ -47,6 +47,7 @@ bus_enabled = true
 allowed_origins = []   # 默认只允许同源/无 Origin；跨域需显式列出
 ```
 
+- **Redis bus 可靠性(T124)**:`NewRedisBus` 订阅在连接失败时返回错误并记录 degraded 日志,后台按退避重试重新订阅;pub/sub channel 关闭或连接错误后自动重建订阅,避免多实例广播静默停止;`Close` 取消重连/接收并有界等待,保持 `Bus` 公开接口和消息协议不变。
 ## 4. 决策
 
 | 编号 | 问题 | 结论 |
@@ -56,3 +57,4 @@ allowed_origins = []   # 默认只允许同源/无 Origin；跨域需显式列�
 ## 5. 任务
 
 - T7 WebSocket Manager + 升级入口
+- T124 Redis bus 订阅失败与断线重连可靠性:初始订阅错误上报、退避重连、channel 关闭恢复、Close 停止重连并有界返回。

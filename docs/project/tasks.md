@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123 已完成,T124-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T124 已完成,T125-T138 待实施。
 
 ### 任务分类总览
 
@@ -1460,7 +1460,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`websocket/bus.go`、`websocket/manager.go`、`websocket/websocket_test.go`、`websocket/review_regression_test.go`、新增 `websocket/bus_reconnect_test.go`、`docs/architecture/websocket.md`、`docs/manual/websocket.md`
 - **依赖**：T7
 - **验收线**：`go test ./websocket ./bootstrap -count=1` 与 `-race` 全绿；fake/miniredis 模拟订阅失败、channel 关闭、Redis 恢复后重订阅成功；双 Manager 跨实例广播回归通过；Close 后无重连 goroutine 残留。
-- **回归测试**：现有 pub/sub、频道隔离、Publish/Close 有界测试；订阅失败与重连；断线期间本地投递不受影响；Close 竞态与 goroutine 检查。**状态**:未开始
+- **回归测试**：现有 pub/sub、频道隔离、Publish/Close 有界测试；订阅失败与重连；断线期间本地投递不受影响；Close 竞态与 goroutine 检查。**状态**:已实现
 
 ### T125 `configcheck` 生产安全配置硬校验（必须修复 · P1）
 - **来源**：第二轮审查 C-03；第一轮 P1-03、P1-07。

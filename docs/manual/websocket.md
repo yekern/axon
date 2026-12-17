@@ -20,6 +20,7 @@ allowed_origins = []       # 默认只允许同源与无 Origin;跨域需显式�
 - `bus_enabled=true` 复用 `[redis]` 客户端做跨实例消息总线;单机/测试可设为 false。
 - 多实例部署需共享 Redis 才能跨实例 `SendToUser/SendToRoom/Broadcast`。
 - 不同应用共用 Redis 时频道默认按 `app.name`/`app.env` 隔离;也可在 `[ws] bus_channel` 显式指定。
+- Redis bus 初始订阅失败会返回错误并输出 degraded 日志,后台自动退避重连;pub/sub 断线或 channel 关闭后会自动重新订阅,`Close` 会停止重连并等待接收 goroutine 退出。
 
 ## 2. 注册 WS 路由
 
