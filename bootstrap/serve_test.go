@@ -14,15 +14,17 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/cli"
 	"github.com/yekern/axon/bootstrap/internal/routerwire"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 )
 
 func TestCloseApplicationRunsHooksOnce(t *testing.T) {
 	app := axon.NewApplication("serve-test", "0.0.0")
 	count := 0
 	app.OnClose(func() { count++ })
-	closeApplication(app)
-	closeApplication(app)
+	runtime.CloseApplication(app)
+	runtime.CloseApplication(app)
 	if count != 1 {
 		t.Fatalf("closeApplication hook runs = %d, want 1", count)
 	}
@@ -78,7 +80,7 @@ port = %d
 	}
 	gin.SetMode(gin.TestMode)
 
-	go func() { _ = serve(app) }()
+	go func() { _ = cli.Serve(app) }()
 
 	addr := "http://" + net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", app.Config().Server.Port))
 	var resp *http.Response

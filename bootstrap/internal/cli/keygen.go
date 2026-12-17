@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"crypto/rand"

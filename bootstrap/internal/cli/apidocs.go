@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/apidoc"
 	"github.com/yekern/axon/bootstrap/internal/routerwire"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 )
 
 func newDocsGenerateCmd(boot func() (*axon.Application, error)) *cobra.Command {
@@ -26,7 +27,7 @@ func newDocsGenerateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			doc, err := routerwire.BuildAPIDoc(app)
 			if err != nil {
 				return err

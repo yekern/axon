@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/seed"
 )
 
@@ -23,7 +24,7 @@ func newSeedCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			if app != nil && app.Env() == "production" && !force {
 				return errors.New("seed: refusing to run in production without --force")
 			}

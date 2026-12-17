@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"strings"
@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/router"
 )
 
@@ -18,7 +19,7 @@ func newRoutesCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			for _, rt := range app.Router().Routes() {
 				meta := ""
 				if rt.Name != "" {

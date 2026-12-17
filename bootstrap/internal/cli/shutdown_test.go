@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	gorilla "github.com/gorilla/websocket"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/middleware"
@@ -104,7 +105,7 @@ func TestShutdownServerCancelsSlowHandlerBeforeCleanup(t *testing.T) {
 
 	begin := time.Now()
 	shutdownServer(srv, app, cancelBase, 100*time.Millisecond, func() {
-		closeApplication(app)
+		runtime.CloseApplication(app)
 	})
 	if elapsed := time.Since(begin); elapsed > 2*time.Second {
 		t.Fatalf("shutdown took %s, want bounded wait", elapsed)
@@ -186,7 +187,7 @@ func TestShutdownServerWaitsForSessionSaveBeforeResourceClose(t *testing.T) {
 	waitShutdownSignal(t, started, "session handler start")
 
 	shutdownServer(srv, app, cancelBase, 50*time.Millisecond, func() {
-		closeApplication(app)
+		runtime.CloseApplication(app)
 	})
 	select {
 	case <-clientDone:
@@ -233,7 +234,7 @@ func TestShutdownServerClosesWebSocketBeforeResourceCleanup(t *testing.T) {
 	})
 
 	shutdownServer(srv, app, cancelBase, 100*time.Millisecond, func() {
-		closeApplication(app)
+		runtime.CloseApplication(app)
 	})
 	if cleanupViolation.Load() {
 		t.Fatal("resource cleanup ran while websocket handler was still active")

@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"context"
@@ -30,13 +30,14 @@ func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
-			return serve(app)
+			defer runtime.ShutdownBooted()
+			return Serve(app)
 		},
 	}
 }
 
-func serve(app *axon.Application) error {
+// Serve runs the HTTP server lifecycle for a booted Application.
+func Serve(app *axon.Application) error {
 	// Bootstrap already seals after providers; call again defensively for
 	// manually assembled Applications so runtime setters cannot race serving.
 	app.Seal()
@@ -71,7 +72,7 @@ func serve(app *axon.Application) error {
 	// Cleanup runs exactly once across the signal path and the error path.
 	var cleanupOnce sync.Once
 	cleanup := func() {
-		closeApplication(app) // reverse order: ws → cache → redis → database
+		runtime.CloseApplication(app) // reverse order: ws → cache → redis → database
 		logger.Sync()
 	}
 

@@ -1259,7 +1259,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/run.go`、`bootstrap/serve.go`、`bootstrap/migrate.go`、`bootstrap/seed.go`、`bootstrap/keygen.go`、`bootstrap/routes.go`、`bootstrap/apidocs.go`、`bootstrap/reencrypt.go`、`bootstrap/internal/cli/*`、`bootstrap/internal/reencrypt/*`、`bootstrap/run_test.go`、`bootstrap/reencrypt_test.go`、`docs/architecture/core-architecture.md`
 - **依赖**：T105
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/cli ./bootstrap/internal/reencrypt ./cmd -count=1` 与 `-race` 全绿；`bootstrap.Run/NewRootCommand`/所有内建 CLI 参数、lazy boot、业务命令 teardown、migrate/seed production guard、reencrypt 全部行为不回归；`bootstrap` 包不再包含批量事务/rollback/rollback journal 实现。
-- **回归测试**：CLI 命令注册/参数/lazy boot/teardown、migrate/seed/keygen/routes/docs、serve lifecycle/SIGTERM、reencrypt 幂等/rollback/备份失败/生产 guard、生成项目 CLI 编译；**状态**:未开始
+- **回归测试**：CLI 命令注册/参数/lazy boot/teardown、migrate/seed/keygen/routes/docs、serve lifecycle/SIGTERM、reencrypt 幂等/rollback/备份失败/生产 guard、生成项目 CLI 编译；**状态**:已实现
 
 ### T107 测试分层、依赖门禁与文档收口（P3）
 - **来源**：`bootstrap_test.go` 1763 行、`followup_test.go` 641 行、`run_test.go` 631 行、`reencrypt_test.go` 620 行按历史任务堆积；拆分内部包后若不做测试分层与依赖门禁，后续仍可能重新膨胀或形成反向 import。

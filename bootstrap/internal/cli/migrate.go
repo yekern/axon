@@ -1,4 +1,4 @@
-package bootstrap
+package cli
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/queue"
@@ -29,7 +30,7 @@ func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			if err := guardProduction("migrate", app, force); err != nil {
 				return err
 			}
@@ -52,7 +53,7 @@ func newMigrateRollbackCmd(boot func() (*axon.Application, error)) *cobra.Comman
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			if err := guardProduction("migrate:rollback", app, force); err != nil {
 				return err
 			}
@@ -74,7 +75,7 @@ func newMigrateStatusCmd(boot func() (*axon.Application, error)) *cobra.Command 
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			return runMigrateStatus(app, connection, cmd.OutOrStdout())
 		},
 	}
@@ -93,7 +94,7 @@ func newMigrateFreshCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer shutdownBooted()
+			defer runtime.ShutdownBooted()
 			if err := guardProduction("migrate:fresh", app, force); err != nil {
 				return err
 			}

@@ -338,3 +338,25 @@ T105 将 `bootstrapWithProfile` / `bootProfile` / `applyEnv` / `registerProbes` 
 | `go list -deps ./cmd` | 990 | 991 |
 
 `bootflow` 保留原有启动步骤、配置/Configure 顺序、logger/tracing per-Application 安装与失败回滚、全局 epoch 所有权检查、minimal/full profile 分支、Providers/Seal/路由 materialize 错误包装；不反向 import 公共 `bootstrap`。
+
+### T106 后增量度量
+
+T106 将全部内建 CLI 命令、lazy boot、afterLoad、teardown 与 serve 生命周期迁入 `bootstrap/internal/cli`(通过显式 `Params`/Boot 回调注入,不 import public `bootstrap` 或 `internal/bootflow`),将 `crypt:reencrypt` 完整拆入 `bootstrap/internal/reencrypt`(command/engine/journal/rollback 四文件);公共 `bootstrap.Run/NewRootCommand` 只保留 facade 委托,`bootstrap` 根包不再包含 CLI/批量事务/rollback/journal 实现。
+
+| 指标 | T105 后 | T106 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 6849 | 4418 |
+| 根包生产代码行数 | 1544 | 111 |
+| 根包测试行数 | 5305 | 4307 |
+| `bootstrap/bootstrap.go` | 25 | 25 |
+| `bootstrap/run.go` | - | 52 |
+| `bootstrap/lifecycle.go` | 25 | 25 |
+| `bootstrap/internal` 包数 | 5 | 7 |
+| `bootstrap/internal/cli` 生产代码 | - | 784(7 文件,最大 migrate.go 229 行) |
+| `bootstrap/internal/cli` 测试代码 | - | 644(run_test 392 + shutdown_test 252) |
+| `bootstrap/internal/reencrypt` 生产代码 | - | 786(4 文件,最大 engine.go 256 行) |
+| `bootstrap/internal/reencrypt` 测试代码 | - | 405 |
+| `go list -deps ./bootstrap` | 983 | 985 |
+| `go list -deps ./cmd` | 991 | 993 |
+
+边界约束:`bootstrap/internal/cli` 与 `bootstrap/internal/reencrypt` 不反向 import public `bootstrap` 或 `internal/bootflow`;CLI 的 App 启动、配置覆盖与关闭通过 `Params.Boot`/`Shutdown` 和 `config` 回调注入。

@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap/internal/runtime"
 )
 
@@ -24,9 +23,3 @@ func RunCloseHooks() { runtime.RunCloseHooks() }
 // RunProbes runs the active Application's readiness probes (or the fallback
 // lifecycle when none is active), returning failures keyed by name.
 func RunProbes() map[string]error { return runtime.RunProbes() }
-
-// closeApplication and shutdownBooted are thin package-internal delegates retained
-// until the CLI command layer is moved in T106.
-func closeApplication(app *axon.Application) { runtime.CloseApplication(app) }
-
-func shutdownBooted() { runtime.ShutdownBooted() }

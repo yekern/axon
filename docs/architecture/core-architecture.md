@@ -407,6 +407,8 @@ var (
 
 ## 6. CLI（cobra）
 
+> 实现归属(T106):内建命令与 lazy boot 位于 `bootstrap/internal/cli`,加密迁移工具位于 `bootstrap/internal/reencrypt`;公共 `bootstrap.Run/NewRootCommand` 仅做 facade 委托。
+
 ```go
 // command.go（库包，供生成项目 import）
 type CommandProvider interface {
