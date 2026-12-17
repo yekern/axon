@@ -28,6 +28,7 @@ func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			return serve(app)
 		},
 	}
@@ -44,12 +45,10 @@ func serve(app *axon.Application) error {
 	if publicDir == "" {
 		publicDir = "public"
 	}
-	// Static assets must be mounted before Build (Handler() triggers it).
-	mountStatic(app.Router(), publicDir)
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
-		Handler:           app.Router().Handler(),
+		Handler:           staticHandler(app.Router().Handler(), publicDir),
 		ReadTimeout:       time.Duration(cfg.Server.ReadTimeout) * time.Second,
 		WriteTimeout:      time.Duration(cfg.Server.WriteTimeout) * time.Second,
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeout) * time.Second,

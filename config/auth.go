@@ -6,6 +6,7 @@ package config
 // the default guard is used when no guard is named.
 type JWTConfig struct {
 	Default string                    `mapstructure:"default"` // default guard name ("" → "default")
+	Secret  string                    `mapstructure:"secret"`  // shorthand: default guard secret when Guards is empty
 	Guards  map[string]JWTGuardConfig `mapstructure:"guards"`  // named guards
 }
 

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"regexp"
 
 	"github.com/mitchellh/mapstructure"
 )
@@ -22,12 +23,19 @@ func Env(key, def string) string {
 // explicitly — e.g. `key = "${AXON_APP_KEY}"` — instead of relying only on the
 // implicit AutomaticEnv override. Applied during Unmarshal via a mapstructure
 // DecodeHook.
+var envPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
 func expandEnvHook() mapstructure.DecodeHookFunc {
 	return func(from, to reflect.Type, data any) (any, error) {
 		if from.Kind() != reflect.String || to.Kind() != reflect.String {
 			return data, nil
 		}
-		return os.Expand(data.(string), os.Getenv), nil
+		// Only explicit ${VAR} placeholders are substituted; a literal '$' in a
+		// password/secret (or shell-style $VAR) stays byte-for-byte intact.
+		s := data.(string)
+		return envPlaceholderRe.ReplaceAllStringFunc(s, func(match string) string {
+			return os.Getenv(match[2 : len(match)-1])
+		}), nil
 	}
 }
 

@@ -29,6 +29,7 @@ func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			if err := guardProduction("migrate", app, force); err != nil {
 				return err
 			}
@@ -51,6 +52,7 @@ func newMigrateRollbackCmd(boot func() (*axon.Application, error)) *cobra.Comman
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			if err := guardProduction("migrate:rollback", app, force); err != nil {
 				return err
 			}
@@ -72,6 +74,7 @@ func newMigrateStatusCmd(boot func() (*axon.Application, error)) *cobra.Command 
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			return runMigrateStatus(app, connection, cmd.OutOrStdout())
 		},
 	}
@@ -90,6 +93,7 @@ func newMigrateFreshCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			if err := guardProduction("migrate:fresh", app, force); err != nil {
 				return err
 			}

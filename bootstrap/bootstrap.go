@@ -10,6 +10,8 @@ import (
 	htmltemplate "html/template"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -68,14 +70,23 @@ func RegisterProbe(name string, fn func() error) {
 	probes[name] = fn
 }
 
-// RunCloseHooks executes close hooks in reverse registration order.
+// RunCloseHooks executes close hooks in reverse registration order. Hooks are
+// consumed, so repeated calls (e.g. serve cleanup + command teardown) are no-ops.
 func RunCloseHooks() {
 	hooksMu.Lock()
-	hooks := append([]func(){}, closeHooks...)
+	hooks := closeHooks
+	closeHooks = nil
 	hooksMu.Unlock()
 	for i := len(hooks) - 1; i >= 0; i-- {
 		hooks[i]()
 	}
+}
+
+// shutdownBooted tears down a booted app for non-serve commands: close hooks
+// are consumed (idempotent) and the logger is flushed.
+func shutdownBooted() {
+	RunCloseHooks()
+	logger.Sync()
 }
 
 // RunProbes runs every readiness probe, returning failures keyed by name.
@@ -118,17 +129,19 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Code-level config runs after the file/env so it takes precedence, and
-	// before the safety checks so its changes are validated too.
+	// Apply the preset for the loaded env first, then let Configure run and
+	// only mark format/output explicit when Configure actually changed them
+	// (a callback that only tweaks storage must not disable production's
+	// json/file preset).
+	cfg.ApplyProductionLogPreset()
 	if opts.Configure != nil {
+		beforeFormat, beforeOutput := cfg.Log.Format, cfg.Log.Output
 		if err := opts.Configure(cfg); err != nil {
 			return nil, fmt.Errorf("bootstrap: configure: %w", err)
 		}
-		// Configure is code-level config: its format/output take final say, so
-		// mark them explicit (the preset must not clobber them).
-		cfg.MarkLogExplicit(true, true)
+		cfg.MarkLogExplicit(cfg.Log.Format != beforeFormat, cfg.Log.Output != beforeOutput)
 	}
-	// Apply the production preset once, against the final app.env.
+	// Re-apply the preset against the final app.env (Configure may change it).
 	cfg.ApplyProductionLogPreset()
 	app.SetConfig(cfg)
 	app.SetEnv(cfg.App.Env)
@@ -147,6 +160,10 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	logger.RedirectGin() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
 	app.SetLogger(logger.L())
 	database.SetIDStrategy(cfg.App.IDStrategy)
+	database.SetEnv(cfg.App.Env)
+	if err := database.SetNodeID(cfg.App.SnowflakeNode); err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
 
 	// Defer teardown from here on: any later failure (router, assembly, provider)
 	// runs the close hooks that assemble already registered and flushes logs.
@@ -277,6 +294,16 @@ func registerProbes(app *axon.Application) {
 		}
 		return nil
 	})
+	RegisterProbe("queue", func() error {
+		q := app.Queue()
+		if q == nil {
+			return errors.New("queue unavailable")
+		}
+		if p, ok := q.(queue.Prober); ok {
+			return p.Probe(context.Background())
+		}
+		return nil
+	})
 }
 
 // createRouter builds the router (fixed middleware) before business providers
@@ -322,13 +349,27 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	crypt.SetDefault(cipher)
 	app.SetCipher(cipher)
 
+	// log.gorm_level is the default for connections that do not set their own.
+	if cfg.Log.GormLevel != "" {
+		for name, conn := range cfg.Database.Connections {
+			if conn.LogLevel == "" {
+				conn.LogLevel = cfg.Log.GormLevel
+				cfg.Database.Connections[name] = conn
+			}
+		}
+	}
 	db, err := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
 	if err != nil {
 		return fmt.Errorf("bootstrap: database: %w", err)
 	}
 	// Register the close hook before Validate so a validation failure still
-	// closes any connection pools it opened.
-	OnClose(func() { _ = db.Close() })
+	// closes any connection pools it opened. Hooks resolve the live app
+	// getters so provider overrides are closed too.
+	OnClose(func() {
+		if m := app.Database(); m != nil {
+			_ = m.Close()
+		}
+	})
 	if err := db.Validate(ctx); err != nil {
 		return err
 	}
@@ -336,7 +377,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 
 	rc := redis.New(cfg.Redis)
 	// Register before Ping so a ping failure still closes the client pools.
-	OnClose(func() { _ = rc.Close() })
+	OnClose(func() {
+		if c := app.Redis(); c != nil {
+			_ = c.Close()
+		}
+	})
 	if err := rc.Ping(ctx).Err(); err != nil {
 		return fmt.Errorf("bootstrap: redis: %w", err)
 	}
@@ -355,11 +400,20 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		}
 	}
 	app.SetCache(c)
-	switch cl := c.(type) {
-	case interface{ Close() }:
-		OnClose(cl.Close)
-	case interface{ Close() error }:
-		OnClose(func() { _ = cl.Close() })
+	OnClose(func() {
+		switch cl := app.Cache().(type) {
+		case nil:
+		case interface{ Close() }:
+			cl.Close()
+		case interface{ Close() error }:
+			_ = cl.Close()
+		}
+	})
+	if cfg.App.Env == "production" {
+		if _, ok := c.(cache.DistributedLockStore); !ok {
+			app.Logger().Warn("cache backend is process-local; session/captcha/permissions/rate-limit are not shared across instances",
+				zap.String("cache.driver", cfg.Cache.Driver))
+		}
 	}
 
 	j, err := auth.NewGuardRegistry(cfg.JWT, c)
@@ -407,7 +461,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	// traced too (no-op unchanged when tracing is disabled).
 	q = tracing.OnQueue(q)
 	app.SetQueue(q)
-	OnClose(func() { _ = q.Close() })
+	OnClose(func() {
+		if q := app.Queue(); q != nil {
+			_ = q.Close()
+		}
+	})
 
 	// event dispatcher (bridged to <app>.events via the queue).
 	dispatcher := opts.EventDispatcher
@@ -415,7 +473,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		dispatcher = event.NewDispatcher(event.WithQueue(q, cfg.App.Name+".events"))
 	}
 	app.SetEventDispatcher(dispatcher)
-	OnClose(dispatcher.Close)
+	OnClose(func() {
+		if d := app.EventDispatcher(); d != nil {
+			d.Close()
+		}
+	})
 
 	// i18n (locale files; missing/malformed → startup failure).
 	m, err := i18n.New(cfg.I18n)
@@ -494,7 +556,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	scheduler := cron.New(cfg.Cron, app.Logger(), c)
 	app.SetCron(scheduler)
-	OnClose(scheduler.Stop)
+	OnClose(func() {
+		if s := app.Cron(); s != nil {
+			s.Stop()
+		}
+	})
 
 	// websocket hub (redis bus when enabled and available).
 	var bus websocket.Bus
@@ -503,7 +569,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	wsMgr := websocket.NewManager(cfg.WS, bus)
 	app.SetWebSocket(wsMgr)
-	OnClose(wsMgr.Close)
+	OnClose(func() {
+		if m := app.WebSocket(); m != nil {
+			m.Close()
+		}
+	})
 
 	// notification orchestrator (mail/sms/websocket + queue for async).
 	app.SetNotifier(notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue()))
@@ -576,9 +646,12 @@ func finalizeRouter(app *axon.Application) error {
 }
 
 func registerHealthRoutes(r *router.Router) {
+	// Raw routes: probes bypass session/CSRF/rate limiting/access logging so
+	// they are side-effect-free and never throttled (kubelet probes from one
+	// node IP can otherwise exhaust the global rate limit).
 	r.GET("/healthz", func(c *router.Context) {
 		c.Status(200)
-	})
+	}).Raw()
 	r.GET("/readyz", func(c *router.Context) {
 		if failures := RunProbes(); len(failures) > 0 {
 			details := make(map[string]string, len(failures))
@@ -589,13 +662,21 @@ func registerHealthRoutes(r *router.Router) {
 			return
 		}
 		c.Status(200)
-	})
+	}).Raw()
 }
 
 // validateConfig runs config-only startup safety checks before any resource is
 // opened. Production-only checks that depend on abilities not yet implemented
 // (crypt/sms/mail — T16/T20/T22) are added alongside those tasks.
 func validateConfig(cfg *config.Config) error {
+	switch cfg.App.Env {
+	case "local", "dev", "production":
+	default:
+		return fmt.Errorf("bootstrap: invalid app.env %q (want local|dev|production)", cfg.App.Env)
+	}
+	if cfg.App.SnowflakeNode < 0 || cfg.App.SnowflakeNode > 1023 {
+		return fmt.Errorf("bootstrap: invalid app.snowflake_node %d (want 0..1023)", cfg.App.SnowflakeNode)
+	}
 	for _, o := range cfg.Cors.AllowedOrigins {
 		if o == "*" && cfg.Cors.AllowCredentials {
 			return errors.New("bootstrap: cors.allowed_origins '*' cannot be combined with allow_credentials=true")
@@ -646,19 +727,45 @@ func validateRoutes(app *axon.Application) error {
 	return nil
 }
 
-// mountStatic serves the public/ directory at / (robots, favicon, .well-known,
-// static assets). Missing directory is not an error; directory listing is
-// disabled.
-func mountStatic(r *router.Router, dir string) {
-	if _, err := os.Stat(dir); err != nil {
-		return
+// staticHandler wraps next to serve existing files under dir for GET/HEAD
+// (robots, favicon, .well-known, built assets) without registering a gin
+// catch-all route (a root catch-all conflicts with every other GET route).
+// Missing dir returns next unchanged; directories without index.html fall
+// through (no directory listing).
+func staticHandler(next http.Handler, dir string) http.Handler {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return next
 	}
-	// Serve the public/ tree under a catch-all. No exact "/" route is
-	// registered (a business GET "/" would collide with it); http.FileServer
-	// serves index.html for "/" through the catch-all. Directory listing is
-	// disabled by FileServer.
-	fs := http.Dir(dir)
-	r.GET("/*filepath", func(c *router.Context) {
-		http.FileServer(fs).ServeHTTP(c.Writer, c.Request)
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
+		clean := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+		rel := strings.TrimPrefix(clean, "/")
+		if rel == "" {
+			rel = "index.html"
+		}
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if within, err := filepath.Rel(root, full); err == nil && !strings.HasPrefix(within, "..") {
+			if fi, err := os.Stat(full); err == nil {
+				if fi.IsDir() {
+					idx := filepath.Join(full, "index.html")
+					if ifi, ierr := os.Stat(idx); ierr == nil && !ifi.IsDir() {
+						http.ServeFile(w, r, idx)
+						return
+					}
+				} else {
+					http.ServeFile(w, r, full)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }

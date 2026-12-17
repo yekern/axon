@@ -23,6 +23,7 @@ func newSeedCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			if app != nil && app.Env() == "production" && !force {
 				return errors.New("seed: refusing to run in production without --force")
 			}

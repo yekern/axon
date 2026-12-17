@@ -18,6 +18,7 @@ func newRoutesCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer shutdownBooted()
 			for _, rt := range app.Router().Routes() {
 				meta := ""
 				if rt.Name != "" {

@@ -6,8 +6,9 @@ type AppConfig struct {
 	Env        string `mapstructure:"env"`         // local|dev|production
 	URL        string `mapstructure:"url"`         // public base URL
 	Key        string `mapstructure:"key"`         // encryption key (base64, 32 bytes)
-	Timezone   string `mapstructure:"timezone"`    // global timezone; default UTC
-	IDStrategy string `mapstructure:"id_strategy"` // snowflake|auto
+	Timezone      string `mapstructure:"timezone"`       // global timezone; default UTC
+	IDStrategy    string `mapstructure:"id_strategy"`    // snowflake|auto
+	SnowflakeNode int64  `mapstructure:"snowflake_node"` // per-instance snowflake node id (0..1023)
 }
 
 // ServerConfig holds the HTTP server settings.
