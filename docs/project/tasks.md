@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T83 已完成;阶段 6 后续演进任务 T84-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T84 已完成;阶段 6 后续演进任务 T85-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -876,7 +876,7 @@
 - **候选文件**：`config/{config.go,section.go,section_loader.go,defaults.go,review_regression_test.go,section_test.go}`、`docs/manual/configuration.md`、`docs/architecture/framework-overview.md`
 - **依赖**：T2、T62、T73
 - **验收线**：`go test ./config ./bootstrap -count=1` 与 `go test -race ./config -count=1` 全绿；现有配置/ Section/环境变量/动态 key/错误路径测试全部保持；文档明确单一优先级模型；`.env` 隔离/临时恢复不回归。
-- **回归测试**：默认/TOML/env 覆盖优先级、`${VAR}`、duration、Section 嵌套/环境变量暴露、非法 key/section、并发 Load 隔离；**状态**：未开始
+- **回归测试**：默认/TOML/env 覆盖优先级、`${VAR}`、duration、Section 嵌套/环境变量暴露、非法 key/section、并发 Load 隔离；**状态**：已实现
 
 ### T85 云存储上传/校验/加密语义（P2/P3）
 

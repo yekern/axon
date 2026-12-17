@@ -1,10 +1,13 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,5 +232,134 @@ secret = "0123456789abcdef0123456789abcdef"
 	}
 	if got := cfg.Cache.DefaultTTL; got != 5*time.Minute {
 		t.Fatalf("default nested/config value changed: cache.default_ttl = %v", got)
+	}
+}
+
+type unifiedPipelineSection struct {
+	Driver  string               `mapstructure:"driver"`
+	Token   string               `mapstructure:"token"`
+	Timeout time.Duration        `mapstructure:"timeout"`
+	Retry   unifiedPipelineRetry `mapstructure:"retry"`
+	Labels  map[string]string    `mapstructure:"labels"`
+}
+
+type unifiedPipelineRetry struct {
+	Max       int `mapstructure:"max"`
+	BackoffMS int `mapstructure:"backoff_ms"`
+}
+
+type parallelPipelineSection struct {
+	Label string `mapstructure:"label"`
+}
+
+func TestUnifiedPipelineBuiltinAndSectionSharePrecedenceSnapshot(t *testing.T) {
+	t.Setenv("APP_NAME", "expanded-app")
+	t.Setenv("DRIVER_SUFFIX", "v1")
+	t.Setenv("UNIFIED_SECRET", "secret-expanded")
+	t.Setenv("UNIFIED_TTL", "7s")
+	t.Setenv("AXON_SERVER_PORT", "9191")
+	t.Setenv("AXON_APP_URL", "literal-${APP_NAME}")
+	t.Setenv("AXON_UNIFIED_RETRY_MAX", "8")
+
+	section := config.NewSection("unified", unifiedPipelineSection{
+		Driver: "default",
+		Retry:  unifiedPipelineRetry{Max: 1, BackoffMS: 100},
+		Labels: map[string]string{"DefaultKey": "kept"},
+	})
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "config.toml")
+	main := `[app]
+name = "${APP_NAME}"
+[server]
+port = 8080
+[unified]
+driver = "toml-${DRIVER_SUFFIX}"
+token = "${UNIFIED_SECRET}"
+timeout = "${UNIFIED_TTL}"
+[unified.retry]
+max = 2
+[unified.labels]
+MixedKey = "preserved"
+`
+	if err := os.WriteFile(mainPath, []byte(main), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "unified.toml"), []byte("driver = \"file-${DRIVER_SUFFIX}\"\n[retry]\nmax = 5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(mainPath, config.WithSections(section))
+	if err != nil {
+		t.Fatalf("Load unified pipeline: %v", err)
+	}
+	defer cfg.Close()
+	if cfg.App.Name != "expanded-app" {
+		t.Fatalf("TOML placeholder app.name = %q", cfg.App.Name)
+	}
+	if cfg.App.URL != "literal-${APP_NAME}" {
+		t.Fatalf("env literal app.url = %q", cfg.App.URL)
+	}
+	if cfg.Server.Port != 9191 {
+		t.Fatalf("env override server.port = %d, want 9191", cfg.Server.Port)
+	}
+	got, err := section.Get(cfg)
+	if err != nil {
+		t.Fatalf("section.Get: %v", err)
+	}
+	if got.Driver != "file-v1" || got.Token != "secret-expanded" || got.Timeout != 7*time.Second {
+		t.Fatalf("section values = %+v", got)
+	}
+	if got.Retry.Max != 8 || got.Retry.BackoffMS != 100 {
+		t.Fatalf("section env/file/default retry = %+v, want max=8 backoff=100", got.Retry)
+	}
+	if got.Labels["MixedKey"] != "preserved" || got.Labels["DefaultKey"] != "kept" {
+		t.Fatalf("section map keys/defaults not preserved: %+v", got.Labels)
+	}
+}
+
+func TestUnifiedPipelineConcurrentLoadsStayIsolated(t *testing.T) {
+	const workers = 12
+	section := config.NewSection("parallel", parallelPipelineSection{Label: "default"})
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.toml")
+			content := fmt.Sprintf("[server]\nport = %d\n[parallel]\nlabel = \"cfg-%d\"\n", 9000+i, i)
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				errCh <- err
+				return
+			}
+			cfg, err := config.Load(path, config.WithSections(section))
+			if err != nil {
+				errCh <- fmt.Errorf("worker %d Load: %w", i, err)
+				return
+			}
+			defer cfg.Close()
+			got, err := section.Get(cfg)
+			if err != nil {
+				errCh <- fmt.Errorf("worker %d section: %w", i, err)
+				return
+			}
+			if cfg.Server.Port != 9000+i || got.Label != "cfg-"+strconv.Itoa(i) {
+				errCh <- fmt.Errorf("worker %d got port=%d label=%q", i, cfg.Server.Port, got.Label)
+				return
+			}
+			if err := section.Set(cfg, parallelPipelineSection{Label: "mutated-" + strconv.Itoa(i)}); err != nil {
+				errCh <- fmt.Errorf("worker %d Set: %w", i, err)
+				return
+			}
+			again, _ := section.Get(cfg)
+			if again.Label != "mutated-"+strconv.Itoa(i) {
+				errCh <- fmt.Errorf("worker %d runtime override = %q", i, again.Label)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
 	}
 }

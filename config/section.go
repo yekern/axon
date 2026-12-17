@@ -38,7 +38,8 @@ type SectionChange[T any] struct {
 
 // Section is a typed, named configuration section declared in Go (for example
 // config/payment.go in an application) and merged with config.toml/[payment]
-// plus an optional payment.toml file and environment overrides.
+// plus an optional payment.toml file and environment overrides. Since T84 its
+// loader shares the same configSnapshot/precedence pipeline as built-in Config.
 type Section[T any] struct {
 	name        string
 	defaults    T

@@ -9,6 +9,12 @@
 
 ## 1. 配置来源与优先级
 
+> **统一加载管线（T84）**：内置 `config.Config` 与业务 `Section[T]` 现在共享同一份 `configSnapshot`——主 `config.toml` 只读取、规范化、动态 map key 校验和 `${VAR}` 展开一次，Section 复用该快照和同一 `.env`/环境变量隔离边界，并缓存同目录 `<section>.toml`/`config/<section>.toml` 读取结果。错误路径（显式路径缺失、非法 TOML、未知顶层 section、Section 重名/非法名、不支持的环境变量覆盖、动态 key 大写）保持兼容；`loadSections(path, specs)` 仅保留为内部兼容包装。两条配置的最终优先级仍是同一模型：
+>
+> - **内置 Config**：代码默认值 → `config.toml`（含 `${VAR}` 展开）→ `AXON_*` 环境变量（字面值）/ `.env`
+> - **Section[T]**：`NewSection` 默认值 → `config.toml [section]` → 同目录 `<section>.toml`（或 `config/<section>.toml`）→ `${VAR}` 展开 → `AXON_<SECTION>_*` 环境变量（字面值）→ 运行时 `Section.SetTemp` > `Section.Set`
+> - `.env` 只在本次 `Load` 期间临时进入环境并精确恢复；并发 `Load` 通过互斥保护，每个返回的 `Config` 保留独立快照，Section 运行时覆盖互不串扰。
+
 生成项目的配置由三层数据合并（低 → 高）：
 
 1. **代码默认值**（`config/defaults.go`，所有 leaf key 都有默认值，保证 `AXON_*` 环境变量可被发现）

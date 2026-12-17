@@ -70,19 +70,28 @@ func (c *Config) Close() {
 	c.sections.close()
 }
 
+// loadSections re-reads a file and delegates to loadSectionsFromSnapshot; kept
+// as a convenience wrapper for internal callers/tests. Config.Load uses the
+// already-built shared snapshot so built-in and Section configuration share
+// one source read, expansion and validation pass.
 func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
-	builtins := builtinSectionNames()
-	registered := make(map[string]bool, len(specs))
-	mainRaw, _, err := readTOMLIfExists(path)
+	snapshot, err := loadConfigSnapshot(path)
 	if err != nil {
 		return nil, err
 	}
+	return loadSectionsFromSnapshot(snapshot, specs)
+}
+
+func loadSectionsFromSnapshot(snapshot *configSnapshot, specs []SectionSpec) (map[string]any, error) {
+	if snapshot == nil {
+		return nil, errors.New("config: nil configuration snapshot")
+	}
+	path := snapshot.path
+	builtins := builtinSectionNames()
+	registered := make(map[string]bool, len(specs))
 	// Top-level TOML section names are matched case-insensitively; nested
 	// values (especially map fields) retain their original key casing.
-	mainSections := make(map[string]any, len(mainRaw))
-	for k, v := range mainRaw {
-		mainSections[strings.ToLower(k)] = v
-	}
+	mainSections := snapshot.mainSections
 	for _, spec := range specs {
 		if spec == nil {
 			return nil, errors.New("config: nil SectionSpec")
@@ -132,7 +141,6 @@ func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
 		return nil, err
 	}
 
-	dir := filepath.Dir(path)
 	loaded := make(map[string]any, len(specs))
 	for _, spec := range specs {
 		name := spec.SectionName()
@@ -151,7 +159,7 @@ func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
 		// Optional per-section TOML file: <configDir>/<section>.toml, then
 		// <configDir>/config/<section>.toml as a fallback. Both may contain
 		// top-level keys or a single [<section>] table.
-		extra, found, err := readSectionFile(dir, name)
+		extra, found, err := snapshot.sectionFile(name)
 		if err != nil {
 			return nil, err
 		}

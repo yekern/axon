@@ -11,6 +11,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -21,6 +22,79 @@ import (
 // loadMu serializes config loads because a local .env is temporarily applied
 // to the process environment during Load and restored before returning.
 var loadMu sync.Mutex
+
+// configSnapshot is the single parsed-source snapshot shared by built-in
+// Config decoding and typed Section[T] loading. The main TOML file is read,
+// normalized and ${VAR}-expanded once; sections reuse the same raw values and
+// cached per-section files under the same precedence contract.
+type configSnapshot struct {
+	path         string
+	exists       bool
+	raw          map[string]any // normalized main TOML (placeholders unexpanded)
+	expanded     map[string]any // main TOML with ${VAR} expanded for built-ins
+	mainSections map[string]any // lowercase top-level section names -> raw values
+	dir          string
+	sectionFiles map[string]sectionFileSnapshot
+}
+
+type sectionFileSnapshot struct {
+	raw   map[string]any
+	found bool
+}
+
+func loadConfigSnapshot(path string) (*configSnapshot, error) {
+	explicit := path != ""
+	if path == "" {
+		path = "config.toml"
+	}
+	raw, exists, err := readTOMLIfExists(path)
+	if err != nil {
+		return nil, fmt.Errorf("config: read %s: %w", path, err)
+	}
+	if explicit && !exists {
+		return nil, fmt.Errorf("config: read %s: %w", path, os.ErrNotExist)
+	}
+	if exists {
+		if err := validateDynamicMapKeys(raw); err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
+	}
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	expanded, _ := expandRawStrings(raw).(map[string]any)
+	if expanded == nil {
+		expanded = map[string]any{}
+	}
+	mainSections := make(map[string]any, len(raw))
+	for k, v := range raw {
+		mainSections[strings.ToLower(k)] = v
+	}
+	return &configSnapshot{
+		path:         path,
+		exists:       exists,
+		raw:          raw,
+		expanded:     expanded,
+		mainSections: mainSections,
+		dir:          filepath.Dir(path),
+		sectionFiles: make(map[string]sectionFileSnapshot),
+	}, nil
+}
+
+func (s *configSnapshot) sectionFile(name string) (map[string]any, bool, error) {
+	if s == nil {
+		return nil, false, nil
+	}
+	if cached, ok := s.sectionFiles[name]; ok {
+		return cached.raw, cached.found, nil
+	}
+	raw, found, err := readSectionFile(s.dir, name)
+	if err != nil {
+		return nil, false, err
+	}
+	s.sectionFiles[name] = sectionFileSnapshot{raw: raw, found: found}
+	return raw, found, nil
+}
 
 // Config is the root configuration tree. Field names follow the documented
 // contract so later abilities can reference them directly.
@@ -91,29 +165,18 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 	for _, field := range []string{"secret", "algo", "issuer", "audience", "ttl", "refresh_ttl"} {
 		_ = v.BindEnv("jwt.guards.default." + field)
 	}
-	explicit := path != ""
-	if path == "" {
-		path = "config.toml"
-	}
-
-	// Expand ${VAR} placeholders on TOML values BEFORE Viper merges AXON_*
-	// environment overrides. This keeps file-authored placeholders working for
-	// every field type (including time.Duration) while AXON_* values remain
-	// byte-for-byte literal (a secret containing "${...}" is not rewritten).
-	raw, exists, err := readTOMLIfExists(path)
+	// Read, validate and ${VAR}-expand the TOML source once. Built-in Config
+	// and registered Section[T] values share this snapshot (and the same
+	// precedence: defaults -> TOML -> env, with ${VAR} expanded before env).
+	// This keeps file-authored placeholders working for every field type
+	// (including time.Duration) while AXON_* values remain byte-for-byte literal.
+	snapshot, err := loadConfigSnapshot(path)
 	if err != nil {
-		return nil, fmt.Errorf("config: read %s: %w", path, err)
+		return nil, err
 	}
-	if explicit && !exists {
-		return nil, fmt.Errorf("config: read %s: %w", path, os.ErrNotExist)
-	}
-	if exists {
-		if err := validateDynamicMapKeys(raw); err != nil {
-			return nil, fmt.Errorf("config: read %s: %w", path, err)
-		}
-		expanded, _ := expandRawStrings(raw).(map[string]any)
-		if err := v.MergeConfigMap(expanded); err != nil {
-			return nil, fmt.Errorf("config: read %s: %w", path, err)
+	if snapshot.exists {
+		if err := v.MergeConfigMap(snapshot.expanded); err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", snapshot.path, err)
 		}
 	}
 
@@ -124,7 +187,7 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 	if err := cfg.HttpClient.Validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	loaded, err := loadSections(path, loadOpts.sections)
+	loaded, err := loadSectionsFromSnapshot(snapshot, loadOpts.sections)
 	if err != nil {
 		return nil, err
 	}

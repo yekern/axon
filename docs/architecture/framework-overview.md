@@ -120,6 +120,8 @@
 
 ## 6. 配置契约
 
+- **统一配置加载管线（T84）**：`config.Load` 先创建一份不可共享的 `configSnapshot`（主 TOML 的规范化 raw、`${VAR}` 展开副本和后续 section 文件缓存）；内置 `Config` 经 Viper 从该快照解码，`Section[T]` 经 `loadSectionsFromSnapshot` 复用同一快照与动态 key/未知 section 校验。优先级保持内置 `defaults → TOML → AXON_* env`、Section `defaults → [section] → section.toml → ${VAR} → AXON_<SECTION>_* → runtime Set/SetTemp`；`.env` 临时注入/恢复与并发 Load 互斥不变。
+
 顶层 `Config` 结构（各子结构字段语义见对应能力文档）：
 
 ```go
