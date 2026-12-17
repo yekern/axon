@@ -24,11 +24,14 @@ func TestGenerate(t *testing.T) {
 
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore",
-		"app/providers.go", "app/routes.go", "app/middleware.go", "app/configure.go",
+		"app/providers.go", "app/middleware.go", "app/configure.go",
+		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go",
+		"internal/handlers/home.go", "internal/handlers/ping.go",
+		"internal/services/greeter.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models",
 		"database/factories/factories.go", "database/seeders/seeders.go",
-		"migrations", "views",
+		"migrations", "views", "views/home.html",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("missing %s: %v", p, err)
@@ -51,14 +54,50 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), `"example.com/demo/app"`) {
 		t.Errorf("main.go missing module import: %s", b)
 	}
-	// app/providers.go links factories/seeders so their init() registrations run.
+	// app/providers.go links factories/seeders and wires the route package.
 	b, _ = os.ReadFile(filepath.Join(dir, "app/providers.go"))
+	providers := string(b)
 	for _, want := range []string{
+		`approutes "example.com/demo/app/routes"`,
 		`_ "example.com/demo/database/factories"`,
 		`_ "example.com/demo/database/seeders"`,
+		`approutes.Register(r)`,
 	} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("app/providers.go missing %q:\n%s", want, b)
+		if !strings.Contains(providers, want) {
+			t.Errorf("app/providers.go missing %q:\n%s", want, providers)
+		}
+	}
+
+	// Routes are split into a package with web/api files; the old single file is gone.
+	if _, err := os.Stat(filepath.Join(dir, "app/routes.go")); !os.IsNotExist(err) {
+		t.Errorf("old single-file app/routes.go should not be generated: %v", err)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/routes.go"))
+	if !strings.Contains(string(b), "registerWeb(r)") || !strings.Contains(string(b), "registerAPI(r)") {
+		t.Errorf("routes.go missing group registration:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/api.go"))
+	if !strings.Contains(string(b), `api.GET("/ping", ping.Ping)`) || !strings.Contains(string(b), `api.POST("/echo", ping.Echo).NoCSRF()`) {
+		t.Errorf("api.go missing starter routes:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/web.go"))
+	if !strings.Contains(string(b), `handlers.NewHomeHandler()`) || !strings.Contains(string(b), `r.GET("/", home.Index)`) {
+		t.Errorf("web.go missing home route:\n%s", b)
+	}
+
+	// Starter handlers/service compile as a coherent example.
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/handlers/ping.go"))
+	if !strings.Contains(string(b), "BindAndValidate") || !strings.Contains(string(b), "NewPingHandler(greeter *services.Greeter)") {
+		t.Errorf("ping handler missing validation/service injection example:\n%s", b)
+	}
+
+	// The starter view must keep its template actions (not be eaten by the
+	// scaffold renderer's own text/template pass).
+	b, _ = os.ReadFile(filepath.Join(dir, "views/home.html"))
+	view := string(b)
+	for _, want := range []string{`{{define "content"}}`, `{{t "welcome"}}`} {
+		if !strings.Contains(view, want) {
+			t.Errorf("views/home.html missing %q:\n%s", want, view)
 		}
 	}
 

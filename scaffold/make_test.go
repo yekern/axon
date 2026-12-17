@@ -156,6 +156,26 @@ func TestMakeMigration(t *testing.T) {
 	}
 }
 
+func TestMakeProvider(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "provider", "User", ""); err != nil {
+		t.Fatalf("Make provider: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "app/provider_user.go"))
+	if err != nil {
+		t.Fatalf("provider file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package app",
+		"func NewUser(app *axon.Application) error",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("provider file missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestMakeModelTimeImport(t *testing.T) {
 	dir := projectDir(t)
 	if err := Make(dir, "model", "Event", "title:string published_at:time.Time"); err != nil {
