@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T109 已完成,T110-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T110 已完成,T111-T122 待实施。
 
 ### 任务分类总览
 
@@ -1317,7 +1317,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`apidoc/{apidoc.go,schema.go,openapi.go,*_test.go}`、`apidoc/internal/{schema,openapi}/*`、`router` 元数据消费测试、`docs/architecture/api-docs.md`
 - **依赖**：T108
 - **验收线**：`go test ./apidoc ./router ./bootstrap -count=1` 与 `-race` 全绿；生成 OpenAPI JSON 字段/顺序/DTO/递归类型/错误行为不回归；公开 API 与 `docs:generate` 输出兼容。
-- **回归测试**：struct/指针/切片/map/time/自定义类型 schema、循环引用、Operation/参数/响应生成、API docs 生产禁用、`docs:generate` CLI 输出；**状态**:未开始
+- **回归测试**：struct/指针/切片/map/time/自定义类型 schema、循环引用、Operation/参数/响应生成、API docs 生产禁用、`docs:generate` CLI 输出；**状态**:已实现
 
 ### T111 `view` 模板加载与渲染构造阶段化（P2/P3）
 - **来源**：`view/render.go` 426 行，`New` 单函数约 190 行；目录校验、模板加载、FuncMap 注册、Renderer 构造混在一起。

@@ -94,7 +94,7 @@ apidoc/internal/schema/         # 反射 Struct/字段/类型映射
 apidoc/internal/openapi/        # Operation/Response/Parameter/JSON 输出
 ```
 
-- `apidoc` 顶层只保留 3 个公开出口与兼容类型。
+- T110 已落地:`apidoc` 顶层只保留 `Generate/MarshalJSON/ScalarHTML` 与 `Options/Document/Operation/...` 类型别名;`internal/schema.Builder` 独立持有反射 schema 状态,`internal/openapi` 负责文档结构/operation 生成并把 `operation` 拆为 query、requestBody、fillResponses、applyOperationSecurity;公开 JSON 字段/顺序/错误行为不变,内部包不反向 import `apidoc`。
 - `schema` 解析与 `openapi` 文档结构解耦，便于单独测试递归、循环引用、泛型/指针字段。
 
 ### 3.3 `view` / `scaffold` / `reencrypt`

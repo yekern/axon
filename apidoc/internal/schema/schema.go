@@ -1,4 +1,4 @@
-package apidoc
+package schema
 
 import (
 	"encoding"
@@ -19,10 +19,34 @@ type fieldInfo struct {
 	Schema      map[string]any
 }
 
-// modelSchema builds the schema for a top-level request/response model. A
+// QueryParameter is the schema-layer description of a query parameter.
+type QueryParameter struct {
+	Name        string
+	Description string
+	Required    bool
+	Schema      any
+}
+
+// Builder owns the reflection-to-schema state for one OpenAPI document.
+type Builder struct {
+	Schemas   map[string]any
+	TypeNames map[reflect.Type]string
+	Names     map[string]reflect.Type
+}
+
+// NewBuilder creates an empty schema builder.
+func NewBuilder() *Builder {
+	return &Builder{
+		Schemas:   map[string]any{},
+		TypeNames: map[reflect.Type]string{},
+		Names:     map[string]reflect.Type{},
+	}
+}
+
+// ModelSchema builds the schema for a top-level request/response model. A
 // pointer passed as a model is dereferenced (top-level bodies are not marked
 // nullable).
-func (g *generator) modelSchema(model any) (any, error) {
+func (b *Builder) ModelSchema(model any) (any, error) {
 	if model == nil {
 		return map[string]any{}, nil
 	}
@@ -30,10 +54,10 @@ func (g *generator) modelSchema(model any) (any, error) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return g.typeSchema(t)
+	return b.TypeSchema(t)
 }
 
-func (g *generator) typeSchema(t reflect.Type) (map[string]any, error) {
+func (b *Builder) TypeSchema(t reflect.Type) (map[string]any, error) {
 	if t == nil {
 		return map[string]any{}, nil
 	}
@@ -59,7 +83,7 @@ func (g *generator) typeSchema(t reflect.Type) (map[string]any, error) {
 		if t.Implements(textMarshaler) {
 			return nullableSchema(map[string]any{"type": "string"}), nil
 		}
-		s, err := g.typeSchema(elem)
+		s, err := b.TypeSchema(elem)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +121,7 @@ func (g *generator) typeSchema(t reflect.Type) (map[string]any, error) {
 		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			return map[string]any{"type": "string", "format": "byte"}, nil
 		}
-		items, err := g.typeSchema(t.Elem())
+		items, err := b.TypeSchema(t.Elem())
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +130,7 @@ func (g *generator) typeSchema(t reflect.Type) (map[string]any, error) {
 		if t.Key().Kind() != reflect.String && !t.Key().Implements(textMarshaler) {
 			return nil, fmt.Errorf("map key type %s is not a string", t.Key())
 		}
-		values, err := g.typeSchema(t.Elem())
+		values, err := b.TypeSchema(t.Elem())
 		if err != nil {
 			return nil, err
 		}
@@ -115,46 +139,46 @@ func (g *generator) typeSchema(t reflect.Type) (map[string]any, error) {
 		return map[string]any{}, nil
 	case reflect.Struct:
 		if t.Name() == "" {
-			return g.structSchema(t)
+			return b.structSchema(t)
 		}
-		return g.componentSchema(t)
+		return b.componentSchema(t)
 	default:
 		return nil, fmt.Errorf("unsupported Go type %s for OpenAPI schema", t)
 	}
 }
 
-func (g *generator) componentSchema(t reflect.Type) (map[string]any, error) {
-	if name, ok := g.typeNames[t]; ok {
+func (b *Builder) componentSchema(t reflect.Type) (map[string]any, error) {
+	if name, ok := b.TypeNames[t]; ok {
 		return map[string]any{"$ref": "#/components/schemas/" + name}, nil
 	}
 	base := sanitizeComponentName(t)
 	name := base
-	if existing, ok := g.names[name]; ok && existing != t {
+	if existing, ok := b.Names[name]; ok && existing != t {
 		pkgBase := path.Base(t.PkgPath())
 		if pkgBase != "." && pkgBase != "" {
 			name = sanitizeName(pkgBase) + "_" + base
 		}
 		for i := 2; ; i++ {
-			if existing, ok := g.names[name]; !ok || existing == t {
+			if existing, ok := b.Names[name]; !ok || existing == t {
 				break
 			}
 			name = fmt.Sprintf("%s_%d", base, i)
 		}
 	}
-	g.typeNames[t] = name
-	g.names[name] = t
-	schema, err := g.structSchema(t)
+	b.TypeNames[t] = name
+	b.Names[name] = t
+	schema, err := b.structSchema(t)
 	if err != nil {
-		delete(g.typeNames, t)
-		delete(g.names, name)
+		delete(b.TypeNames, t)
+		delete(b.Names, name)
 		return nil, err
 	}
-	g.schemas[name] = schema
+	b.Schemas[name] = schema
 	return map[string]any{"$ref": "#/components/schemas/" + name}, nil
 }
 
-func (g *generator) structSchema(t reflect.Type) (map[string]any, error) {
-	cols, err := g.structFields(t)
+func (b *Builder) structSchema(t reflect.Type) (map[string]any, error) {
+	cols, err := b.structFields(t)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +204,7 @@ type fieldCandidate struct {
 	field  fieldInfo
 }
 
-func (g *generator) structFields(t reflect.Type) ([]fieldInfo, error) {
+func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 	candidates := map[string][]fieldCandidate{}
 	order := 0
 	var walk func(rt reflect.Type, depth int, stack map[reflect.Type]bool) error
@@ -222,7 +246,7 @@ func (g *generator) structFields(t reflect.Type) ([]fieldInfo, error) {
 				name = sf.Name
 			}
 			fieldType := sf.Type
-			schema, err := g.typeSchema(fieldType)
+			schema, err := b.TypeSchema(fieldType)
 			if err != nil {
 				return fmt.Errorf("field %s.%s: %w", rt.Name(), sf.Name, err)
 			}
@@ -290,7 +314,7 @@ func (g *generator) structFields(t reflect.Type) ([]fieldInfo, error) {
 	return out, nil
 }
 
-func (g *generator) queryParameters(model any) ([]Parameter, error) {
+func (b *Builder) QueryParameters(model any) ([]QueryParameter, error) {
 	t := reflect.TypeOf(model)
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -298,15 +322,14 @@ func (g *generator) queryParameters(model any) ([]Parameter, error) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("query model must be a struct, got %v", t)
 	}
-	fields, err := g.structFieldsForQuery(t)
+	fields, err := b.structFieldsForQuery(t)
 	if err != nil {
 		return nil, err
 	}
-	params := make([]Parameter, 0, len(fields))
+	params := make([]QueryParameter, 0, len(fields))
 	for _, f := range fields {
-		params = append(params, Parameter{
+		params = append(params, QueryParameter{
 			Name:        f.Name,
-			In:          "query",
 			Description: f.Description,
 			Required:    f.Required,
 			Schema:      f.Schema,
@@ -315,7 +338,7 @@ func (g *generator) queryParameters(model any) ([]Parameter, error) {
 	return params, nil
 }
 
-func (g *generator) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
+func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 	var out []fieldInfo
 	seen := map[string]bool{}
 	var walk func(rt reflect.Type, stack map[reflect.Type]bool) error
@@ -352,7 +375,7 @@ func (g *generator) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 			if name == "" {
 				name = sf.Name
 			}
-			schema, err := g.typeSchema(sf.Type)
+			schema, err := b.TypeSchema(sf.Type)
 			if err != nil {
 				return fmt.Errorf("query field %s.%s: %w", rt.Name(), sf.Name, err)
 			}

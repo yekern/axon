@@ -1,7 +1,7 @@
 # API 文档(OpenAPI 3 + Scalar UI)
 
 > 状态:已确认|日期:2026-12-17
-> 关联代码:`router/route.go`、`router/router.go`、`apidoc/`、`bootstrap/apidocs.go`、`config/apidocs.go`、`scaffold/templates/{app/routes/api.go,internal/requests/ping.go,config.toml}.tmpl`
+> 关联代码:`router/route.go`、`router/router.go`、`apidoc/{apidoc.go,scalar.go}`、`apidoc/internal/{schema,openapi}`、`bootstrap/internal/{routerwire,cli}`、`config/types/apidocs.go`、`scaffold/templates/{app/routes/api.go,internal/requests/ping.go,config.toml}.tmpl`
 > 契约:[core-architecture.md](core-architecture.md) §5.1 / §6、[framework-overview.md](framework-overview.md)
 > 取代:无|被取代:无
 
@@ -29,7 +29,7 @@ apidoc.Generate(routes, Options) -> OpenAPI Document (typed structs)
 ```
 
 - `router` 只定义与 OpenAPI 无关的文档数据: `RouteDocs`、`RouteResponseDoc` 与 fluent 方法,不依赖 `apidoc`。
-- `apidoc` 只依赖 `router` 与 Go 标准库,不引入第三方 OpenAPI 库;OpenAPI JSON 结构由 `apidoc` 强类型结构体序列化,字段顺序/键稳定。
+- `apidoc` 只依赖 `router`、内部 `apidoc/internal/{schema,openapi}` 与 Go 标准库,不引入第三方 OpenAPI 库;OpenAPI JSON 结构由 `apidoc/internal/openapi` 强类型结构体序列化,字段顺序/键稳定。T110 后 `apidoc` 顶层仅保留 `Options/Document/...` 类型别名、`Generate/MarshalJSON` facade 与 `ScalarHTML`;`internal/schema` 负责反射 DTO schema,`internal/openapi` 负责 operation/parameter/response/JSON 生成,互不反向 import public `apidoc`。
 - `bootstrap`/`bootstrap/internal/routerwire` 负责 CLI 与运行时装配: `docs:generate` 通过 `boot()` 加载真实业务路由;`routerwire.RegisterAPIDocs` 在 `routerwire.FinalizeRouter` 注册 raw 路由,惰性 `sync.Once` 生成并缓存 spec。
 
 ### 2.2 Route 文档元数据
@@ -48,7 +48,7 @@ apidoc.Generate(routes, Options) -> OpenAPI Document (typed structs)
 
 `RouteInfo` 额外暴露 `Raw`、`Upgrade`、`Docs`,保证 generator 可过滤健康探针、raw 路由与 WebSocket upgrade 路由;业务 Web 路由可在模板中显式 `.Hidden()`。
 
-### 2.3 Schema 推导(`apidoc/schema.go`)
+### 2.3 Schema 推导(`apidoc/internal/schema/schema.go`)
 
 - 命名 struct 放入 `components.schemas` 并以 `$ref` 引用;类型重名时追加包名/序号消歧;递归/自引用通过已注册组件名安全终止。
 - 支持基本类型、指针(`nullable:true`,对 `$ref` 使用 `allOf` + `nullable`)、slice/array、`[]byte`(base64 string)、map(string key -> object additionalProperties)、匿名 struct、`time.Time`(string date-time)、实现 `encoding.TextMarshaler` 的自定义类型(string)。
@@ -63,6 +63,7 @@ apidoc.Generate(routes, Options) -> OpenAPI Document (typed structs)
 - 响应统一包裹为标准 `http.Response` 信封(`code/message/data/request_id`,以及 `pagination`/`cursor` 引用);显式 `.Response` 的 `body` 作为 `data` schema;`auth` 路由自动补 401,带 `Perm` 自动补 403;400/422/429 等由 handler 文档按需声明。
 - 标准 `components.schemas`: `ErrorResponse`、`Pagination`、`CursorPagination`。
 - `.Raw()`、`.Upgrade`、`.Docs.Hidden` 路由跳过;文档自身 `/openapi.json`、`/docs` 以 `.Raw()` 注册,不会出现在 spec。
+- T110 结构拆分:`internal/openapi` 的 `operation` 已拆为参数/query 装配、requestBody、`fillResponses`(显式响应、默认信封、401/403 错误补全)与 `applyOperationSecurity`(security/权限/guard/CSRF 扩展)独立阶段;生成 JSON 字段顺序与契约保持不变。
 
 ### 2.5 Scalar UI
 

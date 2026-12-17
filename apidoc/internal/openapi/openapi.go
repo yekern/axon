@@ -1,16 +1,16 @@
-// Package apidoc generates OpenAPI 3.0 documents from Axon route metadata and
-// DTO struct tags, and renders the optional Scalar API reference page.
-package apidoc
+// Package openapi builds OpenAPI 3.0 documents from Axon route metadata and
+// schema.Builder reflection results.
+package openapi
 
 import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/yekern/axon/apidoc/internal/schema"
 	"github.com/yekern/axon/router"
 )
 
@@ -104,11 +104,9 @@ type Components struct {
 
 type generator struct {
 	doc             *Document
-	schemas         map[string]any
+	schema          *schema.Builder
 	securitySchemes map[string]any
 
-	typeNames   map[reflect.Type]string
-	names       map[string]reflect.Type
 	reservedIDs map[string]bool
 	usedIDs     map[string]bool
 	usedTags    map[string]bool
@@ -126,10 +124,8 @@ func Generate(routes []router.RouteInfo, opts Options) (*Document, error) {
 		opts.Version = "dev"
 	}
 	g := &generator{
-		schemas:         map[string]any{},
+		schema:          schema.NewBuilder(),
 		securitySchemes: map[string]any{},
-		typeNames:       map[reflect.Type]string{},
-		names:           map[string]reflect.Type{},
 		reservedIDs:     map[string]bool{},
 		usedIDs:         map[string]bool{},
 		usedTags:        map[string]bool{},
@@ -184,7 +180,7 @@ func Generate(routes []router.RouteInfo, opts Options) (*Document, error) {
 	for _, tag := range tags {
 		doc.Tags = append(doc.Tags, Tag{Name: tag})
 	}
-	comp := &Components{Schemas: g.schemas}
+	comp := &Components{Schemas: g.schema.Schemas}
 	if len(g.securitySchemes) > 0 {
 		comp.SecuritySchemes = g.securitySchemes
 	}
@@ -205,7 +201,7 @@ func MarshalJSON(doc *Document) ([]byte, error) {
 }
 
 func (g *generator) registerStandardSchemas() {
-	g.schemas["ErrorResponse"] = map[string]any{
+	g.schema.Schemas["ErrorResponse"] = map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"code":       map[string]any{"type": "integer"},
@@ -215,7 +211,7 @@ func (g *generator) registerStandardSchemas() {
 		},
 		"required": []string{"code", "message"},
 	}
-	g.schemas["Pagination"] = map[string]any{
+	g.schema.Schemas["Pagination"] = map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"total":     map[string]any{"type": "integer", "format": "int64"},
@@ -224,7 +220,7 @@ func (g *generator) registerStandardSchemas() {
 		},
 		"required": []string{"total", "page", "page_size"},
 	}
-	g.schemas["CursorPagination"] = map[string]any{
+	g.schema.Schemas["CursorPagination"] = map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"limit":       map[string]any{"type": "integer"},
@@ -238,7 +234,7 @@ func (g *generator) registerStandardSchemas() {
 	// CursorPagination or ErrorResponse are renamed instead of overwriting
 	// the framework envelope schemas.
 	for _, name := range []string{"ErrorResponse", "Pagination", "CursorPagination"} {
-		g.names[name] = nil
+		g.schema.Names[name] = nil
 	}
 }
 
@@ -273,16 +269,49 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 		op.Parameters = append(op.Parameters, params...)
 	}
 	if rt.Docs.Request != nil {
-		schema, err := g.modelSchema(rt.Docs.Request)
+		body, err := g.requestBody(rt.Docs.Request)
 		if err != nil {
 			return nil, fmt.Errorf("request: %w", err)
 		}
-		op.RequestBody = &RequestBody{
-			Required: true,
-			Content:  map[string]MediaType{"application/json": {Schema: schema}},
-		}
+		op.RequestBody = body
 	}
+	if err := g.fillResponses(rt, op); err != nil {
+		return nil, err
+	}
+	g.applyOperationSecurity(rt, method, op)
+	return op, nil
+}
 
+func (g *generator) queryParameters(model any) ([]Parameter, error) {
+	query, err := g.schema.QueryParameters(model)
+	if err != nil {
+		return nil, err
+	}
+	params := make([]Parameter, 0, len(query))
+	for _, p := range query {
+		params = append(params, Parameter{
+			Name:        p.Name,
+			In:          "query",
+			Description: p.Description,
+			Required:    p.Required,
+			Schema:      p.Schema,
+		})
+	}
+	return params, nil
+}
+
+func (g *generator) requestBody(model any) (*RequestBody, error) {
+	s, err := g.schema.ModelSchema(model)
+	if err != nil {
+		return nil, err
+	}
+	return &RequestBody{
+		Required: true,
+		Content:  map[string]MediaType{"application/json": {Schema: s}},
+	}, nil
+}
+
+func (g *generator) fillResponses(rt router.RouteInfo, op *Operation) error {
 	if len(rt.Docs.Responses) == 0 {
 		op.Responses["200"] = Response{
 			Description: "OK",
@@ -291,7 +320,7 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 	} else {
 		for _, rd := range rt.Docs.Responses {
 			if rd.Status < 100 || rd.Status > 599 {
-				return nil, fmt.Errorf("invalid response status %d", rd.Status)
+				return fmt.Errorf("invalid response status %d", rd.Status)
 			}
 			key := strconv.Itoa(rd.Status)
 			desc := strings.TrimSpace(rd.Description)
@@ -317,9 +346,9 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 			var data any
 			includeData := false
 			if rd.Body != nil {
-				s, err := g.modelSchema(rd.Body)
+				s, err := g.schema.ModelSchema(rd.Body)
 				if err != nil {
-					return nil, fmt.Errorf("response %d: %w", rd.Status, err)
+					return fmt.Errorf("response %d: %w", rd.Status, err)
 				}
 				data = s
 				includeData = true
@@ -330,7 +359,6 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 			}
 		}
 	}
-
 	ensureError := func(status int, desc string) {
 		if _, ok := op.Responses[strconv.Itoa(status)]; ok {
 			return
@@ -351,7 +379,10 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 	if len(rt.Permissions) > 0 {
 		ensureError(http.StatusForbidden, "forbidden")
 	}
+	return nil
+}
 
+func (g *generator) applyOperationSecurity(rt router.RouteInfo, method string, op *Operation) {
 	if rt.Auth != router.AuthNone {
 		scheme := g.securityScheme(rt.Guard)
 		if rt.Auth == router.AuthOptional {
@@ -369,7 +400,6 @@ func (g *generator) operation(rt router.RouteInfo, method string, pathParams []P
 	if !rt.NoCSRF && unsafeMethod(method) {
 		op.XCSRFRequired = true
 	}
-	return op, nil
 }
 
 func (g *generator) operationID(rt router.RouteInfo, method string) (string, error) {
