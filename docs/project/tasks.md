@@ -356,11 +356,11 @@
 
 ### T28 工厂与数据填充
 
-- **行为**：`factory`（`Define/Make/Create/Count/State` + `WithSeed/WithOverrides` 确定性）；`seed`（`Seeder` 接口 + `Register` + `axon seed [--only][--force]`，生产需 `--force`）；`cmd/seed.go` 接入根命令。
-- **文件**：`factory/factory.go`、`seed/seeder.go`、`cmd/seed.go`
+- **行为**：`factory` 泛型工厂：`Define[T](name,build)` + `(*Definition[T]).State(name,apply)` + `Make/WithSeed/WithState/WithOverrides` 确定性（`gofakeit.New(seed)`；Count 用同一 faker 产生确定性序列）+ `Create/Count`（GORM 落库；无 error 返回签名下缺失定义/类型不匹配/落库失败 panic 并带上下文）；`seed` 有序注册表：`Seeder{Run(ctx) error}` + `Register`（同名原位替换）+ `Run(ctx, only...)`（仅支持逗号分隔 names，未知 name 先校验全部失败，按注册顺序执行，首错中止包装）；`bootstrap.NewRootCommand` 内置 `seed` 命令（`--only`/`--force`，生产无 `--force` 拒绝，懒 boot）；`make factory/seeder` 模板改为可编译骨架（`factory.Define` + gofakeit / `seed.Register` + `Run(context.Context) error`）。
+- **文件**：`factory/{factory.go,factory_test.go}`、`seed/{seeder.go,seeder_test.go}`、`bootstrap/{seed.go,run.go,run_test.go}`、`scaffold/templates/make/{factory.go.tmpl,seeder.go.tmpl}`、`scaffold/make_test.go`
 - **依赖**：T3、T8（根命令）、T9b（make factory/seeder 模板）
 - **验收线**：`go test ./factory -run 'TestDefine|TestMake|TestCreate|TestCount|TestState|TestSeed|TestOverride'` 全绿；`axon make factory User` 生成可编译文件；`axon seed --only users` 跑通一个 seeder；production 无 `--force` 拒绝执行
-- **状态**：未开始
+- **状态**：已实现
 
 ---
 

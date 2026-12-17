@@ -1,7 +1,7 @@
 # 工厂与数据填充（factory + faker + seeder）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`factory/`、`seed/`、`cmd/seed.go`
+> 关联代码：`factory/`、`seed/`、`bootstrap/seed.go`（根命令由 bootstrap.NewRootCommand 统一构建）
 > 契约：无独立配置（纯代码能力）
 > 取代：无｜被取代：无
 
@@ -14,7 +14,7 @@
 引用 `github.com/brianvoe/gofakeit/v7`（Go 事实标准，活跃维护），**直接引用、不封装**（同 lancet）：
 
 - 业务/测试代码 `import "github.com/brianvoe/gofakeit/v7"` 即用；`axon new` 生成的 `go.mod` 直接带该依赖（归入 T9）。
-- **确定性**：`faker := gofakeit.New(seed)`，同 seed 同数据，测试可复现。
+- **确定性**：`faker := gofakeit.New(seed)`，同 seed 同数据，测试可复现。注意 gofakeit v7 的 `seed == 0` 会改用 crypto 随机源；需要包含 0 的确定性请用 `gofakeit.NewFaker(rand.NewPCG(seed, seed), true)`（`factory` 包已这样构建）。
 - **结构体填充**：`gofakeit.Struct(&model)` 按字段名/类型推断填充（复杂/关联字段建议在 factory 里显式写）。
 
 ## 3. Factory（模型工厂）
@@ -36,7 +36,7 @@ func Count[T any](name string, n int, db *gorm.DB, opts ...Option) []T // 批量
 ```
 
 - **Make**（内存）/ **Create**（落库）/ **Count**（批量）；`State` 定义命名变体（admin/active）。
-- **确定性**：`WithSeed(n)` 同 seed 产出相同数据，测试可复现。
+- **确定性**：`WithSeed(n)` 同 seed 产出相同数据，测试可复现（含 `n=0`，内部用 `gofakeit.NewFaker(rand.NewPCG(seed, seed), true)` 规避 gofakeit 的 seed=0 随机特例；`Count` 用同一 faker 流生成确定性序列）。
 - 定义放项目的 `database/factories/`（`make factory` 生成），框架只提供 `factory` 机制与选项。
 
 ## 4. Seeder（数据填充）
@@ -47,13 +47,15 @@ type Seeder interface {
     Run(ctx context.Context) error
 }
 
-func Register(name string, s Seeder) // 注册（可按顺序多次调用）
+func Register(name string, s Seeder) // 注册（可按顺序多次调用；同名原位替换）
+func Names() []string                // 注册顺序快照
+func Run(ctx context.Context, only ...string) error // 空 only=全量；逗号分隔名称；未知先报错；首错中止
 ```
 
-- 命令：`axon seed`（全量）、`axon seed --only users`（单个）。
-- 按注册顺序执行；依赖顺序用 `--only` 手动控制；任一 seeder 返回 error 则中止并报错。
-- **生产保护**：`app.env=production` 下需显式 `--force`（防误刷生产库，与 migrate 同款保护）。
-- 定义放项目 `database/seeders/`（`make seeder` 生成），框架提供 `Seeder` 接口 + 注册表 + `seed` 命令。
+- 命令：`axon seed`（全量）、`axon seed --only users`（单个）/`--only users,posts`（逗号分隔）；命令位于 `bootstrap/seed.go` 并注册进 `bootstrap.NewRootCommand`。
+- 按注册顺序执行；依赖顺序用 `--only` 手动控制；任一 seeder 返回 error 则中止并报错；显式空白 `--only ""` 报错而不退化为全量。
+- **生产保护**：`app.env=production` 下需显式 `--force`（防误刷生产库）。
+- 定义放项目 `database/seeders/`（`make seeder` 生成，含 `init()` 调用 `seed.Register`）；生成项目的 `app/providers.go` 空白导入 `database/factories` 与 `database/seeders`，使工厂/填充器注册自动生效。
 
 ## 5. make 命令
 
