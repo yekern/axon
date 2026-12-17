@@ -56,7 +56,8 @@
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架 |
 
 - **命名转换**：`user_order` → 文件 `user_order.go`、类型 `UserOrder`（复用 lancet `strutil`）。
-- **model 字段**：`--fields` 解析 `name:type` 生成字段 + tag；外键/关联等复杂字段不自动生成，骨架留 TODO。
+- **model 字段**：`--fields` 解析 `name:type` 生成字段 + tag；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
+- **starter 视图**：模板自带 `views/home.html`（`{{define "content"}}`），保证新项目（默认 `view.dir=./views`）可直接启动；`make migration` 为版本号创建独占锁文件，避免并发调用产生重复 goose 版本。
 - **可选后续**：`make command`（cobra 命令）、`make event`（事件+注册）、`make route`（路由片段）。
 - **约束**：`make` 是**一次性文件生成**，不是编译期代码生成（不违背「不用 wire/go:generate」的非目标）；只在已生成的项目目录内运行（检测 `app/`/`internal/` 布局，否则报错）。
 

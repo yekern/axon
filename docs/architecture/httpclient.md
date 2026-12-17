@@ -27,7 +27,7 @@ func (c *Client) Delete(ctx context.Context, url string, result any) error
 func (c *Client) R(ctx context.Context) *resty.Request  // 逃逸口：复杂请求回退 resty 链式
 ```
 
-- **默认超时**：`timeout`（整体）+ `connect_timeout`（连接），杜绝 net/http 零超时。
+- **默认超时**：`timeout`（整体，覆盖 `Get/Post/Put/Delete` 的所有重试尝试）+ `connect_timeout`（连接），杜绝 net/http 零超时。`R(ctx)` 逃逸口保留调用方 ctx（可自行 `context.WithTimeout` 控制整体），底层 http.Client 超时按单次尝试兜底。
 - **重试**：`retry` 次数 + 指数退避（`retry_wait`→`retry_max_wait`）；默认只对幂等方法（GET/HEAD/PUT/DELETE）重试，POST 需显式开启（防重复副作用）。
 - **request-id 传播**：从 `ctx` 取 [logger.md](logger.md) 的 request-id，设 `X-Request-ID` 头，打通链路。
 - **日志**：`logger` 注入——请求/响应在 debug 记一条（URL/method/status/耗时），响应体与敏感头（Authorization）不打（对齐 [logger.md](logger.md) 脱敏）。

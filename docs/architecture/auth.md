@@ -19,6 +19,7 @@ type Identity struct {
     UserID   string
     TenantID string   // 多租户（无租户为空）
     Roles    []string // 可选：角色（权限码不内嵌 JWT，仅身份）
+    Guard    string   // 认证该身份的 JWT guard（权限缓存按 guard 隔离）
 }
 ```
 
@@ -46,7 +47,7 @@ func (m *JWTManager) RevokeAll(userID string) error           // 强制下线
 - **身份放 JWT**（用户 ID、租户、可选角色）；权限码不在 JWT 里，请求时经 Authorizer 解析（§5）。
 - **算法白名单**：`algo` 只允许 HS256/HS384/HS512；禁止 `none`，解析时固定用配置算法、不信任 header 的 `alg`（防 HS/RS 混淆）。
 - **校验**：签名 → `exp` → `iss`/`aud` → 租户/账号状态；任一失败返回 401。
-- **密钥来源**：`jwt.secret`（HS，32+ 字节）；`key:generate` 生成 `app.key`（[crypt.md](crypt.md)）与 `jwt.secret` 两个独立密钥，不混用。首版仅 HS256/HS384/HS512，不支持 RS。
+- **密钥来源**：多 guard 配置在 `[jwt.guards.<name>] secret`（HS，32+ 字节）；`key:generate` 生成 `app.key`（[crypt.md](crypt.md)）与 `jwt.secret` 两个独立密钥，不混用；未配置 `guards` 时顶层 `jwt.secret` 作为 default guard 的兼容简写。首版仅 HS256/HS384/HS512，不支持 RS。
 
 ## 4. refresh token 与撤销 / 登出
 
@@ -69,7 +70,8 @@ type Authorizer interface {
 - **多权限码语义固定为 all-of**：`Route.Permissions` 多个码须全部满足；单码内部的 `any-of` 用 `|` 分隔（如 `user:read|user:write`）。
 - 内置 `RBACAuthorizer`：角色 → 权限码，查 DB（或缓存），支持超级管理员短路。
 - **多租户范围**：`Authorizer.Check` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含租户（`perm:<tenantID>:v<N>:<userID>`）。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
-- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。
+- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限；`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误。
+- **refresh 并发**：`Refresh` 的消费旧 token + 签发新 token 与 `RevokeAll` 按用户串行化（`AtomicLockStore` 跨实例锁，缺失时进程内锁），避免强制下线与刷新竞争留下有效 refresh token。
 - **单请求去重**：`Check` 结果经 `Context.HasScope/AddScope`（[core-architecture.md](core-architecture.md) §4.1）缓存，同一请求重复校验直接命中（由 `middleware.Require` 维护）。
 
 ## 6. 鉴权 / 权限中间件

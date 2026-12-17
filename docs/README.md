@@ -7,6 +7,7 @@
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [project/tasks.md](project/tasks.md) — 开发计划（T1–T39 依赖顺序与状态）
+- [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 
 ## 能力设计（architecture/）
 

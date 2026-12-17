@@ -58,7 +58,7 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 - **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`app.SetFilesystem`；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
 - **路径安全**：`local` 驱动 `Put/Get` 前对 key 做 `path.Clean` 并校验结果仍落在固定目录 `./storage` 内，拒绝 `..` 越界与绝对路径逃逸。
 - **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；本地/S3 无法直传时返回 `ErrUnsupported`，由调用方降级为「服务端中转上传」。
-- **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。
+- **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。OSS/OBS/Kodo 端点与域名统一归一化后强制 HTTPS（endpoint 带不带 scheme 都可，URL 不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
 - **后端差异收敛**：各云 SDK 的 PutOption（ACL、ContentType、分片阈值、CDN 域名）统一成 `PutOption` 函数式选项，未知选项按驱动忽略或报错。
 
 ## 3. 配置

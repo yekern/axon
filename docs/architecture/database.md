@@ -70,7 +70,8 @@ type Model struct {
 func (m *Model) BeforeCreate(tx *gorm.DB) error   // ID 为空时生成雪花 ID（已设则跳过）
 ```
 
-- **ID 策略**：`Model` 基类主键固定 `uint64`，`app.id_strategy` 支持 `snowflake | auto`（auto=DB 自增、`BeforeCreate` 跳过生成）；`snowflake` 用 `bwmarrin/snowflake` 保证分布式唯一、时序递增。**uuid 主键用独立的 `UUIDModel` 基类**（`ID string` + `type:char(36)`，`BeforeCreate` 生成 UUID），不通过 `id_strategy` 切换。
+- **ID 策略**：`Model` 基类主键固定 `uint64`，`app.id_strategy` 支持 `snowflake | auto`（auto=DB 自增、`BeforeCreate` 跳过生成）；`snowflake` 用 `bwmarrin/snowflake` 保证分布式唯一、时序递增，节点号由 `app.snowflake_node`（0..1023，默认 1）配置——**多实例部署必须为每个实例配置不同节点号**，否则同一毫秒内会生成重复 ID。**uuid 主键用独立的 `UUIDModel` 基类**（`ID string` + `type:char(36)`，`BeforeCreate` 生成 UUID），不通过 `id_strategy` 切换。
+- **生产 AutoMigrate 保护**：bootstrap 把 `app.env` 写入 database 包，`database.AutoMigrate` 在 `production` 下直接返回错误，只允许版本化迁移。
 - **软删除内建**：`gorm.DeletedAt` 类型使查询/删除自动过滤已删记录；`Unscoped()` 逃逸。
 - 业务模型嵌入 `database.Model` 即获得主键/时间戳/软删/ID 生成，无需重复。
 

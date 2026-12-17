@@ -26,7 +26,7 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error // 走
 ```
 
 - **单通道失败隔离**：某通道 error 记日志继续投递其余通道，最终返回聚合 error（不因邮件失败阻断短信）。
-- **异步投递**：默认同步；`SendAsync` 走 [queue.md](queue.md)（邮件/短信批量场景）。
+- **异步投递**：默认同步；`SendAsync` 走 [queue.md](queue.md)（邮件/短信批量场景）。队列重试时已成功通道记录在 `msg.Headers["axon:notified"]`，驱动持久化该头时只重发失败通道（Redis/database/memory/RabbitMQ；NSQ/RocketMQ 重投原始消息仍可能整条重发）。
 - **复用**：不重写 mail/sms/ws，只做多通道编排与失败隔离。
 
 ## 3. 决策

@@ -139,6 +139,7 @@ type AppConfig struct {
     Key      string `mapstructure:"key"`      // 应用密钥（唯一必需），base64 32 字节，key:generate 生成
     Timezone string `mapstructure:"timezone"`    // 全局时区，默认 UTC；bootstrap 设 time.Local，cron/logger 缺省跟随
     IDStrategy string `mapstructure:"id_strategy"` // snowflake|auto（database.Model 主键策略，默认 snowflake；uuid 用 UUIDModel）
+    SnowflakeNode int64 `mapstructure:"snowflake_node"` // 雪花节点号 0..1023（默认 1；多实例必须各自不同）
 }
 
 type ServerConfig struct {
@@ -180,6 +181,12 @@ type RedisConfig struct {
 }
 
 type JWTConfig struct {
+    Default string                    `mapstructure:"default"` // 默认 guard 名（"" → "default"）
+    Secret  string                    `mapstructure:"secret"`  // 兼容简写：未配置 guards 时作为 default guard 密钥
+    Guards  map[string]JWTGuardConfig `mapstructure:"guards"`  // 多 guard：每个账号体系独立 secret/issuer/audience/TTL
+}
+
+type JWTGuardConfig struct {
     Secret     string `mapstructure:"secret"`      // HS 签名密钥（32+ 字节）
     Algo       string `mapstructure:"algo"`        // HS256|HS384|HS512（白名单，禁止 none）
     Issuer     string `mapstructure:"issuer"`
@@ -222,6 +229,7 @@ url = "https://api.example.com"   # 对外 base URL，绝对/签名 URL 用
 key = "base64:..."      # key:generate 生成，勿硬编码；生产用 AXON_APP_KEY
 timezone = "UTC"        # 全局时区，bootstrap 设 time.Local
 id_strategy = "snowflake"  # snowflake | auto（Model 基类主键策略）
+snowflake_node = 1         # 雪花节点号 0..1023；多实例部署每个实例必须不同
 
 [server]
 host = "0.0.0.0"

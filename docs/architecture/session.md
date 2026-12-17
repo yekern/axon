@@ -55,7 +55,7 @@ func (c *CSRF) Verify(stored, provided string) bool    // subtle.ConstantTimeCom
 
 - **作用域与 JWT API 豁免**：CSRF 依赖浏览器自动携带 cookie；Bearer JWT 在 `Authorization` 头、浏览器不自动带，故**无状态 JWT API 天然免疫 CSRF**。中间件按「请求带 `Authorization` 头（Bearer）→ 跳过」判定（早于鉴权即可判断，无需等鉴权结果）；`Route.NoCSRF=true` 显式豁免（服务端回调等，见 [core-architecture.md](core-architecture.md) §4.3）。默认对「有 session 的写请求」全局校验。
 - **流程**：GET 时 `Token()` 用 `crypt.Random(32)` 生成并存入 session；`POST/PUT/PATCH/DELETE` 从 `X-CSRF-Token` 头或 `_csrf` 表单字段取回，与 session 值 `subtle.ConstantTimeCompare` 比对，不符返回 403。
-- **Token 生命周期**：`Token()` 首次访问生成并写入 session；登录/提权后随 `Session.Regenerate()` 一并轮换。
+- **Token 生命周期**：`Token()` 首次访问生成并写入 session（同时把 session ID 绑定在 `_csrf_sid`）；登录/提权后随 `Session.Regenerate()` 一并轮换；同一请求内 `Regenerate()` 后立刻 `c.Render` 时，模板 `{{csrf}}` 会检测绑定不匹配并生成/写回新 token，保证渲染出的表单首个 POST 可用。
 - **加固（可选）**：`Origin`/`Referer` 校验为第二道防线；`SameSite=lax` 已阻断大多数跨站，`SameSite=None` 必须 `Secure=true`。
 - **安全方法豁免**：`safe_methods`（GET/HEAD/OPTIONS/TRACE）跳过校验。
 - **双通道**：SPA 走 header，服务端渲染表单走隐藏字段，同一套中间件。

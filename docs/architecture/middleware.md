@@ -42,7 +42,7 @@ type CorsConfig struct {
 }
 ```
 
-- 预检 `OPTIONS` 直接 204 返回并带 `Access-Control-*` 头；非白名单 origin 不返回 CORS 头。
+- 预检 `OPTIONS` 直接 204 返回并带 `Access-Control-*` 头；非白名单 origin 不返回 CORS 头。未匹配路由（404）与未显式注册 OPTIONS 的预检同样经过全局中间件链（`NoRoute` 链），因此 CORS/RequestID/AccessLog/BodyLimit 对 404 也生效。
 - `*` 与 `AllowCredentials=true` 不能同用（浏览器限制，启动期校验）。
 
 ## 3. 限流
@@ -81,7 +81,8 @@ func MethodOverride() func(*http.Request)  // POST 时读 _method（query/body�
 内置匿名健康检查路由（不鉴权）：
 
 - `GET /healthz`（liveness）：进程存活即 200；
-- `GET /readyz`（readiness）：探测依赖（DB ping、Redis ping、queue 连接），全就绪 200，否则 503 + 明细。
+- `GET /readyz`（readiness）：探测依赖（DB ping、Redis ping、queue 连接/建表、cron 运行态），全就绪 200，否则 503 + 明细；
+- 两条健康路由以 `Route.Raw()` 注册，绕过全局中间件链（不创建 session、不校验 CSRF、不计入限流、不记访问日志），避免探针被限流或污染会话存储。`Route.Raw()` 仅供此类无副作用端点使用。
 
 `serve` 启动后由编排/负载均衡探活；探针经 `bootstrap.RegisterProbe(name, fn)` 注册——DB/Redis 探针由 T8 内建，queue/cron 探针由 T13/T18 各自注册（见 core §3）。
 

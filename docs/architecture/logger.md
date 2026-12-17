@@ -41,7 +41,7 @@ func Sync()                                    // 退出前 flush（bootstrap de
 
 **敏感信息脱敏（默认开启）**：
 
-- gorm SQL 参数脱敏、`Authorization`/`Cookie`/密码/手机号/token 等敏感字段按规则打码后才落日志；
+- gorm SQL 参数脱敏（含 `db.Scan` 的 Recorder 路径，通过 `gormlogger.RecorderParamsFilter` 保持占位符）、`Authorization`/`Cookie`/密码/手机号/token 等敏感字段按规则打码后才落日志；`Mask` 同时匹配带引号/表限定的列名（`users`.`password` = '...'）与 gorm 错误文本中的敏感值；
 - `AccessLog` 不记录 `Authorization`、`Cookie` 头与请求体，query 中的 token 打码；
 - SMS/Mail 的 `log` 驱动在生产环境（`app.env=production`）拒绝启动（见 [sms.md](sms.md)/[mail.md](mail.md)）。
 

@@ -42,11 +42,11 @@ type Handler func(ctx context.Context, msg *Message) error
 
 要点：
 
-- **统一重试 + 死信**：`retry.go` 封装消费循环——Handler 返回 error 则重试，超过 `retry_max` 投递到 `<topic>.dlq` 死信主题，避免毒消息无限 requeue。`Attempts` 由各驱动自带的投递计数（NSQ/RocketMQ）或 redis stream 的 `xclaim` 重试次数填充，驱动缺失时框架自增。
-- **panic 恢复**：消费循环外包 `recover`，Handler panic 转为 error 走重试/死信并记录堆栈，不击穿消费 goroutine。
-- **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别、RabbitMQ 用 TTL+DLX、Redis 用 sorted set 延迟队列、database 用 `available_at` 列；NSQ/sync 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
+- **统一重试 + 死信**：`retry.go` 封装消费循环——Handler 返回 error 则重试，超过 `retry_max` 投递到 `<topic>.dlq` 死信主题，避免毒消息无限 requeue。`Attempts` 由各驱动自带的投递计数（NSQ/RocketMQ）或 redis stream 的 `XAUTOCLAIM` 重试次数填充，驱动缺失时框架自增。Redis 消费者组从 `0` 起建组（消费前已发布的消息也会投递），每 15s `XAUTOCLAIM` 回收超过 30s 未 ack 的 pending 消息；重试/死信只有在重新入队成功后才 XACK 原消息；非法 JSON/缺字段的毒消息转入 `<topic>.dlq` 而不中断消费。RabbitMQ/NSQ/RocketMQ 同样在死信/重试发布失败时保留/requeue 原消息，避免丢失。
+- **panic 恢复**：消费循环外包 `recover`，Handler panic 转为 error 走重试/死信并记录堆栈（统一 zap 日志），不击穿消费 goroutine。
+- **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别、RabbitMQ 用逐消息 Expiration + DLX（delay 队列绑定到命名 exchange，空 exchange 走默认交换机按队列名路由）、Redis 用 sorted set 延迟队列（`ZREM` 原子抢占后入 stream，失败回写）、database 用 `available_at` 列；NSQ/sync 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
 - **驱动差异收敛**：`PublishOption`（`WithTag`→RocketMQ tags、`WithRoutingKey`→RabbitMQ routing key、`WithDelay`）与 `ConsumeOption`（`WithConcurrency`）统一成函数式选项；不同驱动忽略或报错未知选项。
-- **database 驱动**：`NewWithDeps`（bootstrap 调 `queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env})`）注入 GORM 连接；消息 JSON 存 `queue_jobs`（`topic`/`payload`/`available_at`/`locked_until`）；消费者轮询 `poll_interval`，条件 UPDATE 抢占行 + 30s lease（处理中自动续租），按 `Process` 结果 ack 删除 / 重试回写 / 死信写 `<topic>.dlq`；`table` 可配并做标识符校验；多消费者竞争领取（group 忽略）。
+- **database 驱动**：`NewWithDeps`（bootstrap 调 `queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env})`）注入 GORM 连接；消息 JSON 存 `queue_jobs`（`topic`/`payload`/`available_at`/`locked_until`/`locked_by`）；消费者轮询 `poll_interval`，条件 UPDATE 抢占行（写入本次 lease token）+ 30s lease（续租与 ack/重试/死信都校验 `locked_by` 所有权），按 `Process` 结果 ack 删除 / 重试回写 / 死信写 `<topic>.dlq`；无法解码的毒行直接移入死信而不会卡死消费者；`table` 可配并做标识符校验；多消费者竞争领取（group 忽略）。
 - **database 表创建**：`app.env != production`（本地/测试）驱动打开时自动 `EnsureDatabaseQueueTable` 建表，便于直接运行；`app.env=production` **不自动建表**，由 `axon migrate` 在跑完文件迁移后调用 `queue.EnsureDatabaseQueueTable(app.DB(), cfg.Queue.Database.Table)` 幂等建表/补列（遵循 `queue.database.table`）；生产未迁移时 Publish/Consume 返回明确错误提示运行 `axon migrate`；`migrate:rollback` 不回滚/删除队列表，避免误删队列数据。
 - **sync 驱动（开发/测试）**：`Publish` 直接在调用方 goroutine 同步执行已通过 `Consume` 注册的 topic handler（handler panic 由 `Process` 恢复为 error），handler 错误直接返回给 `Publish`，不持久化、不重试、不写入死信；无订阅消费者时返回错误；`WithDelay` 返回 `ErrUnsupported`；`CheckProduction` 在 `app.env=production` 拒绝 `sync`。适合本地/测试不想启 worker/队列时。
 - **连接**：`redis` 驱动复用框架已有的 go-redis 连接；database 复用框架 GORM 默认连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `app.SetQueue`。
