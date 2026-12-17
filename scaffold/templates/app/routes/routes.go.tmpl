@@ -1,0 +1,11 @@
+package routes
+
+import "github.com/yekern/axon/router"
+
+// Register mounts every business route group. Split new route domains into
+// additional files in this package (e.g. admin.go, callbacks.go) and call them
+// from here.
+func Register(r *router.Router) {
+	registerWeb(r)
+	registerAPI(r)
+}

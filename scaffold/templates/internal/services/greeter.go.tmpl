@@ -1,0 +1,17 @@
+package services
+
+// Greeter is a minimal business service demonstrating constructor injection.
+type Greeter struct{}
+
+// NewGreeter constructs Greeter.
+func NewGreeter() *Greeter {
+	return &Greeter{}
+}
+
+// Greet returns a greeting for name (defaults to "axon").
+func (g *Greeter) Greet(name string) string {
+	if name == "" {
+		name = "axon"
+	}
+	return "hello, " + name
+}

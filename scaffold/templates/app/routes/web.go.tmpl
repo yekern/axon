@@ -1,0 +1,13 @@
+package routes
+
+import (
+	"{{.Module}}/internal/handlers"
+
+	"github.com/yekern/axon/router"
+)
+
+// registerWeb mounts browser-facing routes (HTML views, forms, sessions).
+func registerWeb(r *router.Router) {
+	home := handlers.NewHomeHandler()
+	r.GET("/", home.Index).Name("web.home")
+}

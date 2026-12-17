@@ -1,0 +1,36 @@
+package handlers
+
+import (
+	"{{.Module}}/internal/services"
+
+	"github.com/yekern/axon/router"
+)
+
+// PingHandler demonstrates JSON responses, constructor-injected services and
+// request validation.
+type PingHandler struct {
+	greeter *services.Greeter
+}
+
+// NewPingHandler constructs PingHandler with its service dependency.
+func NewPingHandler(greeter *services.Greeter) *PingHandler {
+	return &PingHandler{greeter: greeter}
+}
+
+// Ping returns a greeting (GET /api/ping?name=you).
+func (h *PingHandler) Ping(c *router.Context) {
+	c.Success(map[string]any{"message": h.greeter.Greet(c.Query("name"))})
+}
+
+type echoRequest struct {
+	Message string `json:"message" form:"message" validate:"required,min=1,max=200"`
+}
+
+// Echo validates and echoes JSON/form input (POST /api/echo).
+func (h *PingHandler) Echo(c *router.Context) {
+	var in echoRequest
+	if !c.BindAndValidate(&in) {
+		return
+	}
+	c.Success(map[string]any{"echo": in.Message})
+}

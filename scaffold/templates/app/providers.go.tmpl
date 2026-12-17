@@ -1,6 +1,7 @@
 package app
 
 import (
+	approutes "{{.Module}}/app/routes"
 	_ "{{.Module}}/database/factories"
 	_ "{{.Module}}/database/seeders"
 
@@ -22,6 +23,6 @@ func routes(app *axon.Application) error {
 	for _, mw := range Middleware() {
 		r.Use(mw)
 	}
-	Routes(r)
+	approutes.Register(r)
 	return nil
 }

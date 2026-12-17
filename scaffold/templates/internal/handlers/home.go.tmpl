@@ -1,0 +1,16 @@
+package handlers
+
+import "github.com/yekern/axon/router"
+
+// HomeHandler renders the starter web page.
+type HomeHandler struct{}
+
+// NewHomeHandler constructs HomeHandler.
+func NewHomeHandler() *HomeHandler {
+	return &HomeHandler{}
+}
+
+// Index renders the starter view (views/home.html) with the request locale.
+func (h *HomeHandler) Index(c *router.Context) {
+	c.Render("home", nil)
+}

@@ -72,18 +72,19 @@ func modelImports(fields []Field) ([]string, error) {
 type kindSpec struct {
 	template string
 	target   string
+	prefix   string
 	ext      string
 	pkg      string
 }
 
 var kinds = map[string]kindSpec{
-	"model":      {"model.go.tmpl", "internal/models", ".go", "models"},
-	"handler":    {"handler.go.tmpl", "internal/handlers", ".go", "handlers"},
-	"service":    {"service.go.tmpl", "internal/services", ".go", "services"},
-	"provider":   {"provider.go.tmpl", "app/providers", ".go", "providers"},
-	"middleware": {"middleware.go.tmpl", "app/middleware", ".go", "middleware"},
-	"factory":    {"factory.go.tmpl", "database/factories", ".go", "factories"},
-	"seeder":     {"seeder.go.tmpl", "database/seeders", ".go", "seeders"},
+	"model":      {"model.go.tmpl", "internal/models", "", ".go", "models"},
+	"handler":    {"handler.go.tmpl", "internal/handlers", "", ".go", "handlers"},
+	"service":    {"service.go.tmpl", "internal/services", "", ".go", "services"},
+	"provider":   {"provider.go.tmpl", "app", "provider_", ".go", "app"},
+	"middleware": {"middleware.go.tmpl", "app/middleware", "", ".go", "middleware"},
+	"factory":    {"factory.go.tmpl", "database/factories", "", ".go", "factories"},
+	"seeder":     {"seeder.go.tmpl", "database/seeders", "", ".go", "seeders"},
 }
 
 // Kinds lists the supported make kinds.
@@ -201,7 +202,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		data.Fields = fields
 		data.Imports = imports
 	}
-	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, data.FileName+spec.ext), data)
+	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.ext), data)
 }
 
 // reserveMigrationVersion atomically claims a numeric goose version by creating
