@@ -11,7 +11,7 @@
 - [manual/README.md](manual/README.md) — 使用手册总索引（索引 1 篇 + 全局入门 3 篇 + 能力文档 29 篇，共 33 篇）
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T68 两轮审查整改任务已全部完成，含依赖、文件、验收与回归测试）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T76 已完成；T77–T87 为阶段 6 后续演进规划，含依赖、文件、验收与回归测试）
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）
@@ -29,6 +29,11 @@
 - [reviews/2026-12-17-api-docs-scalar/report.md](reviews/2026-12-17-api-docs-scalar/report.md) — API 文档(OpenAPI 3 + Scalar UI)实现快照（2026-12-17，只读）
 - [reviews/2026-12-17-merged-config/report.md](reviews/2026-12-17-merged-config/report.md) — 类型化配置段与多文件合并重构快照（2026-12-17，只读）
 - [reviews/2026-12-17-feature-slice-review/report.md](reviews/2026-12-17-feature-slice-review/report.md) — 按功能切片审查与整体链路审查快照（2026-12-17，只读）
+
+## 验收与集成测试门禁
+- 发布/收尾验收脚本：`scripts/verify-release.sh`（框架 `build/vet/test/-race` → `axon new` 生成项目 → `go mod tidy/build/test` → `migrate/seed` → 启动 `serve` 校验 `/healthz`、`/api/ping`、`/openapi.json` → SIGTERM 退出码 0 → 多实例集成测试入口）。
+- 多实例集成测试：`go test ./integration -count=1 -v`。真实 Redis 相关用例需要设置 `AXON_TEST_REDIS_ADDR`;未设置或不可达时明确 `SKIP` 并输出原因。真实 broker(NSQ/RocketMQ/RabbitMQ)验证归属 T81,未配置 `AXON_TEST_NSQD` / `AXON_TEST_ROCKETMQ_ENDPOINT` / `AXON_TEST_RABBITMQ_URL` 时同样明确跳过,不伪造通过。
+- `scripts/verify-release.sh` 在未提供外部 Redis 时会启动临时 miniredis 仅用于生成项目 serve 冒烟,不会把它当作多实例集成测试通过;任何一步失败脚本非零退出并清理临时目录/子进程。
 
 ## 能力设计（architecture/）
 

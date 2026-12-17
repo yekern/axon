@@ -2,17 +2,27 @@ package scaffold
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
 )
 
-// TestGeneratedProjectBuilds compiles the generated skeleton through the real
-// Go toolchain. Development checkouts must automatically wire the local module
-// replace; release builds resolve the pinned framework version from the proxy.
+// TestGeneratedProjectBuilds compiles and runs the generated skeleton through
+// the real Go toolchain and process lifecycle: tidy/build/test, migrate, seed,
+// serve health/API/OpenAPI smoke, then graceful SIGTERM exit 0. Development
+// checkouts must automatically wire the local module replace; release builds
+// resolve the pinned framework version from the proxy.
 func TestGeneratedProjectBuilds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping generated project build in -short mode")
@@ -28,22 +38,145 @@ func TestGeneratedProjectBuilds(t *testing.T) {
 	if !strings.Contains(string(b), "replace github.com/yekern/axon =>") {
 		t.Skip("test binary was built from a published release; generated project resolves via module proxy")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
+	run := func(name string, env []string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		cmd.Env = append(cmd.Env, env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s failed: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
 	for _, args := range [][]string{
 		{"mod", "tidy"},
 		{"build", "./..."},
 		{"test", "./..."},
 	} {
-		cmd := exec.CommandContext(ctx, "go", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("go %s failed: %v\n%s", strings.Join(args, " "), err, out)
-		}
+		run("go", nil, args...)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "go.sum")); err != nil {
 		t.Fatalf("generated project has no go.sum after tidy: %v", err)
 	}
+
+	// migrate/seed/serve smoke uses a local Redis-compatible server when no
+	// external Redis is supplied, so the verification gate works offline.
+	redisAddr := strings.TrimSpace(os.Getenv("AXON_TEST_REDIS_ADDR"))
+	var mr *miniredis.Miniredis
+	if redisAddr == "" {
+		mr, err = miniredis.Run()
+		if err != nil {
+			t.Fatalf("start miniredis: %v", err)
+		}
+		t.Cleanup(mr.Close)
+		redisAddr = mr.Addr()
+	}
+	appBin := filepath.Join(t.TempDir(), "verify-app")
+	run("go", nil, "build", "-o", appBin, ".")
+	baseEnv := []string{
+		"AXON_APP_ENV=local",
+		"AXON_REDIS_ADDR=" + redisAddr,
+		"AXON_SERVER_HOST=127.0.0.1",
+	}
+	run(appBin, baseEnv, "migrate")
+	run(appBin, baseEnv, "seed")
+
+	port := freePort(t)
+	logFile, err := os.CreateTemp(t.TempDir(), "serve-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := exec.Command(appBin, "serve")
+	serve.Dir = dir
+	serve.Env = append(append(os.Environ(), baseEnv...), "AXON_SERVER_PORT="+strconv.Itoa(port))
+	serve.Stdout = logFile
+	serve.Stderr = logFile
+	if err := serve.Start(); err != nil {
+		t.Fatalf("start serve: %v", err)
+	}
+	var waitErr error
+	exited := make(chan struct{})
+	go func() {
+		waitErr = serve.Wait()
+		close(exited)
+	}()
+	cleanupProcess := func() {
+		select {
+		case <-exited:
+			return
+		default:
+			_ = serve.Process.Kill()
+			<-exited
+		}
+	}
+	defer cleanupProcess()
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitHTTP(t, exited, baseURL+"/healthz", "", logFile.Name())
+	waitHTTP(t, exited, baseURL+"/api/ping?name=verify", "verify", logFile.Name())
+	waitHTTP(t, exited, baseURL+"/openapi.json", `"openapi"`, logFile.Name())
+
+	if err := serve.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM serve: %v", err)
+	}
+	select {
+	case <-exited:
+		if waitErr != nil {
+			_ = logFile.Close()
+			logs, _ := os.ReadFile(logFile.Name())
+			t.Fatalf("serve after SIGTERM exited with error: %v\n%s", waitErr, logs)
+		}
+	case <-time.After(10 * time.Second):
+		_ = serve.Process.Kill()
+		<-exited
+		_ = logFile.Close()
+		logs, _ := os.ReadFile(logFile.Name())
+		t.Fatalf("serve did not exit within 10s after SIGTERM\n%s", logs)
+	}
+	_ = logFile.Close()
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func waitHTTP(t *testing.T, exited <-chan struct{}, url, wantBody, logPath string) {
+	t.Helper()
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(15 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		select {
+		case <-exited:
+			logs, _ := os.ReadFile(logPath)
+			t.Fatalf("serve exited before %s became ready\n%s", url, logs)
+		default:
+		}
+		resp, err := client.Get(url)
+		if err == nil {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			_ = resp.Body.Close()
+			got := string(raw)
+			if resp.StatusCode == http.StatusOK && (wantBody == "" || strings.Contains(got, wantBody)) {
+				return
+			}
+			lastErr = fmt.Errorf("status=%d body=%q", resp.StatusCode, got)
+		} else {
+			lastErr = err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	logs, _ := os.ReadFile(logPath)
+	t.Fatalf("%s not ready within 15s: %v\n%s", url, lastErr, logs)
 }

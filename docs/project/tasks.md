@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T75 已完成;阶段 6 后续演进任务 T76-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T76 已完成;阶段 6 后续演进任务 T77-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -801,10 +801,10 @@
 
 - **来源**：整改阶段收尾验收（生成项目独立验证与多实例集成测试尚无统一自动化入口）
 - **行为**：新增可重复执行的验收脚本/测试入口，自动完成：`axon new` 生成项目 → `go mod tidy` → `go build ./...` → `go test ./...` → `migrate`/`seed` → 启动 `serve` 验证 `/healthz`/`/api/ping`/`openapi.json` → SIGTERM 退出码 0；提供多实例集成测试入口（Redis Streams 重复/限长、database queue lease、cron/session 共享 Redis、WS bus、SIGTERM drain），外部服务/真实 broker 不可用时明确 skip 并输出原因，不伪造通过结果。
-- **候选文件**：新增验收脚本/CI 配置（如 `scripts/verify-release.sh`、`.github/workflows/ci.yml`，实施时落位）、`scaffold/scaffold_test.go`、`docs/README.md`、`docs/project/tasks.md`
+- **候选文件**：新增验收脚本/CI 配置（`scripts/verify-release.sh`、`scripts/verifyhelper/main.go`）、`scaffold/integration_test.go`、`integration/multi_instance_test.go`、`docs/README.md`、`docs/project/tasks.md`
 - **依赖**：T45、T65、T74
 - **验收线**：本地无外部 broker 时脚本仍能完成生成项目独立构建运行验证并对多实例测试给出明确 skip 列表；有 Redis/DB 环境时多实例测试通过；脚本失败即非零退出；不在框架运行时代码引入新功能。
-- **回归测试**：生成项目独立构建/启动/退出冒烟；多实例 Redis Streams、database queue、cron/session/WS bus、SIGTERM drain；脚本幂等/清理临时目录；**状态**：未开始
+- **回归测试**：生成项目独立构建/启动/退出冒烟；多实例 Redis Streams、database queue、cron/session/WS bus、SIGTERM drain；脚本幂等/清理临时目录；**状态**：已实现
 
 ### T77 Authorizer CheckContext 与错误语义（P1）
 
@@ -1025,6 +1025,8 @@
 ---
 
 ## 整改阶段收尾验收（替换原收尾验收）
+
+> 一键自动化入口:`scripts/verify-release.sh`(完整执行框架 build/vet/test/-race、生成项目 build/test/migrate/seed/serve/endpoints/SIGTERM 冒烟,以及 `go test ./integration -count=1 -v` 多实例入口;外部 Redis/broker 不可用时逐项打印 SKIP 原因,任何验证失败非零退出)。
 
 ```bash
 # 1. 框架库全量检查
