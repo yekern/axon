@@ -20,6 +20,7 @@ type obsStorage struct {
 	bucket   string
 	endpoint string
 	domain   string
+	acl      string
 }
 
 func newOBS(d config.StorageDisk) (Storage, error) {
@@ -31,11 +32,12 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 	if d.Endpoint == "" || d.Bucket == "" {
 		return nil, errors.New("obs: endpoint and bucket are required")
 	}
-	client, err := obs.New(d.AccessKey, d.SecretKey, d.Endpoint)
+	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(d.Endpoint), "https://"), "http://"), "/")
+	client, err := obs.New(d.AccessKey, d.SecretKey, "https://"+host)
 	if err != nil {
 		return nil, fmt.Errorf("obs: %w", err)
 	}
-	return &obsStorage{client: client, bucket: d.Bucket, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
+	return &obsStorage{client: client, bucket: d.Bucket, endpoint: host, domain: d.Domain, acl: d.ACL}, nil
 }
 
 // obsDriver registers the Huawei OBS backend.
@@ -48,6 +50,9 @@ func (obsDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 
 func (o *obsStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
+	if p.ACL == "" {
+		p.ACL = o.acl
+	}
 	input := &obs.PutObjectInput{
 		Bucket:        o.bucket,
 		Key:           key,
@@ -102,17 +107,41 @@ func (o *obsStorage) Stat(ctx context.Context, key string) (FileInfo, error) {
 }
 
 func (o *obsStorage) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
-	out, err := o.client.ListObjects(&obs.ListObjectsInput{
-		Bucket:  o.bucket,
-		Prefix:  prefix,
-		MaxKeys: limit,
-	})
-	if err != nil {
-		return nil, normalizeOBSErr(err)
-	}
-	res := make([]FileInfo, 0, len(out.Contents))
-	for _, obj := range out.Contents {
-		res = append(res, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: obj.LastModified})
+	res := make([]FileInfo, 0)
+	marker := ""
+	for {
+		page := 1000
+		if limit > 0 {
+			if rem := limit - len(res); rem < page {
+				page = rem
+				if page < 1 {
+					break
+				}
+			}
+		}
+		out, err := o.client.ListObjects(&obs.ListObjectsInput{
+			Bucket:  o.bucket,
+			Prefix:  prefix,
+			Marker:  marker,
+			MaxKeys: page,
+		})
+		if err != nil {
+			return nil, normalizeOBSErr(err)
+		}
+		for _, obj := range out.Contents {
+			res = append(res, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: obj.LastModified})
+		}
+		if !out.IsTruncated || (limit > 0 && len(res) >= limit) {
+			break
+		}
+		next := out.NextMarker
+		if next == "" && len(out.Contents) > 0 {
+			next = out.Contents[len(out.Contents)-1].Key
+		}
+		if next == "" || next == marker {
+			break
+		}
+		marker = next
 	}
 	return res, nil
 }
@@ -136,7 +165,7 @@ func (o *obsStorage) Move(ctx context.Context, src, dst string) error {
 
 func (o *obsStorage) URL(_ context.Context, key string) string {
 	if o.domain != "" {
-		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
+		return "https://" + strings.TrimPrefix(strings.TrimPrefix(strings.TrimSuffix(o.domain, "/"), "https://"), "http://") + "/" + escapeKey(key)
 	}
 	return "https://" + o.bucket + "." + o.endpoint + "/" + escapeKey(key)
 }

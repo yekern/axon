@@ -71,7 +71,7 @@ func (k *kodoStorage) Get(ctx context.Context, key string) (io.ReadCloser, error
 	if k.domain == "" {
 		return nil, errors.New("kodo: domain is required to download objects")
 	}
-	u := storage.MakePrivateURL(k.mac, k.domain, key, time.Now().Add(time.Hour).Unix())
+	u := storage.MakePrivateURLv2(k.mac, "https://"+k.domain, key, time.Now().Add(time.Hour).Unix())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (k *kodoStorage) SignedURL(_ context.Context, key string, ttl time.Duration
 	if k.domain == "" {
 		return "", errors.New("kodo: domain is required to sign URLs")
 	}
-	return storage.MakePrivateURL(k.mac, k.domain, key, time.Now().Add(ttl).Unix()), nil
+	return storage.MakePrivateURLv2(k.mac, "https://"+k.domain, key, time.Now().Add(ttl).Unix()), nil
 }
 
 func (k *kodoStorage) UploadURL(context.Context, string, time.Duration) (string, error) {

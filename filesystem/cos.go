@@ -21,6 +21,7 @@ type cosStorage struct {
 	bucketURL string
 	ak, sk    string
 	domain    string
+	acl       string
 }
 
 func newCOS(d config.StorageDisk) (Storage, error) {
@@ -45,7 +46,7 @@ func newCOS(d config.StorageDisk) (Storage, error) {
 			SecretKey: sk,
 		},
 	})
-	return &cosStorage{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain}, nil
+	return &cosStorage{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain, acl: d.ACL}, nil
 }
 
 // cosDriver registers the Tencent COS backend.
@@ -58,6 +59,9 @@ func (cosDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 
 func (c *cosStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
+	if p.ACL == "" {
+		p.ACL = c.acl
+	}
 	h := &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}
 	if size >= 0 {
 		h.ContentLength = size
@@ -109,19 +113,37 @@ func (c *cosStorage) Stat(ctx context.Context, key string) (FileInfo, error) {
 }
 
 func (c *cosStorage) List(ctx context.Context, prefix string, limit int) ([]FileInfo, error) {
-	res, _, err := c.client.Bucket.Get(ctx, &cos.BucketGetOptions{Prefix: prefix, MaxKeys: limit})
-	if err != nil {
-		return nil, normalizeCOSErr(err)
-	}
-	out := make([]FileInfo, 0, len(res.Contents))
-	for _, obj := range res.Contents {
-		out = append(out, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: parseCOSTime(obj.LastModified)})
+	out := make([]FileInfo, 0)
+	marker := ""
+	for {
+		page := 1000
+		if limit > 0 {
+			if rem := limit - len(out); rem < page {
+				page = rem
+				if page < 1 {
+					break
+				}
+			}
+		}
+		res, _, err := c.client.Bucket.Get(ctx, &cos.BucketGetOptions{Prefix: prefix, MaxKeys: page, Marker: marker})
+		if err != nil {
+			return nil, normalizeCOSErr(err)
+		}
+		for _, obj := range res.Contents {
+			out = append(out, FileInfo{Key: obj.Key, ETag: strings.Trim(obj.ETag, `"`), Size: obj.Size, LastModified: parseCOSTime(obj.LastModified)})
+		}
+		if !res.IsTruncated || res.NextMarker == "" || (limit > 0 && len(out) >= limit) {
+			break
+		}
+		marker = res.NextMarker
 	}
 	return out, nil
 }
 
 func (c *cosStorage) Copy(ctx context.Context, src, dst string) error {
-	srcURL := c.bucketURL + "/" + escapeKey(src)
+	// The COS SDK URL-escapes the source key itself; passing an already escaped
+	// key would double-encode it.
+	srcURL := c.bucketURL + "/" + src
 	_, _, err := c.client.Object.Copy(ctx, dst, srcURL, nil)
 	return normalizeCOSErr(err)
 }

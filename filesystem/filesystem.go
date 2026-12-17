@@ -38,8 +38,11 @@ func New(cfg config.StorageConfig, baseURL string, drivers ...Driver) (*Filesyst
 	return &Filesystem{defaultDisk: def, disks: disks}, nil
 }
 
-// Disk returns the named disk.
+// Disk returns the named disk; an empty name selects the default disk.
 func (f *Filesystem) Disk(name string) (Storage, error) {
+	if name == "" {
+		name = f.defaultDisk
+	}
 	s, ok := f.disks[name]
 	if !ok {
 		return nil, fmt.Errorf("storage: unknown disk %q", name)

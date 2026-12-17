@@ -19,6 +19,7 @@ type ossStorage struct {
 	bucket   *oss.Bucket
 	endpoint string
 	domain   string
+	acl      string
 }
 
 func newOSS(d config.StorageDisk) (Storage, error) {
@@ -30,7 +31,10 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	if d.Endpoint == "" || d.Bucket == "" {
 		return nil, errors.New("oss: endpoint and bucket are required")
 	}
-	client, err := oss.New(d.Endpoint, d.AccessKey, d.SecretKey)
+	// Normalize to a bare host and force HTTPS (storage.md: OSS is HTTPS-only;
+	// use_ssl is ignored).
+	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(d.Endpoint), "https://"), "http://"), "/")
+	client, err := oss.New("https://"+host, d.AccessKey, d.SecretKey)
 	if err != nil {
 		return nil, fmt.Errorf("oss: %w", err)
 	}
@@ -38,7 +42,7 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oss: %w", err)
 	}
-	return &ossStorage{bucket: b, endpoint: strings.Trim(d.Endpoint, "/"), domain: d.Domain}, nil
+	return &ossStorage{bucket: b, endpoint: host, domain: d.Domain, acl: d.ACL}, nil
 }
 
 // ossDriver registers the Aliyun OSS backend.
@@ -51,6 +55,9 @@ func (ossDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 
 func (o *ossStorage) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
 	p := resolvePutOptions(opts)
+	if p.ACL == "" {
+		p.ACL = o.acl
+	}
 	var oo []oss.Option
 	if p.ContentType != "" {
 		oo = append(oo, oss.ContentType(p.ContentType))
@@ -105,9 +112,16 @@ func (o *ossStorage) List(_ context.Context, prefix string, limit int) ([]FileIn
 	for {
 		var opts []oss.Option
 		opts = append(opts, oss.Prefix(prefix))
+		page := 1000
 		if limit > 0 {
-			opts = append(opts, oss.MaxKeys(limit))
+			if rem := limit - len(out); rem < page {
+				page = rem
+				if page < 1 {
+					break
+				}
+			}
 		}
+		opts = append(opts, oss.MaxKeys(page))
 		if marker != "" {
 			opts = append(opts, oss.Marker(marker))
 		}
@@ -143,7 +157,7 @@ func (o *ossStorage) Move(ctx context.Context, src, dst string) error {
 
 func (o *ossStorage) URL(_ context.Context, key string) string {
 	if o.domain != "" {
-		return "https://" + strings.TrimSuffix(o.domain, "/") + "/" + escapeKey(key)
+		return "https://" + strings.TrimPrefix(strings.TrimPrefix(strings.TrimSuffix(o.domain, "/"), "https://"), "http://") + "/" + escapeKey(key)
 	}
 	return "https://" + o.bucket.BucketName + "." + o.endpoint + "/" + escapeKey(key)
 }

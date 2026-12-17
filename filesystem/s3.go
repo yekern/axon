@@ -55,6 +55,9 @@ func (s *s3) Put(ctx context.Context, key string, r io.Reader, size int64, opts 
 	if o.ACL == "" {
 		o.ACL = s.acl
 	}
+	if o.ACL != "" {
+		return errors.New("s3: per-object ACL is not supported by this driver; use a bucket policy or another driver")
+	}
 	_, err := s.client.PutObject(ctx, s.bucket, key, r, size, minio.PutObjectOptions{
 		ContentType: o.ContentType,
 	})

@@ -158,9 +158,6 @@ func (l *local) List(_ context.Context, prefix string, limit int) ([]FileInfo, e
 			return nil
 		}
 		out = append(out, FileInfo{Key: key, Size: fi.Size(), LastModified: fi.ModTime()})
-		if limit > 0 && len(out) >= limit {
-			return filepath.SkipAll
-		}
 		return nil
 	})
 	if err != nil {
