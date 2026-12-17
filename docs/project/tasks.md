@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T113 已完成,T114-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T114 已完成,T115-T122 待实施。
 
 ### 任务分类总览
 
@@ -1349,7 +1349,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`database/{migrate.go,pagination.go,repository.go,manager.go,*_test.go}`、`database/internal/migrate/*`、`docs/architecture/database.md`
 - **依赖**：T108
 - **验收线**：`go test ./database ./bootstrap ./bootstrap/internal/cli -count=1` 与 `-race` 全绿；Migrator 公开 API/错误/迁移锁定行为不回归；cursor/offset 分页与事务 propagation 测试全通过；内部包不反向 import database facade。
-- **回归测试**：migrate up/down/status/fresh、mysql locker 限制、生产 AutoMigrate、Scope/AutoMigrate、cursor/keyset/offset 分页、事务传播、CLI migrate；**状态**:未开始
+- **回归测试**：migrate up/down/status/fresh、mysql locker 限制、生产 AutoMigrate、Scope/AutoMigrate、cursor/keyset/offset 分页、事务传播、CLI migrate；**状态**:已实现
 
 ### T115 `filesystem` cloud upload engine 内部化（P2/P3）
 - **来源**：`filesystem` 2761 行/17 文件，`helpers.go` 503 行集中 prepareCloudPut/uploadReader/分片重试/Abort/checksum/ACL/SSE 计划；local/云 driver 与公共 Storage facade 混在同一包。

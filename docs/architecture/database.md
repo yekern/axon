@@ -1,7 +1,7 @@
 # 数据访问（database + redis + 迁移）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`database/`、`support/`
+> 关联代码：`database/{manager.go,migrate.go,repository.go,pagination_*.go,identifier.go}`、`database/internal/migrate/*`、`support/`
 > 契约：[framework-overview.md](framework-overview.md) §6（`DatabaseConfig`/`RedisConfig`）
 > 取代：无｜被取代：无
 
@@ -165,6 +165,7 @@ func FromRoute[T any](gc RouteContext, repo *Repository[T], param string, dest *
 - **框架表**：database queue/cache 驱动的队列/缓存表由 `go run . migrate` 在文件迁移后按配置表名幂等建立（开发环境驱动打开时自动建表；生产不自动建表，未迁移时写入报错提示运行 `go run . migrate`）。
 - **AutoMigrate 仅开发环境**：`app.env != production` 时可用 gorm `AutoMigrate` 快速建表；生产禁用——启动期校验拒绝 AutoMigrate，只允许迁移。
 - **与 laravel-go-framework / goose 的关系**：参考 laravel-go 的迁移命令面（status/fresh/生产 `--force`/迁移锁）；具体迁移执行引擎采用成熟第三方库 goose（单文件 Up/Down、支持 Go 迁移），不再自研 SQL 拆分与 schema builder；表结构继续通过 SQL 或 goose Go migration 中的 GORM/原生 SQL 表达，保持 axon「GORM 二次封装、不重写 DSL」的定位。
+- **T114 包边界**：goose provider/dialect/session locker、迁移状态/回滚/fresh/drop helper 迁入 `database/internal/migrate`（`provider.go`、`runner.go`、`fresh.go`）；公开 `database.Migrator`/`MigrationStatus` 通过类型别名保持字段/方法与错误兼容，`AutoMigrate` 与 Scope 生产拒绝仍在 public facade。原 `pagination.go`/`repository.go` 分页逻辑拆为 `pagination_helpers.go`（共享常量/过滤/schema）、`pagination_cursor.go`（keyset/token/order）、`pagination_offset.go`（Query/List/ListResult），Repository 保留 CRUD/事务/DB 逃逸口；内部 migrate 不反向 import public database。
 
 ## 5. 决策
 
@@ -181,3 +182,4 @@ func FromRoute[T any](gc RouteContext, repo *Repository[T], param string, dest *
 - T87 数据绑定与 router 解耦：neutral `RouteContext`/纯 `database.BindByID`、`router.BindByID` 适配层、`database.FromRoute` 弃用兼容、database 无 gin/http 依赖回归。
 - T88 Application 时区与数据库作用域闭环：`ScopeForDB`/AutoMigrate scope env、cron location 注入、util `LocationOrDefault` 显式时区路径。
 - T89 `crypt.Encrypted` 与 DB/App cipher 作用域绑定：Scope.Cipher、GORM context 注入、v3 key-id 注册表读取与无 scope 兼容。
+- T114 `database` 迁移内部化与分页文件拆分：`internal/migrate`（provider/runner/fresh）、公开 Migrator 别名委托；分页拆为 helpers/cursor/offset，保留 SQL 与泛型行为。

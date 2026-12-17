@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,11 +21,6 @@ import (
 )
 
 const (
-	// DefaultPageSize is used when a page/limit value is omitted.
-	DefaultPageSize = 20
-	// MaxPageSize bounds offset and cursor page sizes to protect memory/DB time.
-	MaxPageSize = 100
-
 	cursorTokenVersion  = 1
 	maxCursorTokenBytes = 4096
 	maxCursorOrderTerms = 8
@@ -84,25 +78,6 @@ type cursorOrderTerm struct {
 type cursorOrder struct {
 	Terms     []cursorOrderTerm
 	Signature string
-}
-
-// modelSchema parses and caches the GORM schema for T on this Repository.
-func (r *Repository[T]) modelSchema() (*schema.Schema, error) {
-	r.schemaOnce.Do(func() {
-		if r.db == nil {
-			r.schemaErr = errors.New("database: repository has nil db")
-			return
-		}
-		namer := r.db.NamingStrategy
-		if namer == nil {
-			namer = schema.NamingStrategy{}
-		}
-		r.modelSchemaValue, r.schemaErr = schema.Parse(new(T), &sync.Map{}, namer)
-		if r.schemaErr != nil {
-			r.schemaErr = fmt.Errorf("database: parse model schema: %w", r.schemaErr)
-		}
-	})
-	return r.modelSchemaValue, r.schemaErr
 }
 
 // ListCursor returns one keyset-paginated page of matching records.
@@ -216,7 +191,6 @@ func (r *Repository[T]) ListCursor(ctx context.Context, q CursorQuery) (*CursorR
 	}
 	return res, nil
 }
-
 func buildCursorOrder(raw string, sch *schema.Schema) (cursorOrder, error) {
 	if sch == nil {
 		return cursorOrder{}, errors.New("database: model schema unavailable")

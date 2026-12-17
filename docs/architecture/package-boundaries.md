@@ -111,9 +111,9 @@ database/internal/migrate/      # goose provider/dialect/lock/migrate status/fre
 database/pagination*.go         # 拆分页文件: cursor.go / offset.go / repository.go
 ```
 
-- `database.Migrator` 保留公开类型与方法，内部委托 `internal/migrate`。
-- `Manager`、Scope、Snowflake、Model、bind/context 保持公开核心，不拆公开类型。
-- 分页 529 行按 cursor/offset/query 拆文件；保留现有泛型 `Repository` 方法与错误边界。
+- T114 已落地：`database/internal/migrate/{provider,runner,fresh}.go` 承载 goose provider/dialect/locker/status/rollback/fresh；公开 `database.Migrator`/`MigrationStatus` 使用类型别名保持字段与方法兼容；`AutoMigrate` 与 Scope/生产拒绝留在 public facade。
+- 分页已拆为 `pagination_helpers.go`（共享常量/校验/schema）、`pagination_cursor.go`（keyset/cursor token/order）、`pagination_offset.go`（Query/List/ListResult）；`repository.go` 只保留 CRUD/transaction/DB；SQL 与泛型行为不变。
+- `database/internal/migrate` 不反向 import public `database` facade。
 
 ### 3.5 `filesystem`
 
