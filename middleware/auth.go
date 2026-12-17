@@ -57,7 +57,7 @@ func AuthOptional(guards *auth.GuardRegistry, guard string) router.MiddlewareFun
 
 // Require returns middleware that checks the identity satisfies perms (all-of).
 // Results are deduped per request via Context scopes; failure is 403.
-func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
+func Require(authz auth.Authorizer, perms []string, onFailure ...func(*router.Context) bool) router.MiddlewareFunc {
 	return func(c *router.Context) {
 		allCached := len(perms) > 0
 		for _, perm := range perms {
@@ -72,6 +72,10 @@ func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
 		}
 		id := c.Identity()
 		if id == nil || !authz.Check(id, perms) {
+			if len(onFailure) > 0 && onFailure[0] != nil && !onFailure[0](c) {
+				c.Abort()
+				return
+			}
 			c.Fail(http.ErrForbidden)
 			c.Abort()
 			return

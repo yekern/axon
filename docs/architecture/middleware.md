@@ -61,10 +61,11 @@ type RateLimitConfig struct {
 }
 ```
 
-- 算法：首版固定窗口（`INCR`+`EXPIRE`，redis 用 Lua 保证原子）；key 维度 ip（默认）/user/ip+user。
-- 超限返回 `ErrRateLimit`（429）+ `Retry-After`。ip 维度在 Session/CSRF 之前运行，被 CSRF/鉴权拒绝的匿名请求同样计入桶且限流请求不创建 session。
+- 算法：首版固定窗口（`INCR`+`EXPIRE`，redis 用 Lua 保证原子）；key 维度 ip（默认）/user/ip+user；user/ip+user 的身份键包含 Guard/TenantID/UserID（非空 scope 用 base64url 组件避免 `:` 碰撞）。
+- 超限返回 `ErrRateLimit`（429）+ `Retry-After`；limiter 后端错误 fail-closed 返回 503（`rate limit unavailable`），不会因 Redis/存储故障放行请求。
+- ip 维度在 Session/CSRF 之前运行，被 CSRF/鉴权拒绝的匿名请求同样计入桶且限流请求不创建 session。
 - `TrustProxy=true` 时使用 Gin 的 `ClientIP()`（由 `server.trusted_proxies` 决定信任哪些反代，按 XFF 从右到左取真实客户端）；`false` 时仅用 TCP RemoteAddr。
-- user/ip+user 维度在鉴权之后按身份计数；受保护路由鉴权失败时，同一 limiter 在返回 401 前以 IP 回退桶计数（`middleware.AuthRequired(..., limiter.Check)`），连续失败会返回 429 + `Retry-After`。已通过鉴权的请求只计入 user 桶，不重复计入 IP 桶。
+- user/ip+user 维度在鉴权之后按身份计数；pre-auth IP 回退桶（`CheckFallback`）由 CSRF 拒绝、已知 413、权限拒绝和 `AuthRequired` 失败回调在返回 401/403/413 前调用，连续失败返回 429 + `Retry-After`。已通过鉴权的成功请求只计入 user 桶，不重复计入 IP 桶。
 - 与 [captcha.md](captcha.md)「防刷」联用：验证码路由单独配更严窗口。
 
 ## 4. 表单方法伪装（MethodOverride）

@@ -2,9 +2,11 @@ package middleware
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"math"
 	"net"
+	nethttp "net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -43,8 +45,8 @@ func NewRateLimiter(cfg config.RateLimitConfig, client *goredis.Client) (*RateLi
 
 // RateLimit returns fixed-window rate-limit middleware (memory/redis; redis
 // uses an atomic Lua script). The key dimension is cfg.KeyBy (ip|user|ip+user);
-// exceeding the limit responds 429 with Retry-After (middleware.md §3). A
-// backend error fails open (the request proceeds).
+// exceeding the limit responds 429 with Retry-After (middleware.md §3). Backend
+// errors fail closed with 503 so a store outage cannot disable protection.
 func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) (router.MiddlewareFunc, error) {
 	rl, err := NewRateLimiter(cfg, client)
 	if err != nil {
@@ -66,29 +68,43 @@ func (rl *RateLimiter) Middleware() router.MiddlewareFunc {
 
 // Check consults the limiter for the request identity/IP and writes a 429
 // response (with Retry-After) when the bucket is exhausted. It reports false
-// only when the response was already written and the caller must stop.
+// only when the response was already written and the caller must stop. Backend
+// errors fail closed with 503.
 func (rl *RateLimiter) Check(c *router.Context) bool {
 	if rl == nil || rl.l == nil || c == nil {
 		return true
 	}
-	// When trust_proxy is enabled, defer to Gin's ClientIP: it only honors
-	// forwarded headers from configured trusted proxies and walks
-	// X-Forwarded-For right-to-left, so a client cannot spoof a fresh bucket
-	// by prepending entries.
-	ip := remoteHost(c.Request.RemoteAddr)
-	if rl.cfg.TrustProxy {
-		ip = c.ClientIP()
+	id := c.Identity()
+	var guard, tenant, user string
+	if id != nil {
+		guard, tenant, user = id.Guard, id.TenantID, id.UserID
 	}
-	var user string
-	if id := c.Identity(); id != nil {
-		user = id.UserID
-	}
-	key := rateLimitKey(rl.cfg, ip, user)
+	key := rateLimitKeyFor(rl.cfg, rl.clientIP(c), user, guard, tenant)
+	return rl.checkKey(c, key)
+}
 
+// CheckFallback consults the anonymous IP bucket used when a pre-auth request is
+// rejected (CSRF/413/401/403) before the post-auth user limiter runs. It never
+// includes identity fields, so a protected rejection cannot pollute a user
+// bucket and a later authenticated request is not double-counted.
+func (rl *RateLimiter) CheckFallback(c *router.Context) bool {
+	if rl == nil || rl.l == nil || c == nil {
+		return true
+	}
+	return rl.checkKey(c, "ip:"+rl.clientIP(c))
+}
+
+func (rl *RateLimiter) checkKey(c *router.Context, key string) bool {
 	allowed, retryAfter, err := rl.l.allow(c.Request.Context(), key)
 	if err != nil {
 		logger.WithContext(c.Request.Context()).Warn("rate limit backend error", zap.Error(err))
-		return true // fail open on backend error
+		e := *axhttp.ErrInternal
+		e.HTTP = nethttp.StatusServiceUnavailable
+		e.Message = "rate limit unavailable"
+		e.Err = err
+		c.Fail(&e)
+		c.Abort()
+		return false
 	}
 	if !allowed {
 		c.Header("Retry-After", strconv.Itoa(retryAfter))
@@ -97,6 +113,17 @@ func (rl *RateLimiter) Check(c *router.Context) bool {
 		return false
 	}
 	return true
+}
+
+// clientIP resolves the client address subject to the configured proxy policy.
+// Gin's ClientIP only honors forwarded headers from configured trusted proxies
+// and walks X-Forwarded-For right-to-left, so clients cannot spoof buckets.
+func (rl *RateLimiter) clientIP(c *router.Context) string {
+	ip := remoteHost(c.Request.RemoteAddr)
+	if rl.cfg.TrustProxy {
+		ip = c.ClientIP()
+	}
+	return ip
 }
 
 // limiter is the backend abstraction for a fixed-window counter.
@@ -212,20 +239,39 @@ func remoteHost(remoteAddr string) string {
 	return remoteAddr
 }
 
-// rateLimitKey derives the counter key from the configured dimension.
+// rateLimitKey derives the counter key for the legacy ip/user dimensions. It is
+// kept for internal callers/tests that do not carry guard/tenant identity.
 func rateLimitKey(cfg config.RateLimitConfig, ip, user string) string {
+	return rateLimitKeyFor(cfg, ip, user, "", "")
+}
+
+// rateLimitKeyFor derives the counter key and includes guard/tenant identity,
+// using base64url components whenever identity scope is present so values
+// containing ':' cannot collide across tenants or guards.
+func rateLimitKeyFor(cfg config.RateLimitConfig, ip, user, guard, tenant string) string {
 	switch cfg.KeyBy {
 	case "user":
 		if user == "" {
 			return "ip:" + ip // anonymous: fall back to IP (avoids a shared bucket)
 		}
-		return "user:" + user
+		if guard == "" && tenant == "" {
+			return "user:" + user
+		}
+		return "user:g=" + encodeRateLimitPart(guard) + ":t=" + encodeRateLimitPart(tenant) + ":u=" + encodeRateLimitPart(user)
 	case "ip+user":
 		if user == "" {
 			return "ip:" + ip
 		}
-		return "ip:" + ip + ":user:" + user
+		if guard == "" && tenant == "" {
+			return "ip:" + ip + ":user:" + user
+		}
+		return "ip:" + encodeRateLimitPart(ip) + ":g=" + encodeRateLimitPart(guard) +
+			":t=" + encodeRateLimitPart(tenant) + ":u=" + encodeRateLimitPart(user)
 	default: // "ip"
 		return "ip:" + ip
 	}
+}
+
+func encodeRateLimitPart(s string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(s))
 }

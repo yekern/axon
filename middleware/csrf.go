@@ -30,7 +30,7 @@ var defaultCSRFSafeMethods = []string{"GET", "HEAD", "OPTIONS", "TRACE"}
 // form field) and compare it in constant time; a mismatch returns 403 without
 // creating a session. A token is bound to the session ID and rotated after
 // Session.Regenerate().
-func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
+func CSRF(cfg config.CsrfConfig, onFailure ...func(*router.Context) bool) router.MiddlewareFunc {
 	if !cfg.Enabled {
 		return func(c *router.Context) { c.Next() }
 	}
@@ -47,6 +47,14 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 		safeMethods = defaultCSRFSafeMethods
 	}
 	tokens := &csrf.CSRF{}
+	reject := func(c *router.Context) {
+		if len(onFailure) > 0 && onFailure[0] != nil && !onFailure[0](c) {
+			c.Abort()
+			return
+		}
+		c.Fail(axonhttp.ErrForbidden)
+		c.Abort()
+	}
 	return func(c *router.Context) {
 		if c.GetBool(string(support.NoCSRFKey)) {
 			c.Next()
@@ -64,8 +72,7 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 				c.Next()
 				return
 			}
-			c.Fail(axonhttp.ErrForbidden)
-			c.Abort()
+			reject(c)
 			return
 		}
 		if csrf.SafeMethod(c.Request.Method, safeMethods) {
@@ -77,8 +84,7 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 		boundVal, _ := s.Get(csrf.SessionIDKey)
 		bound, _ := boundVal.(string)
 		if stored == "" || bound != s.ID() {
-			c.Fail(axonhttp.ErrForbidden)
-			c.Abort()
+			reject(c)
 			return
 		}
 		provided := c.GetHeader(headerName)
@@ -86,8 +92,7 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 			provided = c.PostForm(fieldName)
 		}
 		if !tokens.Verify(stored, provided) {
-			c.Fail(axonhttp.ErrForbidden)
-			c.Abort()
+			reject(c)
 			return
 		}
 		c.Next()

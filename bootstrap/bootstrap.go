@@ -345,7 +345,7 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
 	// health routes) now that business providers have run.
-	if err := finalizeRouter(app); err != nil {
+	if err := finalizeRouter(app, &defaults); err != nil {
 		return nil, err
 	}
 	if err := validateRoutes(app); err != nil {
@@ -472,8 +472,9 @@ func createRouter(app *axon.Application) error {
 // assembledDefaults records framework-built orchestrators that bootstrap
 // rebinds after providers may have overridden their dependencies.
 type assembledDefaults struct {
-	dispatcher *event.Dispatcher
-	notifier   *notification.Notifier
+	dispatcher  *event.Dispatcher
+	notifier    *notification.Notifier
+	userLimiter *middleware.RateLimiter
 }
 
 // sameInstance reports whether a and b refer to the same dynamic value without
@@ -697,15 +698,33 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// Rate limiting (T27): ip-keyed runs in the global slot before
 	// Session/CSRF (and before provider middleware), so rejected CSRF/auth
 	// floods are still throttled and throttled requests do not create sessions.
-	// user/ip+user need the identity; it is wired in finalizeRouter against
-	// the final Redis client and shared with the auth-failure fallback.
-	if cfg.RateLimit.Enabled && cfg.RateLimit.KeyBy != "user" && cfg.RateLimit.KeyBy != "ip+user" {
-		rl, err := middleware.RateLimit(cfg.RateLimit, app.Redis())
-		if err != nil {
-			return fmt.Errorf("bootstrap: rate limit: %w", err)
-		}
-		if r := app.Router(); r != nil {
-			r.Use(rl)
+	// user/ip+user run the identity dimension post-auth, while CheckFallback
+	// covers pre-auth rejections (CSRF/413/permissions) in the anonymous IP
+	// bucket; authenticated requests are never double-counted.
+	var userLimiter *middleware.RateLimiter
+	if cfg.RateLimit.Enabled {
+		switch cfg.RateLimit.KeyBy {
+		case "user", "ip+user":
+			var err error
+			userLimiter, err = middleware.NewRateLimiter(cfg.RateLimit, app.Redis())
+			if err != nil {
+				return fmt.Errorf("bootstrap: rate limit: %w", err)
+			}
+			if defaults != nil {
+				defaults.userLimiter = userLimiter
+			}
+			if r := app.Router(); r != nil {
+				r.SetPayloadTooLargeHook(userLimiter.CheckFallback)
+			}
+		default:
+			rl, err := middleware.NewRateLimiter(cfg.RateLimit, app.Redis())
+			if err != nil {
+				return fmt.Errorf("bootstrap: rate limit: %w", err)
+			}
+			if r := app.Router(); r != nil {
+				r.Use(rl.Middleware())
+				r.SetPayloadTooLargeHook(rl.Check)
+			}
 		}
 	}
 
@@ -717,7 +736,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		// MethodOverride (#9) rewrites _method before gin matches the route.
 		r.UseBeforeRouting(middleware.MethodOverride())
 		r.Use(middleware.SessionProvider(func() *session.Manager { return app.Session() }))
-		r.Use(middleware.CSRF(cfg.Csrf))
+		var csrfFailure []func(*router.Context) bool
+		if userLimiter != nil {
+			csrfFailure = append(csrfFailure, userLimiter.CheckFallback)
+		}
+		r.Use(middleware.CSRF(cfg.Csrf, csrfFailure...))
 	}
 
 	// view renderer (server-side html/template; optional when the directory
@@ -787,21 +810,18 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 
 // finalizeRouter applies auth factories, the websocket hub, rate limiting, and
 // health routes after business providers have run.
-func finalizeRouter(app *axon.Application) error {
-	cfg := app.Config()
+func finalizeRouter(app *axon.Application, defaults *assembledDefaults) error {
 	r := app.Router()
 
-	// user/ip+user rate limiting needs the authenticated identity, so it runs
-	// in the post-auth slot. The same limiter is passed to AuthRequired: a
-	// failed auth on a protected route falls back to the IP bucket (the same
-	// bucket anonymous requests use) instead of skipping rate limiting.
 	var userLimiter *middleware.RateLimiter
-	if cfg.RateLimit.Enabled && (cfg.RateLimit.KeyBy == "user" || cfg.RateLimit.KeyBy == "ip+user") {
-		var err error
-		userLimiter, err = middleware.NewRateLimiter(cfg.RateLimit, app.Redis())
-		if err != nil {
-			return fmt.Errorf("bootstrap: rate limit: %w", err)
-		}
+	if defaults != nil {
+		userLimiter = defaults.userLimiter
+	}
+	if userLimiter != nil {
+		// user/ip+user rate limiting needs the authenticated identity, so it
+		// runs in the post-auth slot. Auth/permission failures use the IP
+		// fallback bucket so pre-auth rejections are throttled without
+		// double-counting authenticated requests.
 		r.SetPostAuth(userLimiter.Middleware())
 	}
 
@@ -812,7 +832,7 @@ func finalizeRouter(app *axon.Application) error {
 				switch mode {
 				case router.AuthRequired:
 					if userLimiter != nil {
-						return middleware.AuthRequired(app.JWT(), guard, userLimiter.Check)
+						return middleware.AuthRequired(app.JWT(), guard, userLimiter.CheckFallback)
 					}
 					return middleware.AuthRequired(app.JWT(), guard)
 				case router.AuthOptional:
@@ -822,7 +842,11 @@ func finalizeRouter(app *axon.Application) error {
 				}
 			},
 			func(perms []string) router.MiddlewareFunc {
-				return middleware.Require(authz, perms)
+				var failure []func(*router.Context) bool
+				if userLimiter != nil {
+					failure = append(failure, userLimiter.CheckFallback)
+				}
+				return middleware.Require(authz, perms, failure...)
 			},
 		)
 	}

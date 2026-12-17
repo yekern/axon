@@ -30,7 +30,7 @@ trust_proxy = false
 ```
 
 - CORS `allowed_origins=["*"]` 不能与 `allow_credentials=true` 同时使用(启动校验拒绝)。
-- `[ratelimit] key_by=user|ip+user` 在鉴权后按用户维度限流;受保护路由鉴权失败时回退到 IP 桶并在返回 401 前计数(连续失败返回 429);`driver=redis` 需要 `[redis]`/`[cache]` 可用。
+- `[ratelimit] key_by=user|ip+user` 在鉴权后按用户维度限流(user key 包含 Guard/TenantID/UserID,不同租户或 guard 不共享桶);CSRF 403、413、权限 403 与鉴权失败在返回前计入匿名 IP 回退桶(连续失败返回 429),已鉴权成功请求只计入 user 桶不重复计数;`driver=redis` 需要 `[redis]`/`[cache]` 可用,后端故障按 fail-closed 返回 503。
 
 ## 2. 路由注册
 
@@ -115,10 +115,10 @@ bootstrap 固定装配:
 5. `CORS`:预检/跨域响应头。
 6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。已知 `Content-Length` 超限的普通路由会在此之前直接 413(不进入 CORS/Request-ID/AccessLog/Session 链,避免放大开销);未知长度由 `MaxBytesReader` 在读取时截断;`Raw()` 路由仍受 `MaxBytesReader` 限制。
 7. `Lang`:`?lang=` → `Accept-Language` → `i18n.default`。
-8. `RateLimit`(ip 维度):在 Session/CSRF 之前执行,CSRF 拒绝的匿名请求仍计入限流且被限流请求不创建 session。
+8. `RateLimit`(ip 维度):在 Session/CSRF 之前执行,CSRF/413 拒绝的匿名请求仍计入限流且被限流请求不创建 session;user/ip+user 的 pre-auth IP 回退覆盖 CSRF/413/权限/鉴权失败,post-auth 按 user 计数;限流后端故障返回 503 fail-closed。
 9. `Session`:请求内懒加载 session;无 cookie 不写 cookie/缓存;仅 `Set/Delete/Touch` 或 CSRF token 生成标记 dirty 后在响应写出前同步 cookie、请求结束 Save;未修改请求不下发 `Set-Cookie`。
 10. `CSRF`:安全方法不强制创建 session/token;写请求校验 token,无 session/token 或绑定不符直接 403 且不创建 session;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免;模板 `{{csrf}}` 按需生成 token。
-11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → `RateLimit`(user/ip+user post-auth)→ 处理器;`.Auth()` 校验失败时先执行同一限流器的 IP 回退检查(可能直接 429),再返回 401。
+11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → `RateLimit`(user/ip+user post-auth)→ 处理器;`.Auth()` 校验失败、权限拒绝、已知超限 413、CSRF 拒绝时先执行 pre-auth IP 回退检查(超限返回 429,后端故障返回 503),再返回原 401/403/413;已鉴权成功请求只计 user 桶。
 
 - 健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行所属 `Application` 的 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`app.RegisterProbe(name, fn)` 可追加探针;兼容入口 `bootstrap.RegisterProbe` 委托活跃 Application。panic 探针会被 recover 为失败项返回 503。
 

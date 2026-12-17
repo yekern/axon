@@ -35,19 +35,20 @@ type Router struct {
 
 	services func(*Context) // per-request service injector (bootstrap)
 
-	beforeRouting []func(*http.Request) // request rewriters run before gin matches the route (e.g. method override)
-	maxBodyBytes  int64                 // pre-routing body limit (0 = unlimited; route-chain BodyLimit still applies)
-	fallback      HandlerFunc           // unmatched GET/HEAD handler (Fallback)
-	ws            *websocket.Manager    // websocket hub (set via SetWebSocket)
-	i18n          *i18n.Manager         // localization (set via SetI18n)
-	validator     *validate.Validator   // struct validation (set via SetValidator)
-	pool          sync.Pool
-	buildMu       sync.Mutex
-	built         bool
-	buildErr      error
-	handlerOnce   sync.Once
-	handler       http.Handler
-	handlerErr    error
+	beforeRouting   []func(*http.Request) // request rewriters run before gin matches the route (e.g. method override)
+	maxBodyBytes    int64                 // pre-routing body limit (0 = unlimited; route-chain BodyLimit still applies)
+	payloadTooLarge func(*Context) bool   // optional pre-413 hook (e.g. rate-limit fallback; true = continue 413)
+	fallback        HandlerFunc           // unmatched GET/HEAD handler (Fallback)
+	ws              *websocket.Manager    // websocket hub (set via SetWebSocket)
+	i18n            *i18n.Manager         // localization (set via SetI18n)
+	validator       *validate.Validator   // struct validation (set via SetValidator)
+	pool            sync.Pool
+	buildMu         sync.Mutex
+	built           bool
+	buildErr        error
+	handlerOnce     sync.Once
+	handler         http.Handler
+	handlerErr      error
 }
 
 // NewRouter creates a Router over a bare gin engine (no default middleware;
@@ -98,6 +99,14 @@ func (r *Router) UseBeforeRouting(rewriters ...func(*http.Request)) {
 // routes. Call before Build.
 func (r *Router) SetMaxBodyBytes(n int64) {
 	r.maxBodyBytes = n
+}
+
+// SetPayloadTooLargeHook installs an optional hook invoked before the
+// known-length 413 rejection. Returning false means the hook already wrote a
+// response (for example rate-limit 429) and the guard must stop. Call before
+// Build.
+func (r *Router) SetPayloadTooLargeHook(fn func(*Context) bool) {
+	r.payloadTooLarge = fn
 }
 
 // SetServices injects the per-request service injector (bootstrap provides it;
@@ -446,8 +455,12 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 		// Reject known-oversized bodies before any global middleware can read
 		// them (Handler skips MaxBytesReader wrapping for those requests).
 		maxBody := r.maxBodyBytes
+		tooLarge := r.payloadTooLarge
 		chain = append(chain, r.wrap(func(c *Context) {
 			if c.Request.ContentLength > maxBody {
+				if tooLarge != nil && !tooLarge(c) {
+					return
+				}
 				c.Fail(axonhttp.ErrPayloadTooLarge)
 				c.Abort()
 				return

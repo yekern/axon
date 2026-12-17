@@ -540,11 +540,11 @@
 
 - **来源**：F-10（`user/ip+user` pre-auth abort 绕过；后端错误 fail-open；key 缺 tenant/guard）
 - **行为**：所有限流模式都安装 pre-auth IP fallback；CSRF/413/权限拒绝路径计入 fallback 计数；认证成功后按 user 维度计数且避免重复计数；user/ip+user key 纳入 Guard/TenantID 并做不可碰撞编码；明确认证路径的后端故障 fail-closed 策略（或提供既有的安全默认策略，不新增无关功能）。不改变现有 CORS/CSRF 顺序。
-- **文件**：`middleware/ratelimit.go`、`bootstrap/bootstrap.go`、`middleware/ratelimit_internal_test.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`docs/manual/http.md`
+- **文件**：`middleware/ratelimit.go`、`middleware/csrf.go`、`middleware/auth.go`、`middleware/body_limit.go`、`middleware/ratelimit_internal_test.go`、`router/router.go`、`bootstrap/bootstrap.go`、`bootstrap/followup_test.go`、`docs/manual/http.md`、`docs/architecture/middleware.md`
 - **依赖**：T27、T50
 - **验收线**：`go test ./middleware ./bootstrap` 全绿；`key_by=user/ip+user` 下缺失 token、CSRF 403、413、权限 403 请求均计限流并返回 429（达阈值后）；同 UserID 不同 Tenant/Guard 不共享 bucket；Redis 故障时认证/保护路由按约定 fail-closed。
 - **回归测试**：扩展现有 `TestBootstrapUserRateLimit...`，新增 CSRF/body-limit/perm 失败路径、多租户 key 隔离、后端错误注入测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T54 生产安全校验基线（必须修复 · P1）
 

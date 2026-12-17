@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/yekern/axon/config"
@@ -49,6 +52,54 @@ func TestRemoteHost(t *testing.T) {
 	}
 	if got := remoteHost("1.2.3.4"); got != "1.2.3.4" {
 		t.Fatalf("remoteHost bare = %q", got)
+	}
+}
+
+type failingLimiter struct{}
+
+func (failingLimiter) allow(context.Context, string) (bool, int, error) {
+	return false, 0, errors.New("redis unavailable")
+}
+
+func TestRateLimitBackendErrorFailsClosed(t *testing.T) {
+	cfg := config.RateLimitConfig{Enabled: true, Driver: "memory", Requests: 5, Window: "1m", KeyBy: "ip"}
+	rl, err := NewRateLimiter(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl.l = failingLimiter{}
+	r := router.NewRouter("")
+	r.Use(rl.Middleware())
+	r.GET("/x", func(c *router.Context) { c.Success("ok") })
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("backend error status = %d, want 503 (body=%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":10000`) {
+		t.Fatalf("backend error body = %q, want internal error code", w.Body.String())
+	}
+}
+
+func TestKeyByTenantAndGuardIsolation(t *testing.T) {
+	cfg := config.RateLimitConfig{KeyBy: "user"}
+	base := rateLimitKeyFor(cfg, "1.2.3.4", "u1", "default", "tenant-a")
+	if same := rateLimitKeyFor(cfg, "1.2.3.4", "u1", "default", "tenant-a"); same != base {
+		t.Fatalf("same identity key changed: %q vs %q", base, same)
+	}
+	if other := rateLimitKeyFor(cfg, "1.2.3.4", "u1", "default", "tenant-b"); other == base {
+		t.Fatalf("tenant-b shared user bucket: %q", other)
+	}
+	if other := rateLimitKeyFor(cfg, "1.2.3.4", "u1", "admin", "tenant-a"); other == base {
+		t.Fatalf("admin guard shared default guard bucket: %q", other)
+	}
+	if got := rateLimitKeyFor(cfg, "1.2.3.4", "", "", ""); got != "ip:1.2.3.4" {
+		t.Fatalf("anonymous user key = %q", got)
+	}
+	cfg.KeyBy = "ip+user"
+	base = rateLimitKeyFor(cfg, "1.2.3.4", "u1", "default", "tenant-a")
+	if other := rateLimitKeyFor(cfg, "1.2.3.4", "u1", "default", "tenant-b"); other == base {
+		t.Fatalf("ip+user tenant-b shared bucket: %q", other)
 	}
 }
 
