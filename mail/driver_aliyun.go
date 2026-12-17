@@ -2,6 +2,9 @@
 
 package mail
 
-func AliyunDriver() Driver { return aliyunDriver{} }
+import "github.com/yekern/axon/mail/drivers"
+
+// AliyunDriver returns the built-in Aliyun DirectMail driver for explicit registration.
+func AliyunDriver() Driver { return drivers.AliyunDriver() }
 
 func init() { registerBuiltin(AliyunDriver()) }

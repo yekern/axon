@@ -2,6 +2,9 @@
 
 package mail
 
-func TencentDriver() Driver { return tencentDriver{} }
+import "github.com/yekern/axon/mail/drivers"
+
+// TencentDriver returns the built-in Tencent SES driver for explicit registration.
+func TencentDriver() Driver { return drivers.TencentDriver() }
 
 func init() { registerBuiltin(TencentDriver()) }

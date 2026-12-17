@@ -1,12 +1,13 @@
 //go:build !axon_core && !axon_no_mail_aliyun && !axon_no_mail_tencent && !axon_no_mail_sendcloud
 
-package mail
+package drivers
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -490,4 +491,19 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// New is a drivers-package test helper mapping cloud mail configs without
+// importing the public mail facade.
+func New(cfg *config.MailConfig) (Mailer, error) {
+	switch cfg.Driver {
+	case "aliyun":
+		return aliyunDriver{}.Open(cfg)
+	case "tencent":
+		return tencentDriver{}.Open(cfg)
+	case "sendcloud":
+		return sendcloudDriver{}.Open(cfg)
+	default:
+		return nil, fmt.Errorf("mail: unsupported test driver %q", cfg.Driver)
+	}
 }

@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_mail_aliyun) || axon_mail_aliyun
 
-package mail
+package drivers
 
 import (
 	"context"

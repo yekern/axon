@@ -1,7 +1,7 @@
 # 邮件(mail)
 
 > 状态:已确认|日期:2026-12-17
-> 关联代码:`mail/`、`config/message.go`、`app_mail.go`
+> 关联代码:`mail/{mail.go,helpers.go,driver_*.go,log.go,smtp.go}`、`mail/driver/*`、`mail/drivers/*`、`mail/internal/mailutil/*`、`config/message.go`、`app_mail.go`
 > 契约:[mail.md](../architecture/mail.md)
 > 取代:无|被取代:无
 
@@ -54,6 +54,8 @@ err := app.Mailer().Send(ctx, msg)
 
 - `app.Mailer()` 由 bootstrap 按 `[mail] driver` 构造;也可自定义 `mail.Driver` 通过 `bootstrap.Options.MailDrivers` 注入。
 - 多通道场景优先使用 `notification`(见 [notification.md](notification.md)),不必在业务里重复编排。
+
+- **可选云驱动边界（T119）**：aliyun/tencent/sendcloud 实现位于 `mail/drivers` 子包,公开契约在 `mail/driver`,共享校验在 `mail/internal/mailutil`;默认完整构建自动注册全部驱动,细粒度标签 `axon_mail_aliyun/axon_mail_tencent/axon_mail_sendcloud` 或 `axon_no_mail_*` 可按需编译;`mail.AliyunDriver()` 等显式构造器与 `bootstrap.Options.MailDrivers` 注入兼容,`log` production 拒绝与凭据校验行为不变。
 
 ## 3. 驱动差异与注意事项
 

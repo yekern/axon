@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T118 已完成,T119-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T119 已完成,T120-T122 待实施。
 
 ### 任务分类总览
 
@@ -1389,7 +1389,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`mail/{mail.go,drivers*.go,aliyun.go,tencent.go,sendcloud.go,*_test.go}`、`mail/driver/*`、`mail/drivers/*`、`docs/architecture/mail.md`、`docs/manual/mail.md`
 - **依赖**：T108
 - **验收线**：`go test ./mail ./bootstrap -count=1` 与 `-race` 全绿；`go test -tags axon_core ./mail`、full/selected/no-driver 构建通过；log/smtp 与云 driver 行为、生产校验、build tag 注册不回归。
-- **回归测试**：smtp/log/云 driver 构造与发送 mock、凭据/收件人校验、生产保护、build tag 矩阵、默认注册与显式注入；**状态**:未开始
+- **回归测试**:smtp/log/云 driver 构造与发送 mock、凭据/收件人校验、生产保护、build tag 矩阵、默认注册与显式注入;**状态**:已实现
 
 ### T120 `sms` 可选云驱动 contract 与子包化（P3）
 - **来源**：`sms` 763 行/9 文件，aliyun/tencent/huawei 云驱动与核心 log 混在同一包，已有 build tag 但可进一步拆出可选 SDK。

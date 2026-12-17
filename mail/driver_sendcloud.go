@@ -2,6 +2,9 @@
 
 package mail
 
-func SendCloudDriver() Driver { return sendcloudDriver{} }
+import "github.com/yekern/axon/mail/drivers"
+
+// SendCloudDriver returns the built-in SendCloud driver for explicit registration.
+func SendCloudDriver() Driver { return drivers.SendCloudDriver() }
 
 func init() { registerBuiltin(SendCloudDriver()) }

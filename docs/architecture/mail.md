@@ -1,7 +1,7 @@
 # 邮件（mail）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`mail/`
+> 关联代码：`mail/{mail.go,helpers.go,drivers_core.go,driver_*.go,log.go,smtp.go}`、`mail/driver/*`、`mail/drivers/*`、`mail/internal/mailutil/*`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -58,6 +58,8 @@ func New(cfg *config.MailConfig, drivers ...Driver) (Mailer, error)
 - **发送归一**：`Message`（From/To/Cc/Bcc/Subject/Text/HTML/Attachments）统一收敛，驱动内部映射各厂商字段（阿里发信地址、腾讯 FromEmailAddress、SendCloud apiUser/from）。
 - **模板与直发**：国内厂商多支持模板发信（验证码/触发类）；框架以 `Message` 直接正文为主，厂商强制模板时驱动内部适配，暂不在接口层引入模板概念。
 - **异步**：`Send` 同步返回；大批量/营销类邮件走消息队列异步投递（复用 [queue.md](queue.md)），接口本身不内置队列。
+
+- **可选云驱动子包（T119）**：`mail/driver` 是公开叶子 contract(Mailer/Message/Attachment/Driver);阿里云 DirectMail/Tencent SES/SendCloud 实现迁入 `mail/drivers`(各自细粒度 build tags、显式构造器),共享校验/头编码/地址解析在 `mail/internal/mailutil`;public `mail` 保留 `Mailer/Message/Driver/New/CheckProduction` 别名与注册 wrapper,log/smtp 留在核心包;driver 不反向 import public mail。
 
 ## 3. 配置
 

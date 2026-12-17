@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_mail_tencent) || axon_mail_tencent
 
-package mail
+package drivers
 
 import (
 	"context"
