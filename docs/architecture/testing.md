@@ -28,7 +28,7 @@
 
 ```go
 // testutil/app.go + request.go
-func App(t *testing.T, opts ...Option) *App        // 轻量构建：router + 中间件 + 注入 stub 依赖，不 boot 全量 Provider
+func NewApp(t *testing.T, opts ...Option) *App     // 轻量构建：router + 中间件 + 注入 stub 依赖，不 boot 全量 Provider（Go 禁止 type App 与 func App 同名）
 
 func (a *App) GET(path string) *Request
 func (a *App) POST(path string) *Request
@@ -56,11 +56,14 @@ func (r *Response) JSON(v any)                        // 反序列化 body
 
 ```go
 // testutil/db.go
-func TestDB(t *testing.T) *gorm.DB   // sqlite 内存库 + 版本化迁移；测试结束自动清理
+func TestDB(t *testing.T, opts ...DBOption) *gorm.DB // sqlite 内存库 + 可选迁移；测试结束自动清理
+func WithModels(models ...any) DBOption               // database.AutoMigrate
+func WithMigrations(dir string) DBOption              // database.RunMigrations（空目录报错）
+func WithConnection(conn config.DatabaseConnection) DBOption // 覆盖连接（需显式 Driver）
 ```
 
-- 每个测试独立 sqlite 内存库（`file::memory:?cache=shared` 或每测试一实例），跑 [database.md](database.md) 的迁移，测完丢弃。
-- 配合 factory（T28）造数据；需要真实 mysql/postgres 语义的测试用显式测试库 + `TestDB` 的 `Option` 指定连接。
+- 每个测试独立 sqlite 内存库（`file:testutil-<n>?mode=memory&cache=shared` 唯一命名实例；默认单连接池避免 shared-cache `SQLITE_LOCKED`），跑 [database.md](database.md) 的迁移/模型迁移，测完关闭连接丢弃。
+- 配合 factory（T28）造数据；需要真实 mysql/postgres 语义的测试用显式测试库 + `TestDB` 的 `WithConnection` 指定连接（须明确 `Driver`）。
 
 ### 3.3 mock
 

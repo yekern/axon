@@ -340,11 +340,11 @@
 
 ### T32 testutil 测试辅助
 
-- **行为**：`testutil.App`（轻量 router + 中间件 + stub 依赖注入）+ `Request`（GET/POST/PUT/DELETE + `WithAuth` 注入身份 + `WithHeader`/`WithJSON`）+ `Response`（`AssertStatus/AssertCode/JSON`，吃统一信封）+ `TestDB`（sqlite 内存库 + 迁移 + 清理）。底层 httptest；非运行时 Provider。
-- **文件**：`testutil/{app.go,request.go,response.go,db.go}`
+- **行为**：`testutil.NewApp(t, opts...) *App`（`App` 类型 + Go 不允许同名构造函数；轻量 router + 全局 `WithAuth` 身份注入中间件（`.Perm()`-only 路由也可见）+ 默认 auth/permission stub + `WithConfig`（base URL、config KV、`Server.MaxBodyBytes` 生效 BodyLimit）/`WithMiddleware`/`WithAuthFactory` 注入）+ `App.GET/POST/PUT/DELETE` + `Request.WithAuth/WithHeader/WithJSON/Do`（身份经 request context 注入，绕过 JWT；WithJSON 设置/保留 Content-Type）+ `Response.AssertStatus/AssertCode/JSON`（统一信封 code 字段必需，含 0）+ `TestDB(t, opts...)`（每测试唯一 sqlite shared-cache 内存库 + 单连接池防 SQLITE_LOCKED、`WithModels` AutoMigrate、`WithMigrations` 版本迁移（空目录报错）、`WithConnection` 显式覆盖、Cleanup 关闭连接）。底层 httptest；非运行时 Provider。
+- **文件**：`testutil/{app.go,request.go,response.go,db.go,testutil_test.go}`、`docs/architecture/testing.md`（构造函数名同步）
 - **依赖**：T4、T6、T3（router/响应/database）
 - **验收线**：`go test ./testutil -run 'TestApp|TestRequest|TestWithAuth|TestAssert|TestDB'` 全绿；`WithAuth` 注入身份后 `.Auth()` 路由通过、`AssertCode` 断言业务错误码
-- **状态**：未开始
+- **状态**：已实现
 
 ### T31 HTTP 客户端（resty 封装）
 
