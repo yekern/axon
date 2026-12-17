@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 // memoryQueue is an in-process Queue used when a cloud/standalone driver is
@@ -12,15 +14,17 @@ import (
 // mock of queue.md T14, mirroring the storage "no AK" mock. It exercises the
 // same Publish/Consume/retry/dead-letter contract over channels.
 type memoryQueue struct {
-	mu       sync.Mutex
-	subs     map[string][]chan *Message
-	retryMax int
+	mu        sync.Mutex
+	subs      map[string][]chan *Message
+	retryMax  int
+	consumers *consumers.Registry
 }
 
 func newMemoryQueue(retryMax int) *memoryQueue {
 	return &memoryQueue{
-		subs:     make(map[string][]chan *Message),
-		retryMax: retryMax,
+		subs:      make(map[string][]chan *Message),
+		retryMax:  retryMax,
+		consumers: consumers.New(),
 	}
 }
 
@@ -53,6 +57,12 @@ func (m *memoryQueue) deliver(topic string, msg *Message) {
 }
 
 func (m *memoryQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	runCtx, finish, err := m.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	ctx = runCtx
 	o := resolveConsumeOptions(opts)
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
@@ -134,7 +144,12 @@ func (m *memoryQueue) unsubscribe(topic string, ch chan *Message) {
 	}
 }
 
-func (m *memoryQueue) Close() error { return nil }
+func (m *memoryQueue) Close() error {
+	if m == nil || m.consumers == nil {
+		return nil
+	}
+	return m.consumers.Close()
+}
 
 // Probe always succeeds (in-process mock).
 func (m *memoryQueue) Probe(context.Context) error { return nil }

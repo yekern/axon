@@ -456,6 +456,37 @@ func TestRabbitMQConsumeReconnectsAfterConnectionClose(t *testing.T) {
 	}
 }
 
+func TestRabbitMQCloseCancelsConsumer(t *testing.T) {
+	n := newFakeRabbitNetwork()
+	q, err := newRabbitMQWithDial(fakeRabbitConfig(), n.dial)
+	if err != nil {
+		t.Fatalf("newRabbitMQWithDial: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- q.Consume(context.Background(), "orders", "workers", func(context.Context, *Message) error {
+			return nil
+		}, WithConcurrency(1))
+	}()
+	waitForRabbit(t, "consumer channel", func() bool { return len(n.consumeChannels()) == 1 })
+	if err := q.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Consume err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RabbitMQ Consume did not exit after Close")
+	}
+	if err := q.Consume(context.Background(), "orders", "workers", func(context.Context, *Message) error {
+		return nil
+	}); err == nil {
+		t.Fatal("Consume after Close succeeded, want error")
+	}
+}
+
 func TestRabbitMQDelayBucketsBounded(t *testing.T) {
 	ctx := context.Background()
 	n := newFakeRabbitNetwork()

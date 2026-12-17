@@ -19,17 +19,22 @@ func (q *databaseQueue) Consume(ctx context.Context, topic, _ string, handler Ha
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := q.checkTable(); err != nil {
-		return err
-	}
 	if handler == nil {
 		return errors.New("queue: database consumer handler is nil")
+	}
+	runCtx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if err := q.checkTable(); err != nil {
+		return err
 	}
 	o := resolveConsumeOptions(opts)
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(runCtx)
 	defer cancel()
 
 	// One poller claims work and hands rows to a bounded worker pool. Polling

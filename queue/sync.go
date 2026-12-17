@@ -10,6 +10,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 // syncQueue executes handlers synchronously inside Publish instead of storing
@@ -17,8 +18,9 @@ import (
 // sync driver): messages are not durable, WithDelay is unsupported, and a
 // Publish fails if no consumer has registered for the topic yet.
 type syncQueue struct {
-	mu   sync.Mutex
-	subs map[string][]*syncSubscriber
+	mu        sync.Mutex
+	subs      map[string][]*syncSubscriber
+	consumers *consumers.Registry
 }
 
 type syncSubscriber struct {
@@ -33,7 +35,10 @@ func (syncDriver) Open(_ config.QueueConfig, _ *goredis.Client) (Queue, error) {
 }
 
 func newSyncQueue() *syncQueue {
-	return &syncQueue{subs: make(map[string][]*syncSubscriber)}
+	return &syncQueue{
+		subs:      make(map[string][]*syncSubscriber),
+		consumers: consumers.New(),
+	}
 }
 
 func (q *syncQueue) Consume(ctx context.Context, topic, _ string, handler Handler, _ ...ConsumeOption) error {
@@ -43,6 +48,11 @@ func (q *syncQueue) Consume(ctx context.Context, topic, _ string, handler Handle
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	sub := &syncSubscriber{handler: handler}
 	q.mu.Lock()
 	q.subs[topic] = append(q.subs[topic], sub)
@@ -96,7 +106,12 @@ func (q *syncQueue) Publish(ctx context.Context, topic string, msg *Message, opt
 	return errors.Join(errs...)
 }
 
-func (q *syncQueue) Close() error { return nil }
+func (q *syncQueue) Close() error {
+	if q == nil || q.consumers == nil {
+		return nil
+	}
+	return q.consumers.Close()
+}
 
 // Probe always succeeds (in-process sync driver).
 func (q *syncQueue) Probe(context.Context) error { return nil }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 // redisQueue drives Redis Streams with consumer groups. Retry is implemented
@@ -32,6 +33,7 @@ type redisQueue struct {
 
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]struct{} // topic -> entry IDs currently being handled locally
+	consumers  *consumers.Registry
 }
 
 func newRedisQueue(cfg config.QueueConfig, client *goredis.Client) *redisQueue {
@@ -47,6 +49,7 @@ func newRedisQueue(cfg config.QueueConfig, client *goredis.Client) *redisQueue {
 		retryMax:     cfg.RetryMax,
 		streamMaxLen: maxLen,
 		inflight:     make(map[string]map[string]struct{}),
+		consumers:    consumers.New(),
 	}
 }
 
@@ -92,6 +95,9 @@ func (q *redisQueue) xadd(ctx context.Context, topic string, msg *Message) error
 }
 
 func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if topic == "" {
 		topic = q.stream
 	}
@@ -102,14 +108,17 @@ func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler H
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
+	ctx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 
 	if err := q.ensureGroup(ctx, topic, group); err != nil {
 		return err
 	}
 
 	// Delay pump: move due delayed messages into the stream.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -282,7 +291,11 @@ func (q *redisQueue) consumerName(group string, index int) string {
 }
 
 func (q *redisQueue) Close() error {
-	return nil // shares the framework go-redis client; no separate pool
+	if q == nil || q.consumers == nil {
+		return nil
+	}
+	// The shared go-redis client is owned by bootstrap; only cancel consumers.
+	return q.consumers.Close()
 }
 
 // Probe checks the shared Redis connection for /readyz.

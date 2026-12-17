@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 const (
@@ -54,6 +55,7 @@ type databaseQueue struct {
 	// updateLease is a narrow seam used by tests to inject SQL failures or
 	// ownership loss without swapping the whole DB; nil uses GORM directly.
 	updateLease func(ctx context.Context, id uint64, token string, until time.Time) (int64, error)
+	consumers   *consumers.Registry
 }
 
 func normalizeQueueTable(raw string) (string, error) {
@@ -103,6 +105,7 @@ func newDatabaseQueue(cfg config.QueueConfig, db *gorm.DB, env string) (*databas
 		retryMax:       cfg.RetryMax,
 		lease:          queueLease,
 		renewFailLimit: defaultRenewFailLimit,
+		consumers:      consumers.New(),
 	}
 	if env != "production" {
 		if err := EnsureDatabaseQueueTable(db, table); err != nil {
@@ -168,7 +171,12 @@ func (q *databaseQueue) Publish(ctx context.Context, topic string, msg *Message,
 	return nil
 }
 
-func (q *databaseQueue) Close() error { return nil }
+func (q *databaseQueue) Close() error {
+	if q == nil || q.consumers == nil {
+		return nil
+	}
+	return q.consumers.Close()
+}
 
 // Probe verifies the configured queue table exists (production requires
 // `axon migrate` to have created it).

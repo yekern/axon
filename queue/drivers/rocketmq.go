@@ -18,6 +18,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 // rocketMQQueue drives Apache RocketMQ (topic + tag, group = consumer group).
@@ -32,6 +33,7 @@ type rocketMQQueue struct {
 	probeMode     string
 	closeOnce     sync.Once
 	closeErr      error
+	consumers     *consumers.Registry
 }
 
 func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
@@ -66,6 +68,7 @@ func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
 		secretKey:     cfg.RocketMQ.SecretKey,
 		retryMax:      cfg.RetryMax,
 		probeMode:     normalizeRocketMQProbeMode(cfg.RocketMQ.ProbeMode),
+		consumers:     consumers.New(),
 	}, nil
 }
 
@@ -110,6 +113,15 @@ func (q *rocketMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 }
 
 func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	ctx = runCtx
 	if group == "" {
 		group = q.consumerGroup
 	}
@@ -240,10 +252,23 @@ func rocketMQDLQTopic(topic string) string {
 }
 
 func (q *rocketMQQueue) Close() error {
-	if q == nil || q.producer == nil {
+	if q == nil {
 		return nil
 	}
-	q.closeOnce.Do(func() { q.closeErr = q.producer.Shutdown() })
+	q.closeOnce.Do(func() {
+		var errs []error
+		if q.consumers != nil {
+			if err := q.consumers.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if q.producer != nil {
+			if err := q.producer.Shutdown(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		q.closeErr = errors.Join(errs...)
+	})
 	return q.closeErr
 }
 

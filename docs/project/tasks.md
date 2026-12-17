@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T126 已完成,T127-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T127 已完成,T128-T138 待实施。
 
 ### 任务分类总览
 
@@ -1481,10 +1481,10 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 ### T127 `queue` Consumer 关闭生命周期（必须修复 · P1）
 - **来源**：第二轮审查 C-08；第一轮 P1-05。
 - **行为**：不改变 `Queue`/`Driver`/`Contract` 公开 API 与消息语义；Redis/Database/Memory/Sync 及可选外部驱动在 `Consume` 启动时登记可取消的 consumer，`Close()` 取消自身活跃 consumer 并在有界等待内收敛；调用方传入的 ctx 语义保持（外部取消仍生效）；不把 handler 阻塞变成无限 Close 等待，不新增消费功能。
-- **文件**：`queue/redis.go`、`queue/database.go`、`queue/database_worker.go`、`queue/memory.go`、`queue/sync.go`、`queue/drivers/rabbitmq.go`、`queue/drivers/nsq.go`、`queue/drivers/rocketmq.go`、`queue/redis_test.go`、`queue/database_test.go`、`queue/review_regression_test.go`、`queue/drivers/rabbitmq_test.go`、`queue/drivers/integration_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
+- **文件**：`queue/redis.go`、`queue/database.go`、`queue/database_worker.go`、`queue/memory.go`、`queue/sync.go`、`queue/internal/consumers/registry.go`、`queue/drivers/rabbitmq.go`、`queue/drivers/nsq.go`、`queue/drivers/rocketmq.go`、`queue/consumer_close_test.go`、`queue/redis_test.go`、`queue/database_test.go`、`queue/review_regression_test.go`、`queue/drivers/rabbitmq_test.go`、`queue/drivers/integration_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
 - **依赖**：T117、T118
 - **验收线**：`go test ./queue/... ./bootstrap -count=1` 与 `-race` 全绿；各核心驱动 `Close` 后 cooperative consumer 在界限内退出；`axon_core` queue 测试通过；既有 Redis/Database/Sync retry/DLQ/lease 测试不回归。
-- **回归测试**：Close 时活跃 Consume 退出、并发 Consume/Close、外部 ctx 取消、Redis Streams、database lease/DLQ、memory/sync、可选驱动 build tag 测试。**状态**:未开始
+- **回归测试**：Close 时活跃 Consume 退出、并发 Consume/Close、外部 ctx 取消、Redis Streams、database lease/DLQ、memory/sync、可选驱动 build tag 测试。**状态**:已实现
 
 ### T128 生产环境 process-local cache 启动策略收紧（必须修复 · P1）
 - **来源**：第二轮审查 C-15/P-01；第一轮 P1-06。

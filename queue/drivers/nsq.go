@@ -16,6 +16,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 // nsqEnvelopePrefix marks a framework-wrapped NSQ body carrying Message
@@ -43,6 +44,7 @@ type nsqQueue struct {
 	nsqd          []string
 	lookupd       []string
 	retryMax      int
+	consumers     *consumers.Registry
 }
 
 func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
@@ -61,10 +63,11 @@ func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
 	// Each producer is lazy-connected to one nsqd; the consumer connects to
 	// every configured nsqd/lookupd for failover.
 	q := &nsqQueue{
-		cfg:      nsqCfg,
-		nsqd:     cfg.NSQ.NSQD,
-		lookupd:  cfg.NSQ.Lookupd,
-		retryMax: cfg.RetryMax,
+		cfg:       nsqCfg,
+		nsqd:      cfg.NSQ.NSQD,
+		lookupd:   cfg.NSQ.Lookupd,
+		retryMax:  cfg.RetryMax,
+		consumers: consumers.New(),
 	}
 	for _, addr := range cfg.NSQ.NSQD {
 		cfgCopy := *nsqCfg
@@ -167,6 +170,15 @@ func decodeNSQMessage(m *nsq.Message) *Message {
 }
 
 func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	ctx = runCtx
 	if group == "" {
 		group = "default"
 	}
@@ -233,12 +245,21 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 }
 
 func (q *nsqQueue) Close() error {
+	if q == nil {
+		return nil
+	}
+	var errs []error
+	if q.consumers != nil {
+		if err := q.consumers.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, p := range q.producers {
 		if p != nil {
 			p.Stop()
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Probe verifies producer connectivity (connect + Nop write boundary) for

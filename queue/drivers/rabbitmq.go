@@ -14,6 +14,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/internal/consumers"
 )
 
 const (
@@ -123,9 +124,10 @@ type rabbitMQQueue struct {
 	dial           func(string) (rabbitConn, error)
 	reconnectDelay time.Duration
 
-	mu     sync.Mutex
-	conn   rabbitConn
-	closed bool
+	mu        sync.Mutex
+	conn      rabbitConn
+	closed    bool
+	consumers *consumers.Registry
 }
 
 func newRabbitMQ(cfg config.QueueConfig) (*rabbitMQQueue, error) {
@@ -139,6 +141,7 @@ func newRabbitMQWithDial(cfg config.QueueConfig, dial func(string) (rabbitConn, 
 		retryMax:       cfg.RetryMax,
 		dial:           dial,
 		reconnectDelay: rabbitReconnectMin,
+		consumers:      consumers.New(),
 	}
 	q.mu.Lock()
 	_, err := q.dialLocked()
@@ -452,6 +455,12 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	runCtx, finish, err := q.consumers.Start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	ctx = runCtx
 	o := resolveConsumeOptions(opts)
 	conc := o.Concurrency
 	if conc < 1 {
@@ -573,18 +582,22 @@ func (q *rabbitMQQueue) consumeOnce(ctx context.Context, topic, group string, ha
 
 func (q *rabbitMQQueue) Close() error {
 	q.mu.Lock()
-	if q.closed {
-		q.mu.Unlock()
-		return nil
-	}
 	q.closed = true
 	conn := q.conn
 	q.conn = nil
 	q.mu.Unlock()
-	if conn != nil {
-		return conn.Close()
+	var errs []error
+	if q.consumers != nil {
+		if err := q.consumers.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	if conn != nil {
+		if err := conn.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Probe reports whether the RabbitMQ connection is still open.
