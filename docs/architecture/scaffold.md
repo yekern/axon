@@ -7,11 +7,11 @@
 
 ## 1. 需求
 
-`axon new <module-path>` 从内嵌模板生成标准业务项目骨架：替换 module 名/应用名，产出 `main.go`、`config.toml`、`.env.example`、`go.mod`、业务 Provider/路由文件。生成的项目不复制框架代码，只 `import "github.com/yekern/axon"`，业务专注 Provider + 路由 + 服务三层。
+`axon new <module-path>` 从内嵌模板生成标准业务项目骨架：替换 module 名/应用名，产出 `main.go`、`config.toml`、`.env.example`、`go.mod`、`README.md`、业务 Provider/路由/命令/示例文件。生成的项目不复制框架代码，只 `import "github.com/yekern/axon"`，业务专注 Provider + 路由 + 服务三层；模板需要直观展示各能力如何接线和使用。
 
 ## 2. 设计
 
-模板用 `embed.FS` 内嵌进框架库（`scaffold/templates/`），模板随框架版本演进；`axon new` 不带参数时列出可用模板。模板内置 `config.example.toml`（全键 + 默认值注释，见 [framework-overview.md](framework-overview.md) §6），生成时复制为项目 `config.toml`——它只做发现/起始模板，运行时合并靠「代码默认值 + 部分覆盖」。
+模板用 `embed.FS` 内嵌进框架库（`scaffold/templates/`），模板随框架版本演进；`axon new` 不带参数时列出可用模板。模板内置完整注释版 `config.toml`（覆盖全部常用配置段与默认值，云厂商子键见对应能力文档），生成时复制为项目 `config.toml`——它只做发现/起始模板，运行时合并靠「代码默认值 + 部分覆盖」。同时生成项目 `README.md`，包含 quickstart、命令表、make 表、注册约定与各能力最小示例。
 
 生成的业务项目结构（约定，随模板版本演进）：
 
@@ -19,40 +19,59 @@
 <project>/
 ├── go.mod              # module = 用户传入路径
 ├── main.go             # bootstrap.Run(bootstrap.Options{...})
-├── config.toml
-├── .env.example
+├── config.toml         # 完整注释配置（默认值可运行）
+├── .env.example / .env # 密钥（.env 已 gitignore）
+├── README.md           # 命令、make、能力用法速查
 ├── app/
-│   ├── providers.go    # 业务 Provider：装配 Middleware + 调用 routes.Register
-│   ├── middleware.go   # 业务中间件
+│   ├── providers.go    # 业务 Provider：routes/events/tasks + Commands（hello/worker）
+│   ├── middleware.go   # 业务中间件列表（make middleware 生成 app/middleware_<name>.go）
 │   ├── configure.go    # 代码级配置（动态 disks/connections 等）
 │   ├── routes/         # 独立路由包（唯一注册入口 routes.Register）
 │   │   ├── routes.go   # Register(r)：调用 web / api / 后续自定义分组
-│   │   ├── web.go      # Web 路由（HTML 页面/表单/session）
+│   │   ├── web.go      # Web 路由（/、/prefs；session/cookie/CSRF 示例）
 │   │   └── api.go      # /api 路由组（JSON API）
-│   └── console/        # 业务 CLI 命令包（CommandProvider，starter hello.go）
+│   └── console/        # 业务 CLI 命令包（hello.go、worker.go）
 ├── internal/
 │   ├── models/         # gorm 模型
-│   ├── services/       # 业务服务（自带 Greeter 构造注入示例）
-│   └── handlers/       # 请求处理器（自带 home/ping 示例）
+│   ├── services/       # 业务服务（starter Greeter 构造注入示例）
+│   ├── handlers/       # 请求处理器（starter home/ping 示例）
+│   ├── requests/       # 请求 DTO（starter EchoRequest + make request）
+│   ├── events/         # 事件结构 + 注册表（starter UserRegistered + make event）
+│   ├── listeners/      # 事件监听器 + 注册表（starter UserRegistered 监听）
+│   ├── jobs/           # 队列 job + 注册表（starter demo job + make job）
+│   ├── notifications/  # 多通道通知（make notification 生成）
+│   ├── policies/       # auth.Policy（placeholder + make policy init 注册）
+│   └── tasks/          # cron 任务注册表（make task 生成）
 ├── database/
-│   ├── factories/      # 模型工厂定义（make factory 生成）
-│   └── seeders/        # 数据填充（make seeder 生成）
+│   ├── factories/      # 模型工厂定义（make factory 生成，init 自动注册）
+│   └── seeders/        # 数据填充（make seeder 生成，init 自动注册）
 ├── locales/            # zh.toml / en.toml
-├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /，含 .well-known/）
-├── views/              # html/template 模板（view.md）
-└── migrations/         # 版本化迁移
+├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /）
+├── views/              # html/template 模板（home.html / prefs.html）
+└── migrations/         # 版本化迁移（goose Up/Down 单文件）
 ```
 
 > `public/` 提交进 git（静态资源、验证文件），`storage/` 是运行时数据（git 忽略）——两者生命周期不同，故不合并。
 
-**路由包与 starter 示例**：
+**路由与 starter 示例**：
 
-- **独立路由包**：`app/routes`（`package routes`）只负责路由注册；`app/providers.go` 负责业务中间件 + `approutes.Register(r)`。web / api / 后续自定义路由（如 `admin.go`、`callbacks.go`）按领域拆文件；项目规模再大时可拆 `routes/web`、`routes/api` 子包，默认模板不预拆。
-- **web 示例**：`GET /`（`web.home`）→ `handlers.HomeHandler.Index` → `c.Render("home", nil)`，渲染 `views/home.html`（模板内 `{{t "welcome"}}` 走 i18n）。
-- **api 示例**：`/api` 组注册 `GET /api/ping`（`api.ping`，返回 service 生成的问候，演示构造注入）与 `POST /api/echo`（`api.echo`，演示 `c.BindAndValidate` + `validate` tag，失败返回 422 本地化字段错误；公开演示端点无 cookie 鉴权，显式 `.NoCSRF()`，Bearer 鉴权的 API 路由默认自动豁免 CSRF）。
-- **starter handler/service**：`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/services/greeter.go` 与 `make handler` / `make service` 的代码风格一致，新项目打开即有可运行的分层示例。
-- **路由命名**：starter 路由统一 `web.home` / `api.ping` / `api.echo`，避免 `URLGenerator` 具名路由冲突；业务新增路由按 `<域>.<动作>` 命名。
-- **console 业务命令**：`app/console/hello.go` 实现 `axon.CommandProvider`，注册 `hello [name]` 命令，演示惰性 `boot()` 后访问 app 单例；`app/providers.go` 默认把 `appconsole.NewHello()` 加入 `Commands` 切片。业务命令由 `bootstrap.NewRootCommand` 在注册后自动包装 `defer shutdownBooted()`，命令返回或报错都会执行 close hooks + `logger.Sync()`，不会泄漏 DB/Redis/日志资源。运行 `go run . hello axon` 验证；新增命令用 `axon make command <Name>` 生成 `app/console/<name>.go` 后追加到 `Commands`。
+- **独立路由包**：`app/routes`（`package routes`）只负责路由注册；`app/providers.go` 负责业务中间件 + `approutes.Register(r)`。web / api / 后续自定义路由按领域拆文件；项目规模再大时可拆 `routes/web`、`routes/api` 子包，默认模板不预拆。
+- **web 示例**：`GET /`（`web.home`）渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + 业务 cookie + CSRF 表单（`views/prefs.html` 含 `_csrf` 隐藏字段与 `{{csrf}}`），保存后 303 重定向。
+- **api 示例**：`/api` 组注册 `GET /api/ping`（`api.ping`，service 构造注入）与 `POST /api/echo`（`api.echo`，使用 `requests.EchoRequest` + `Bind` -> `c.BindAndValidate`，失败 422 本地化字段错误；公开演示端点显式 `.NoCSRF()`，Bearer API 默认自动豁免 CSRF）。
+- **starter handler/service/request**：`internal/handlers/{home,ping}.go`、`internal/services/greeter.go`、`internal/requests/echo.go` 与 `make handler`/`make service`/`make request` 风格一致。
+- **console 业务命令**：`app/console/hello.go` 演示 `CommandProvider` 惰性 `boot()`；业务命令由 `bootstrap.NewRootCommand` 在注册后自动包装 `defer shutdownBooted()`（含已有父命令下的新子命令），返回或报错都会执行 close hooks + `logger.Sync()`。
+- **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`app/providers.go` 的 `events` Provider 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
+- **Policy**：`internal/policies` 被 `app/providers.go` blank import；`make policy` 生成文件在 `init` 调用 `auth.RegisterPolicy` 自动生效。
+- **定时任务**：`internal/tasks` 注册表由 `app/providers.go` 的 `tasks` Provider 在 bootstrap 时 `Apply(app.Cron())`；`serve` 启动调度器，`make task` 生成文件通过 `init` 自动注册。
+
+**异步 worker（queue / event bridge / notification）**：
+
+- `app/console/worker.go` 注册 `worker` 命令：boot 后启动三类消费者（按 `[queue] concurrency` 并发）：
+  1. `EventDispatcher.Consume(app.Name()+"-events")` —— 消费 `EmitQueue` 事件桥；
+  2. `Notifier.Consume(...)` —— 消费 `SendAsync` 通知；
+  3. 遍历 `internal/jobs.Snapshot()`，每个注册 topic 一个 `Queue.Consume(topic, app.Name()+"-jobs", handler)`。
+- 收到 SIGINT/SIGTERM 时取消 context，等待消费者退出，正常返回 nil；任一消费者返回非取消错误会取消其余消费者并返回该错误；业务命令 wrapper 随后执行 teardown。
+- `internal/jobs/registry.go` 提供 `Register/Snapshot/Topics`；starter 注册 `demo` job，`make job` 生成文件 `init` 自动注册，启动 `worker` 即消费。
 
 ### make 命令（文件生成）
 
@@ -61,19 +80,27 @@
 | 命令 | 生成文件 | 说明 |
 |---|---|---|
 | `axon make model <Name> --fields "name:string age:int"` | `internal/models/<name>.go` | gorm 结构体 + `gorm`/`json` tag |
-| `axon make handler <Name>` | `internal/handlers/<name>.go` | 处理器骨架（构造函数 + `Index`；`BindAndValidate` 校验示例见 starter `ping.go`） |
+| `axon make handler <Name>` | `internal/handlers/<name>.go` | 处理器骨架（构造函数 + `Index`；request 绑定示例见 `ping.go`） |
 | `axon make service <Name>` | `internal/services/<name>.go` | 服务骨架（构造函数注入） |
-| `axon make provider <Name>` | `app/provider_<name>.go`（`package app`） | Provider 装配函数骨架（`func(app *Application) error`，追加到 `Providers` 切片即可生效） |
-| `axon make command <Name>` | `app/console/<name>.go`（`package console`） | 业务命令骨架（`CommandProvider.Register(root, boot)`，追加到 `Commands` 切片即可生效） |
-| `axon make migration <Name>` | `migrations/<ts>_<name>.sql`（goose Up/Down 单文件） | 版本化迁移 |
-| `axon make middleware <Name>` | `app/middleware/<name>.go` | 中间件骨架 |
-| `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（Define 骨架 + gofakeit 填充） |
-| `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架 |
+| `axon make request <Name> --fields "name:string"` | `internal/requests/<name>.go` | 请求 DTO（`json/form/validate:"required"` tag）+ `Bind(c *router.Context) bool` |
+| `axon make provider <Name>` | `app/provider_<name>.go`（`package app`） | Provider 装配函数骨架（追加到 `Providers` 切片） |
+| `axon make command <Name>` | `app/console/<name>.go`（`package console`） | 业务命令骨架（`CommandProvider.Register(root, boot)`，追加到 `Commands` 切片） |
+| `axon make middleware <Name>` | `app/middleware_<name>.go`（`package app`） | 中间件骨架（`func <Name>Middleware() router.MiddlewareFunc`，追加到 `Middleware()` 切片） |
+| `axon make event <Name> --fields "user_id:string"` | `internal/events/<name>.go` | 事件结构 + `Name()` + `init` 注册构造器 |
+| `axon make listener <Name>` | `internal/listeners/<name>.go` | `event.Handler` 骨架 + `init` 按事件名注册（`Handle`） |
+| `axon make job <Name>` | `internal/jobs/<name>.go` | `queue.Handler` job 骨架 + `init` 注册 topic（`worker` 消费） |
+| `axon make notification <Name>` | `internal/notifications/<name>.go` | `notification.Notification` 骨架（Channels/Mail/Sms/Ws） |
+| `axon make policy <Name>` | `internal/policies/<name>.go` | `auth.Policy` 骨架 + `init` 调用 `auth.RegisterPolicy` |
+| `axon make task <Name>` | `internal/tasks/<name>.go` | cron 任务骨架 + `init` 注册（`s.Add("@every 1h", ...)`） |
+| `axon make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down 迁移（含示例 SQL 注释） |
+| `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（Define 骨架 + gofakeit 填充，init 注册） |
+| `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架（init 注册） |
 
 - **命名转换**：`user_order` → 文件 `user_order.go`、类型 `UserOrder`（复用 lancet `strutil`）。
-- **model 字段**：`--fields` 解析 `name:type` 生成字段 + tag；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
-- **starter 视图**：模板自带 `views/home.html`（`{{define "content"}}`，含 `{{t "welcome"}}`），保证新项目（默认 `view.dir=./views`）可直接启动并可被 `/` 渲染；`make migration` 为版本号创建独占锁文件，避免并发调用产生重复 goose 版本。
-- **可选后续**：`make event`（事件+注册）、`make route`（路由片段）。
+- **字段解析**：`model`/`event`/`request` 支持 `--fields "name:type ..."`；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
+- **注册约定**：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 采用 `init` 注册 + 脚手架预置注册表/blank import 自动接线；`Providers`/`Commands`/`Middleware` 是显式切片，按模板注释追加。`request`/`notification` 为直接构造使用，无需注册。
+- **starter 视图**：模板自带 `views/home.html` 与 `views/prefs.html`；`make migration` 为版本号创建独占锁文件，避免并发调用产生重复 goose 版本。
+- **可选后续**：`make route`（路由片段，需要约定如何更新 `routes.Register`）、`make repository`、`make test`。
 - **约束**：`make` 是**一次性文件生成**，不是编译期代码生成（不违背「不用 wire/go:generate」的非目标）；只在已生成的项目目录内运行（检测 `app/`/`internal/` 布局，否则报错）。
 
 ## 3. 决策
@@ -81,25 +108,30 @@
 | 编号 | 问题 | 结论 |
 |---|---|---|
 | Q-1 | 模块定位 | 脚手架生成器（框架库 + `axon new` 模板生成） |
-| Q-21 | make 命令 | 文件生成：model/handler/service/provider/command/migration/middleware/factory/seeder 九类，复用 `new` 模板引擎 + lancet 命名转换 |
+| Q-21 | make 命令 | 文件生成 16 类：model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder，复用 `new` 模板引擎 + lancet 命名转换 |
 | Q-22 | 路由组织 | 生成项目使用独立 `app/routes` 包（`routes.go` + `web.go` + `api.go`），`app/providers.go` 只做装配；starter 带 web/api handler 与 service 示例 |
 | Q-23 | provider 生成位置 | `make provider <Name>` 生成 `app/provider_<name>.go`（`package app`），追加到 `Providers` 切片即生效，避免 `app/providers/` 子包未接线 |
 | Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter，`make command` 生成 `app/console/<name>.go`；业务命令注册后自动 `defer shutdownBooted()`，返回与报错路径都清理单例资源 |
+| Q-37 | 模板可用性 | 生成完整注释 `config.toml` + 项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单、request DTO；`make middleware` 改生成 `app/middleware_<name>.go` 可直接追加到 `Middleware()` |
+| Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；事件的构造器/监听器、job、policy、task 通过预置注册表 + `init` 自动接线，Factory/Seeder 保持同模式 |
+| Q-39 | 异步 worker | 生成 `worker` 命令消费 event bridge / notifications / 注册 job topics；支持 SIGINT/SIGTERM 优雅退出，starter 带 demo job 与 event/listener 示例 |
 
 ## 4. 任务
 
-- T9 脚手架生成器：内嵌模板 + `axon new` 命令，冒烟「生成 → 编译 → 启动」；生成 `app/routes` 包、`app/console/hello.go` starter、starter web/api handler、service、view
-- T9b make 命令：model/handler/service/provider/command/migration/middleware/factory/seeder 九类生成，验收 `axon make model User --fields "name:string"` 生成可编译的 `internal/models/user.go`；`make provider User` 生成 `app/provider_user.go`（`package app`）；`make command Backup` 生成 `app/console/backup.go`
+- T9 脚手架生成器：内嵌模板 + `axon new` 命令，冒烟「生成 → 编译 → 启动」；生成 `app/routes` 包、`app/console/{hello,worker}.go`、starter web/api handler、request、event/listener、job、service、view、完整配置与 README
+- T9b make 命令：model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder 十六类生成，验收各生成物可编译、自动注册约定一致
+- T41 异步 worker starter：`worker` 命令并发消费 event bridge / notifications / job topics，信号优雅退出；`make job` 与 starter demo job 可被消费
 
-## 5. 验收（路由包 + starter 示例）
+## 5. 验收（路由包 + starter 示例 + make + worker）
 
 | 验收项 | 命令 / 场景 | 预期 |
 |---|---|---|
-| 模板单测 | `go test ./scaffold` | 通过；生成文件含 `app/routes/{routes,web,api}.go`、`internal/handlers/{home,ping}.go`、`internal/services/greeter.go`、非空 `views/home.html`；`app/routes.go` 不再生成 |
+| 模板单测 | `go test ./scaffold` | 通过；生成文件含 `README.md`、`app/console/{hello,worker}.go`、`app/routes/{routes,web,api}.go`、`internal/{events,listeners,jobs,requests,policies,tasks}`、`views/{home,prefs}.html`；旧 `app/routes.go` 不再生成 |
 | 生成项目编译 | `axon new example.com/demo` → `go mod tidy` → `go build ./...` | 通过（本地开发需在生成的 `go.mod` 加 `replace github.com/yekern/axon => <框架目录>`） |
-| 路由清单 | `go run . routes:list` | 输出 `GET /`、`GET /api/ping`、`POST /api/echo` 及原有 `/healthz` `/readyz` |
-| Web 启动与渲染 | `go run . serve` 后 `curl -i http://127.0.0.1:8080/`（`Accept-Language: en`） | 200 `text/html`，包含 `Welcome`（默认语言为中文时包含 `欢迎`） |
-| API 示例 | `curl http://127.0.0.1:8080/api/ping?name=axon`；`curl -X POST /api/echo -H 'Content-Type: application/json' -d '{"message":"hi"}'`；缺字段 POST | ping 200 `hello, axon`；echo 200 回显；缺字段 422 且 `code=10001`、`data.message` 本地化 |
-| make 命令 | `axon make provider User` | 生成 `app/provider_user.go`（`package app`，`func NewUser(app *axon.Application) error`）且项目仍可编译 |
-| Console starter | `go run . hello World` | 输出 `hello, World (app=demo env=local)`;命令结束后 close hooks 执行(无资源泄漏) |
-| make command | `axon make command Backup` | 生成 `app/console/backup.go`(`package console`，含 `Register(root, boot)` 与 `boot()`)且项目仍可编译 |
+| 路由清单 | `go run . routes:list` | 输出 `GET /`、`GET /prefs`、`POST /prefs`、`GET /api/ping`、`POST /api/echo` 及 `/healthz` `/readyz` |
+| Web 渲染与表单 | `go run . serve` 后访问 `/`；`/prefs` GET 带 cookie + CSRF token，POST `theme=dark` | `/` 返回 HTML（中文 `欢迎` / 英文 `Welcome`）；`/prefs` GET 200 含 `_csrf` 隐藏字段；POST 303 → GET 显示 `dark` 并写入 cookie |
+| API 示例 | `GET /api/ping?name=axon`；`POST /api/echo` 合法/缺字段 | ping 200 `hello, axon`；echo 200 回显；缺字段 422 `code=10001` 且 `data.message` 本地化 |
+| Console starter | `go run . hello World` | 输出 `hello, World (app=demo env=local)`；命令结束执行 close hooks |
+| Worker starter | `go run . worker` 启动后 SIGTERM | 日志 `worker started: jobs=[...]`；退出码 0；无 panic |
+| make 全量 | 生成 `event/listener/notification/request/policy/job/task/middleware/handler/service/provider/command/model/migration/factory/seeder` 后 `go mod tidy && go build ./...` | 全部生成物编译通过；`app/middleware_auth.go` 为 `package app`；event/listener/job/policy/task 通过注册表自动接线 |
+| 配置与 README | 检查生成 `config.toml` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]` 等段；README 含 quickstart、make 表与能力示例 |

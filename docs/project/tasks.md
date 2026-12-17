@@ -130,7 +130,7 @@
 
 ### T9 脚手架生成器（new）
 
-- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）、`app/console/`（hello 业务命令 starter）、`internal/`（models/services/handlers，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` 渲染首页，路由 `/`(web) + `/api/ping`/`/api/echo`；`new` 无参列模板。
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、完整注释 `config.toml`、`.env.example`、`README.md`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）+ `app/console/`（hello/worker）、`internal/`（models/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`、`views/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` + `views/prefs.html`（session/cookie/CSRF 表单），路由 `/`、`/prefs`、`/api/ping`、`/api/echo`；`new` 无参列模板。
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
 - **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
@@ -138,7 +138,7 @@
 
 ### T9b make 命令（文件生成）
 
-- **行为**：`axon make model/handler/service/provider/command/migration/middleware/factory/seeder` 九类，项目目录内按模板生成单文件（`make provider` 生成 `app/provider_<name>.go` 的 `package app` 骨架；`make command` 生成 `app/console/<name>.go` 的 `package console` 骨架）；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
+- **行为**：`axon make model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder` 十六类，项目目录内按模板生成单文件（`make provider`/`middleware` 生成 `package app`，`make command` 生成 `app/console`，`event/listener/job/notification/request/policy/task` 生成到 `internal/` 对应包并自动接线/可直接使用）；命名转换（snake→Pascal）+ model/event/request `--fields` 解析；非项目目录报错。
 - **文件**：`scaffold/templates/make/`、`cmd/make.go`
 - **依赖**：T9
 - **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
@@ -370,6 +370,16 @@
 - **文件**：`cookie/{cookie.go,cookie_test.go}`、`config/{cookie.go,config.go,defaults.go,config_test.go}`、`app.go`、`app_cookie.go`、`router/{context_cookie.go,context_cookie_test.go}`、`support/keys.go`、`bootstrap/{bootstrap.go,bootstrap_test.go}`
 - **依赖**：T2(config)、T16(crypt)
 - **验收线**：`go test ./cookie ./config` 与 `go test ./router -run TestContextCookies`、`go test ./bootstrap -run 'TestBootstrapCookie|TestBootstrapRejectsInvalidCookieConfig'` 全绿；默认属性/覆盖/去重/删除/签名篡改/加密与错密钥/无 cipher/Context 注入/非法配置均覆盖
+- **状态**：已实现
+
+---
+
+### T41 脚手架可用性与异步 worker
+
+- **行为**：生成项目新增 `README.md`（quickstart/make 表/能力速查）与完整注释版 `config.toml`（覆盖 queue/cron/storage/mail/sms/session/csrf/cors/ratelimit/tracing 等）；starter 增加 `/prefs` web 表单（session+cookie+CSRF）、`internal/requests.EchoRequest`、`internal/events`/`internal/listeners` 注册表与 `UserRegistered` 示例、`internal/jobs` 注册表与 `demo` job、`internal/policies`/`internal/tasks` 注册表；`app/console/worker.go` 并发消费 `<app>-events` 事件桥、notifications、注册 jobs，支持 SIGINT/SIGTERM 优雅退出；`make middleware` 改为 `app/middleware_<name>.go` (`package app`)；新增 make 模板 event/listener/job/notification/request/policy/task；`internal/events`/`internal/listeners`/`internal/tasks` 由 `app/providers.go` 绑定，`internal/policies`/`database/factories`/`database/seeders` 由 blank import + init 注册，`internal/jobs` 由 `worker` 命令导入并通过 `Snapshot()` 消费。
+- **文件**：`scaffold/templates/{README.md.tmpl,config.toml.tmpl,app/console/worker.go.tmpl,app/providers.go.tmpl,views/prefs.html.tmpl,internal/…}`、`scaffold/templates/make/*.go.tmpl`、`scaffold/{make.go,scaffold.go,make_test.go,scaffold_test.go}`、`cmd/make.go`、`docs/architecture/scaffold.md`、`docs/architecture/framework-overview.md`
+- **依赖**：T9、T9b、T13/T15/T38（queue/event/notification）
+- **验收线**：`go test ./scaffold` 全绿；生成项目 `go build ./...` 通过；`routes:list` 含 `/prefs`；web `/prefs` GET/POST CSRF+session+cookie 流程通过；`worker` 启动日志含 jobs 并在 SIGTERM 后退出码 0；`make event/listener/job/notification/request/policy/task/middleware` 后 `go build ./...` 通过
 - **状态**：已实现
 
 ---

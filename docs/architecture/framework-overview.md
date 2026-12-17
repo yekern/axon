@@ -69,7 +69,7 @@
 | 鉴权与权限（JWT/RBAC/Policy） | [auth.md](auth.md) | Q-2 / Q-31 |
 | 全局中间件（CORS / 限流 / 健康检查 / 装配顺序） | [middleware.md](middleware.md) | — |
 | 数据访问（gorm 二次封装/多数据源/redis/迁移） | [database.md](database.md) | Q-24 / Q-25 |
-| 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](scaffold.md) | Q-1 / Q-21 |
+| 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](scaffold.md) | Q-1 / Q-21 / Q-37 / Q-38 / Q-39 |
 | 缓存（gocache 封装） | [cache.md](cache.md) | — |
 | HTTP 客户端（resty 封装） | [httpclient.md](httpclient.md) | Q-26 |
 | 测试（testutil） | [testing.md](testing.md) | Q-27 |
@@ -225,7 +225,7 @@ type JWTGuardConfig struct {
 
 > 注意：部分覆盖仅对**叶子键**生效——用户只写 `[storage.disks.local] driver = "local"` 时，该盘其它字段由代码默认值兜底；默认值必须逐叶子键 `SetDefault`，否则会被零值覆盖。
 
-**全量示例**：下方这份 `config.toml` 即 `config.example.toml` 的内容——内嵌进脚手架模板（[scaffold.md](scaffold.md)），`axon new` 生成时复制为项目 `config.toml`；它只做「全键发现 + 默认值注释」，**不参与运行时合并**。
+**全量示例**：下方这份 `config.toml` 覆盖全部配置段与主要键（云厂商子键见对应能力文档）；脚手架模板（[scaffold.md](scaffold.md)）生成项目时复制为 `config.toml`，它只做「配置段发现 + 默认值注释」，**不参与运行时合并**。
 
 **热更新**：首版**不支持**运行时热更新——日志级别、JWT、cache/queue driver、限流阈值等变更均需重启生效；`--config` 仅指定配置文件路径（格式固定 TOML）。需要热更新时另立项。
 
@@ -306,6 +306,9 @@ max_idle_conns_per_host = 10
 skip_verify = false          # 仅测试/联调
 
 [jwt]
+default = "default"
+
+[jwt.guards.default]
 secret = "..."         # HS 密钥（32+ 字节）
 algo = "HS256"         # HS256|HS384|HS512，禁止 none
 issuer = "axon"
@@ -392,6 +395,10 @@ retry_max = 3
 [queue.redis]
 stream = "events"
 group = "app-consumer"
+
+[queue.database]
+table = "queue_jobs"
+poll_interval = "100ms"
 
 [queue.rocketmq]
 endpoint = "127.0.0.1:9876"
@@ -566,7 +573,7 @@ trust_proxy = true
 | Q-18 | 表单验证 | validator/v10 + i18n 错误消息 + `Context.BindAndValidate` | [validate.md](validate.md) |
 | Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存 gocache） | [session.md](session.md) |
 | Q-20 | CSRF | 自研同步令牌，token 存 session，恒定时间比较 | [session.md](session.md) |
-| Q-21 | make 命令 | 文件生成九类（model/handler/service/provider/command/migration/middleware/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
+| Q-21 | make 命令 | 文件生成 16 类（model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
 | Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供 Factory + Seeder + `axon seed` | [factory.md](factory.md) |
 | Q-23 | 包分层 | 单向 DAG：support → 叶子 → router → middleware → bootstrap；Context 方法集中在 router 增量添加 | [core-architecture.md](core-architecture.md) |
 | Q-24 | gorm 二次封装 | 约定优先（减少 tag）+ Model 基类（雪花 ID/软删）+ 泛型 Repository + DB() 逃逸口；不重写 tag/DSL | [database.md](database.md) |
@@ -582,6 +589,9 @@ trust_proxy = true
 | Q-34 | 追踪 | OpenTelemetry OTLP，埋 gin/gorm/httpclient/queue，与 request-id 打通 | [tracing.md](tracing.md) |
 | Q-35 | 业务 Cookie | 独立 `cookie` 包 + `[cookie]` 默认配置，raw/签名/AES-GCM 加密；session cookie 保持独立 | [cookie.md](cookie.md) |
 | Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter + `make command`；业务命令注册后自动 `defer shutdownBooted()`，返回/报错路径均清理单例资源 | [scaffold.md](scaffold.md) |
+| Q-37 | 模板可用性 | 生成完整注释 `config.toml` 与项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单与 request DTO；`make middleware` 改为 `app/middleware_<name>.go` | [scaffold.md](scaffold.md) |
+| Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；注册表 + `init` 自动接线与显式切片约定并存 | [scaffold.md](scaffold.md) |
+| Q-39 | 异步 worker | 生成 `worker` 命令并发消费 event bridge / notifications / job topics，支持信号优雅退出 | [scaffold.md](scaffold.md) |
 
 ## 8. 目录结构
 
