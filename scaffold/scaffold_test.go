@@ -51,8 +51,12 @@ func TestGenerate(t *testing.T) {
 		"internal/events/registry.go", "internal/events/user_registered.go",
 		"internal/listeners/registry.go", "internal/listeners/user_registered.go",
 		"internal/jobs/registry.go", "internal/jobs/demo.go",
+		"internal/notifications/welcome.go",
 		"internal/policies/policies.go", "internal/requests/echo.go",
 		"internal/tasks/registry.go",
+		"examples/auth.go", "examples/cache.go", "examples/crypto.go",
+		"examples/notification.go", "examples/queue_event.go", "examples/cron.go",
+		"examples/storage_http.go", "examples/captcha_ws.go", "examples/validation.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models", "internal/notifications",
 		"database/factories/factories.go", "database/seeders/seeders.go",
@@ -180,6 +184,28 @@ func TestGenerate(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(dir, "app/console/worker.go"))
 	if !strings.Contains(string(b), "func NewWorker()") || !strings.Contains(string(b), "EventDispatcher().Consume") || !strings.Contains(string(b), "Notifier().Consume") {
 		t.Errorf("worker command missing consumers:\n%s", b)
+	}
+	// The generated examples package documents and compiles the main capabilities.
+	for file, wants := range map[string][]string{
+		"examples/auth.go":         {"JWT().Default().Sign", "auth.Can("},
+		"examples/cache.go":        {"app.Cache()", "c.Set(", "lock.New("},
+		"examples/crypto.go":       {"Cipher().Encrypt", "crypt.Encrypted"},
+		"examples/notification.go": {"Notifier().Send", "notifications.NewWelcome()"},
+		"examples/queue_event.go":  {"EventDispatcher().EmitQueue", "Queue().Publish"},
+		"examples/cron.go":         {"Cron().Add"},
+		"examples/storage_http.go": {"Filesystem().Disk", "HTTPClient().Get"},
+		"examples/captcha_ws.go":   {"Captcha().Generate", "WebSocket().Broadcast"},
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Errorf("missing %s: %v", file, err)
+			continue
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s missing %q", file, want)
+			}
+		}
 	}
 	env, err := os.ReadFile(filepath.Join(dir, ".env"))
 	if err != nil {
