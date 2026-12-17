@@ -324,11 +324,11 @@
 
 ### T35 Vite 资产管线
 
-- **行为**：`vite.Vite.IsHot/Tags`（hot-file 检测 + manifest 解析 + 依赖图）+ `asset()` 模板函数委托（vite 启用时）。
-- **文件**：`vite/vite.go`、`view/render.go`（asset 委托）
+- **行为**：`vite.New(config.ViteConfig)` 归一默认值（`./public`、`build`、`hot`）；`Vite.IsHot()` 检测 `public/hot`；`Vite.Tags(entries ...string) template.HTML` dev 模式输出 `@vite/client` + dev server `<script type="module">`/CSS `<link rel="stylesheet">`，prod 模式读 `public/build/.vite/manifest.json`（回退 `manifest.json`）并按 `imports` 依赖图递归生成 CSS `<link rel="stylesheet">` / `<link rel="modulepreload">` / 入口 `<script type="module">`（去重、循环防护、CSS 入口只出样式、HTML 属性转义、manifest `mtime/size` 缓存；manifest 错误记日志返回空 HTML）；`view.ViteFuncs(tagger)` 将 `asset()` 模板函数委托给 `Vite.Tags`，bootstrap 在 `vite.enabled=true` 时注入。
+- **文件**：`vite/{vite.go,vite_test.go}`、`view/{render.go,view_test.go}`（`ViteFuncs` + 测试）、`bootstrap/{bootstrap.go,bootstrap_test.go}`（装配 + `TestBootstrapViteAsset`）
 - **依赖**：T33
 - **验收线**：`go test ./vite -run 'TestHot|TestManifest|TestTags'` 全绿；有 hot 文件时 `Tags` 输出 dev server 脚本、无 hot 时读 manifest 输出 hash 标签
-- **状态**：未开始
+- **状态**：已实现
 
 ### T33 视图渲染
 
