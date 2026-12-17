@@ -128,9 +128,9 @@ filesystem/drivers/obs.go
 filesystem/drivers/kodo.go
 ```
 
-- 上传引擎与 SDK driver 解耦；`local`/`memory` 是核心 driver，云 driver 按 T99 的细粒度 tag 独立编译。
-- 保留 `Filesystem` 公开方法与 `With*` 选项；driver 子包通过 `filesystem/driver` 契约实现，不在 public package import driver 形成环。
-- 真实云凭据验收与 SDK HTTP mock 回归继续保留。
+- T115 已落地上传引擎与 SDK driver 解耦：`filesystem/internal/cloudupload/{contract,plan,reader,multipart}.go` 承载选项/能力/错误、prepare/checksum、流式 size/checksum/cancel、分片重试/Abort；public `filesystem` 通过错误/常量/选项/能力别名与薄适配保持 API/err identity 兼容，`helpers.go` 只保留域名/HTTP transport/凭据/URL/TTL 等基础设施。
+- `local`/`memory` 是核心 driver，云 driver 按 T99 的细粒度 tag 独立编译；driver 子包化与 `filesystem/driver` contract 留待 T116。
+- 保留 `Filesystem` 公开方法与 `With*` 选项；真实云凭据验收与 SDK HTTP mock 回归继续保留。
 
 ### 3.6 `queue`
 

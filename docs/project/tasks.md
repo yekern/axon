@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T114 已完成,T115-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T115 已完成,T116-T122 待实施。
 
 ### 任务分类总览
 
@@ -1357,7 +1357,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`filesystem/{filesystem.go,storage.go,helpers.go,local.go,memory.go,*_test.go}`、`filesystem/internal/cloudupload/*`、`docs/architecture/storage.md`、`docs/manual/storage.md`
 - **依赖**：T108
 - **验收线**：`go test ./filesystem ./bootstrap -count=1` 与 `-race` 全绿；云上传 mock/真实集成、16 MiB 分片、未知长度流式、checksum/size/cancel/Abort/ACL/SSE 回归全通过；filesystem 公开 API 无破坏。
-- **回归测试**：local/memory、s3/oss/cos/obs/kodo 能力矩阵、multipart 重试/Abort/checksum mismatch、Kodo ResumeUploader、OBS SSE 拒绝、云凭据 skip、文件 root-safe；**状态**:未开始
+- **回归测试**：local/memory、s3/oss/cos/obs/kodo 能力矩阵、multipart 重试/Abort/checksum mismatch、Kodo ResumeUploader、OBS SSE 拒绝、云凭据 skip、文件 root-safe；**状态**:已实现
 
 ### T116 `filesystem` driver contract 与可选驱动子包（P3）
 - **来源**：T99 已用细粒度 build tag 隔离可选云驱动，但 5 个云驱动仍在 filesystem 包内并依赖包内 helpers；T115 抽离上传引擎后具备真正子包化条件。

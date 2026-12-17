@@ -13,7 +13,7 @@
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [architecture/bootstrap.md](architecture/bootstrap.md) — Bootstrap 包拆分设计：职责边界 / 内部包 DAG / 迁移阶段与复杂度门禁
 - [architecture/package-boundaries.md](architecture/package-boundaries.md) — 全仓包边界与代码体量治理设计：度量基线 / 目标布局 / T108-T122 迁移顺序
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T107 已完成；阶段 10 T108–T114 已完成，T115–T122 包边界治理待排期）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T107 已完成；阶段 10 T108–T115 已完成，T116–T122 包边界治理待排期）
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）

@@ -97,8 +97,8 @@ func (k *kodoStorage) Put(ctx context.Context, key string, r io.Reader, size int
 		errPut = k.resume.PutWithoutSize(ctx, &ret, token, plan.Key, plan.Reader, rputExtra)
 	}
 	if errPut != nil {
-		if ur, ok := plan.Reader.(*uploadReader); ok && ur.err != nil {
-			return ur.err
+		if uerr := uploadReaderError(plan.Reader); uerr != nil {
+			return uerr
 		}
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()

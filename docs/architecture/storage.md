@@ -1,7 +1,7 @@
 # 文件存储（Storage）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`filesystem/`
+> 关联代码：`filesystem/{storage.go,filesystem.go,helpers.go,upload_adapter.go,local.go,memory.go,driver_*.go}`、`filesystem/internal/cloudupload/*`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -61,8 +61,9 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 - **local 选项边界**：local 不支持逐对象 ACL 与 content-type 元数据；`disk.acl`、`WithACL` 或 `WithContentType` 非空会明确报错而非静默忽略（需要 ACL 请用云驱动或文件系统权限，需要 content-type 请用云驱动）。
 - **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；local 的 `SignedURL/UploadURL` 返回 `ErrUnsupported`，S3 支持 `PresignedPutObject`，其它不支持的驱动返回 `ErrUnsupported` 由调用方降级为「服务端中转上传」。所有云驱动（含 S3）在调用 SDK 前统一通过 `validateTTL` 校验 presign TTL ∈ [1s, 7 天]。
 - **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6；`path` 是 URL 前缀而非磁盘目录，`domain` 被忽略）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。所有云盘域名（s3/oss/cos/obs/kodo/memory mock）统一去除已有 scheme 后拼接强制 HTTPS（不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
-- **云端统一上传契约(T85/T97)**：`filesystem/storage.go` 定义 `CloudMultipartThreshold=16 MiB`、`CloudMultipartPartSize=8 MiB`、`WithChecksum`、`WithEncryption`、`ErrChecksumMismatch`/`ErrSizeMismatch`/`ErrInvalidUpload` 与 `DriverCapabilities` 矩阵；`helpers.go` 的 `prepareCloudPut`/`uploadReader`/`runMultipartUpload` 统一做 key/reader/size/Content-Type/ACL/加密/校验和校验、16 MiB 分片阈值判断、流式 Content-Length/校验和验证、分片有界重试与失败 Abort 清理。OSS/COS/OBS 使用手动分片，S3 使用 SDK 自动分片，Kodo 超过阈值或未知长度使用 SDK `ResumeUploader.PutWithoutSize` 分片/流式上传（无显式 Abort API，失败分块由服务端回收）；OBS 当前 API 对逐对象 SSE AES256 明确永久不支持并提示 bucket 默认 SSE-KMS/SSE-C 或迁移 s3/oss/cos。`FileInfo.ETag` 保留 provider 语义（多分片 ETag 不是内容 MD5）；local/memory 行为不变。测试不虚构云厂商线上往返。
+- **云端统一上传契约(T85/T97/T115)**：公开 `filesystem/storage.go` 保持 `CloudMultipartThreshold=16 MiB`、`CloudMultipartPartSize=8 MiB`、`WithChecksum`/`WithEncryption`/`WithACL`/`WithContentType`、`Capabilities`、`DriverCapabilities` 与哨兵错误 API;底层实现迁入 `filesystem/internal/cloudupload`(`contract.go` 选项/能力/错误、`plan.go` prepare/checksum、`reader.go` 流式 size/checksum/cancel、`multipart.go` 分片重试/Abort)。`filesystem` 通过错误/常量/类型别名与薄适配保持 err identity 和行为兼容;OSS/COS/OBS 使用手动分片,S3 使用 SDK 自动分片,Kodo 超过阈值或未知长度使用 SDK `ResumeUploader.PutWithoutSize` 分片/流式上传(无显式 Abort API,失败分块由服务端回收);OBS 当前 API 对逐对象 SSE AES256 明确永久不支持并提示 bucket 默认 SSE-KMS/SSE-C 或迁移 s3/oss/cos。`FileInfo.ETag` 保留 provider 语义(多分片 ETag 不是内容 MD5);local/memory 行为不变。测试不虚构云厂商线上往返。
 - **云盘 HTTP 边界**：OSS/COS/OBS/Kodo 的 HTTP transport 统一配置 dial/TLS/响应头超时与连接池上限（不设置整体 Client.Timeout，避免中断流式上传/下载）；生产环境 `CheckProduction` 要求所有云盘（含 s3）具备 access_key/secret_key。
+- **T115 边界**：上传契约实现位于 `filesystem/internal/cloudupload`，不 import public `filesystem`；`filesystem/helpers.go` 只保留域名/HTTP transport/凭据/URL/TTL 等 driver 基础设施，`upload_adapter.go` 仅为内部驱动与回归测试保留薄转发。
 - **真实 S3 兼容验收(T90/T97)**：`scripts/storage-integration.sh` + SeaweedFS S3 真实服务执行 `TestCloudStorageIntegration/s3` 通过小对象/校验和/Content-Type、列表复制移动删除、ACL/加密拒绝边界及 multipart；MinIO/AWS 可通过 `AXON_TEST_S3_*` 接入，OSS/COS/OBS/Kodo 在提供 `AXON_TEST_<PROVIDER>_*` 凭据时执行（`--no-compose` 不强制启动本地 S3），无凭据逐项显式 skip；未把本地 S3 兼容或 SDK mock 验证写成各云厂商线上结论。
 
 ## 3. 配置
