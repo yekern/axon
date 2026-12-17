@@ -211,8 +211,8 @@ func runCloudStorageIntegration(t *testing.T, st Storage, provider string) {
 		t.Fatalf("%s unsupported encryption mode err = %v", provider, err)
 	}
 
-	// Large streaming/multipart path. Kodo explicitly does not support
-	// multipart/streaming above the unified threshold.
+	// Large streaming/multipart path. All current cloud drivers support the
+	// unified 16 MiB threshold and unknown-length streaming.
 	if caps.Multipart {
 		large := bytes.Repeat([]byte("axon-cloud-multipart-"), int((CloudMultipartThreshold/20)+4096))
 		largeSum := sha256.Sum256(large)

@@ -21,10 +21,15 @@ import (
 // kodoStorage drives Qiniu Kodo. Download and signed URLs require a bound
 // domain (Kodo serves objects through a user domain); without one, Get and
 // SignedURL return an error and the caller degrades to a server-side proxy.
+type kodoResumeUploader interface {
+	PutWithoutSize(ctx context.Context, ret interface{}, upToken, key string, r io.Reader, extra *storage.RputExtra) error
+}
+
 type kodoStorage struct {
 	mac      *auth.Credentials
 	manager  *storage.BucketManager
 	uploader *storage.FormUploader
+	resume   kodoResumeUploader
 	client   *http.Client
 	bucket   string
 	domain   string
@@ -49,6 +54,7 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 		mac:      mac,
 		manager:  storage.NewBucketManagerEx(mac, cfg, clt),
 		uploader: storage.NewFormUploaderEx(cfg, clt),
+		resume:   storage.NewResumeUploaderEx(cfg, clt),
 		client:   httpClient,
 		bucket:   d.Bucket,
 		domain:   normalizeDomain(d.Domain),
@@ -72,12 +78,37 @@ func (k *kodoStorage) Put(ctx context.Context, key string, r io.Reader, size int
 	}
 	policy := storage.PutPolicy{Scope: k.bucket + ":" + plan.Key, Expires: 3600}
 	token := policy.UploadToken(k.mac)
-	var extra *storage.PutExtra
-	if plan.ContentType != "" {
-		extra = &storage.PutExtra{MimeType: plan.ContentType}
-	}
 	var ret storage.PutRet
-	return k.uploader.Put(ctx, &ret, token, plan.Key, plan.Reader, plan.Size, extra)
+	var errPut error
+	if !plan.Multipart {
+		var extra *storage.PutExtra
+		if plan.ContentType != "" {
+			extra = &storage.PutExtra{MimeType: plan.ContentType}
+		}
+		errPut = k.uploader.Put(ctx, &ret, token, plan.Key, plan.Reader, plan.Size, extra)
+	} else {
+		if k.resume == nil {
+			return ErrUnsupported
+		}
+		rputExtra := &storage.RputExtra{
+			MimeType: plan.ContentType,
+			TryTimes: cloudPartMaxAttempts,
+		}
+		errPut = k.resume.PutWithoutSize(ctx, &ret, token, plan.Key, plan.Reader, rputExtra)
+	}
+	if errPut != nil {
+		if ur, ok := plan.Reader.(*uploadReader); ok && ur.err != nil {
+			return ur.err
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errPut
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func (k *kodoStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {

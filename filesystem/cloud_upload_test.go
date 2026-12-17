@@ -15,6 +15,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qiniu/go-sdk/v7/auth"
+	"github.com/qiniu/go-sdk/v7/storage"
+
 	"github.com/yekern/axon/config"
 )
 
@@ -24,7 +27,7 @@ func TestCloudCapabilityMatrix(t *testing.T) {
 		"oss":  {Driver: "oss", ACL: true, Encryption: true, Multipart: true, Streaming: true, Checksum: true},
 		"cos":  {Driver: "cos", ACL: true, Encryption: true, Multipart: true, Streaming: true, Checksum: true},
 		"obs":  {Driver: "obs", ACL: true, Encryption: false, Multipart: true, Streaming: true, Checksum: true},
-		"kodo": {Driver: "kodo", ACL: false, Encryption: false, Multipart: false, Streaming: false, Checksum: true},
+		"kodo": {Driver: "kodo", ACL: false, Encryption: false, Multipart: true, Streaming: true, Checksum: true},
 	}
 	for name, want := range cases {
 		got, ok := DriverCapabilities(name)
@@ -45,12 +48,6 @@ func TestPrepareCloudPutValidationAndOptions(t *testing.T) {
 	obsCaps, _ := DriverCapabilities("obs")
 	kodoCaps, _ := DriverCapabilities("kodo")
 
-	mustErr := func(name string, err error, want error) {
-		t.Helper()
-		if !errors.Is(err, want) {
-			t.Fatalf("%s: err=%v, want errors.Is(%v)", name, err, want)
-		}
-	}
 	if _, err := prepareCloudPut(ctx, "", strings.NewReader("x"), 1, nil, "", ossCaps); !errors.Is(err, ErrInvalidUpload) {
 		t.Fatalf("empty key err=%v", err)
 	}
@@ -60,10 +57,12 @@ func TestPrepareCloudPutValidationAndOptions(t *testing.T) {
 	if _, err := prepareCloudPut(ctx, "k", strings.NewReader("x"), -2, nil, "", ossCaps); !errors.Is(err, ErrInvalidUpload) {
 		t.Fatalf("size -2 err=%v", err)
 	}
-	_, err := prepareCloudPut(ctx, "k", strings.NewReader("x"), -1, nil, "", kodoCaps)
-	mustErr("kodo unknown size streaming", err, ErrUnsupported)
-	_, err = prepareCloudPut(ctx, "k", strings.NewReader("x"), CloudMultipartThreshold+1, nil, "", kodoCaps)
-	mustErr("kodo multipart", err, ErrUnsupported)
+	if plan, err := prepareCloudPut(ctx, "k", strings.NewReader("x"), -1, nil, "", kodoCaps); err != nil || !plan.Multipart {
+		t.Fatalf("kodo unknown size streaming plan=%+v err=%v", plan, err)
+	}
+	if plan, err := prepareCloudPut(ctx, "k", strings.NewReader("x"), CloudMultipartThreshold+1, nil, "", kodoCaps); err != nil || !plan.Multipart {
+		t.Fatalf("kodo multipart plan=%+v err=%v", plan, err)
+	}
 	if plan, err := prepareCloudPut(ctx, "k", strings.NewReader("x"), CloudMultipartThreshold, nil, "", kodoCaps); err != nil || plan.Multipart {
 		t.Fatalf("kodo threshold plan=%+v err=%v", plan, err)
 	}
@@ -280,6 +279,94 @@ func TestMultipartUploadStreamingRetryCancelCleanup(t *testing.T) {
 	}
 }
 
+type fakeKodoResume struct {
+	calls int
+	key   string
+	mime  string
+	data  []byte
+}
+
+func (f *fakeKodoResume) PutWithoutSize(_ context.Context, _ interface{}, _, key string, r io.Reader, extra *storage.RputExtra) error {
+	f.calls++
+	f.key = key
+	if extra != nil {
+		f.mime = extra.MimeType
+	}
+	b, err := io.ReadAll(r)
+	f.data = append(f.data, b...)
+	return err
+}
+
+func TestKodoMultipartStreamingChecksumAndCancel(t *testing.T) {
+	fake := &fakeKodoResume{}
+	st := &kodoStorage{mac: auth.New("AK", "SK"), resume: fake, bucket: "b"}
+	ctx := context.Background()
+	large := bytes.Repeat([]byte("k"), int(CloudMultipartThreshold+1))
+	sum := sha256.Sum256(large)
+	if err := st.Put(ctx, "large.bin", bytes.NewReader(large), int64(len(large)),
+		WithContentType("application/octet-stream"),
+		WithChecksum("sha256:"+hex.EncodeToString(sum[:]))); err != nil {
+		t.Fatalf("kodo multipart: %v", err)
+	}
+	if fake.calls != 1 || fake.key != "large.bin" || len(fake.data) != len(large) || fake.mime != "application/octet-stream" {
+		t.Fatalf("kodo multipart fake calls=%d key=%q len=%d mime=%q", fake.calls, fake.key, len(fake.data), fake.mime)
+	}
+
+	fake = &fakeKodoResume{}
+	st.resume = fake
+	payload := []byte("kodo-streamed")
+	sum = sha256.Sum256(payload)
+	if err := st.Put(ctx, "stream.bin", bytes.NewReader(payload), -1, WithChecksum("sha256:"+hex.EncodeToString(sum[:]))); err != nil {
+		t.Fatalf("kodo streaming: %v", err)
+	}
+	if fake.calls != 1 || string(fake.data) != string(payload) {
+		t.Fatalf("kodo streaming calls=%d data=%q", fake.calls, fake.data)
+	}
+
+	bad := sha256.Sum256([]byte("wrong"))
+	if err := st.Put(ctx, "bad.bin", bytes.NewReader(payload), -1, WithChecksum("sha256:"+hex.EncodeToString(bad[:]))); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("kodo checksum mismatch err=%v", err)
+	}
+	if err := st.Put(ctx, "short.bin", bytes.NewReader([]byte("abc")), CloudMultipartThreshold+1); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("kodo size mismatch err=%v", err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := st.Put(canceled, "cancel.bin", strings.NewReader("x"), -1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("kodo canceled err=%v", err)
+	}
+}
+
+func TestCloudDriversCancelBeforeNetwork(t *testing.T) {
+	builders := map[string]func() (Storage, error){
+		"oss": func() (Storage, error) {
+			return newOSS(config.StorageDisk{Driver: "oss", Bucket: "bucket", Endpoint: "oss.example.com", AccessKey: "AK", SecretKey: "SK"})
+		},
+		"cos": func() (Storage, error) {
+			return newCOS(config.StorageDisk{Driver: "cos", Bucket: "bucket", Region: "ap-shanghai", AccessKey: "AK", SecretKey: "SK"})
+		},
+		"obs": func() (Storage, error) {
+			return newOBS(config.StorageDisk{Driver: "obs", Bucket: "bucket", Endpoint: "obs.example.com", AccessKey: "AK", SecretKey: "SK"})
+		},
+		"kodo": func() (Storage, error) {
+			return newKodo(config.StorageDisk{Driver: "kodo", Bucket: "bucket", AccessKey: "AK", SecretKey: "SK"})
+		},
+	}
+	for name, build := range builders {
+		t.Run(name, func(t *testing.T) {
+			st, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if err := st.Put(ctx, "k", strings.NewReader("x"), 1); !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s canceled Put err=%v", name, err)
+			}
+		})
+	}
+}
+
 func TestCloudDriversRejectUnsupportedOptionsBeforeNetwork(t *testing.T) {
 	ctx := context.Background()
 	s3drv, err := newS3(config.StorageDisk{Driver: "s3", Endpoint: "127.0.0.1:9", Bucket: "b", AccessKey: "AK", SecretKey: "SK"})
@@ -293,7 +380,7 @@ func TestCloudDriversRejectUnsupportedOptionsBeforeNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := obsDrv.Put(ctx, "k", strings.NewReader("x"), 1, WithEncryption("AES256")); !errors.Is(err, ErrUnsupported) {
+	if err := obsDrv.Put(ctx, "k", strings.NewReader("x"), 1, WithEncryption("AES256")); !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "bucket default encryption") {
 		t.Fatalf("obs encryption err=%v", err)
 	}
 	kodoDrv, err := newKodo(config.StorageDisk{Driver: "kodo", Bucket: "b", AccessKey: "AK", SecretKey: "SK"})
@@ -303,11 +390,8 @@ func TestCloudDriversRejectUnsupportedOptionsBeforeNetwork(t *testing.T) {
 	if err := kodoDrv.Put(ctx, "k", strings.NewReader("x"), 1, WithACL("private")); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("kodo ACL err=%v", err)
 	}
-	if err := kodoDrv.Put(ctx, "k", strings.NewReader("x"), -1); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("kodo unknown size err=%v", err)
-	}
-	if err := kodoDrv.Put(ctx, "k", strings.NewReader("x"), CloudMultipartThreshold+1); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("kodo multipart size err=%v", err)
+	if err := kodoDrv.Put(ctx, "k", strings.NewReader("x"), 1, WithEncryption("AES256")); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("kodo encryption err=%v", err)
 	}
 	ossDrv, err := newOSS(config.StorageDisk{Driver: "oss", Bucket: "bucket", Endpoint: "oss.example.com", AccessKey: "AK", SecretKey: "SK"})
 	if err != nil {

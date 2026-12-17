@@ -221,6 +221,9 @@ func prepareCloudPut(ctx context.Context, key string, r io.Reader, size int64, o
 			return nil, fmt.Errorf("%w: encryption mode %q is not supported (supported: AES256)", ErrUnsupported, o.Encryption)
 		}
 		if !caps.Encryption {
+			if caps.Driver == "obs" {
+				return nil, fmt.Errorf("%w: obs does not support per-object SSE AES256 via this API; configure bucket default encryption (SSE-KMS/SSE-C) in OBS or migrate to s3/oss/cos", ErrUnsupported)
+			}
 			return nil, fmt.Errorf("%w: %s does not support server-side encryption", ErrUnsupported, caps.Driver)
 		}
 	}

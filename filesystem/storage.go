@@ -138,7 +138,7 @@ func DriverCapabilities(driver string) (Capabilities, bool) {
 	case "obs":
 		return Capabilities{Driver: "obs", ACL: true, Encryption: false, Multipart: true, Streaming: true, Checksum: true}, true
 	case "kodo":
-		return Capabilities{Driver: "kodo", ACL: false, Encryption: false, Multipart: false, Streaming: false, Checksum: true}, true
+		return Capabilities{Driver: "kodo", ACL: false, Encryption: false, Multipart: true, Streaming: true, Checksum: true}, true
 	default:
 		return Capabilities{}, false
 	}

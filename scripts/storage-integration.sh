@@ -8,7 +8,15 @@
 # S3/MinIO is the bundled target (SeaweedFS S3 is used because it is available
 # in restricted registries; set AXON_TEST_S3_* to point at MinIO/AWS instead).
 # OSS/COS/OBS/Kodo tests run only when their AXON_TEST_<PROVIDER>_* environment
-# is also set; otherwise they skip explicitly.
+# is also set; otherwise they skip explicitly. With --no-compose, no bundled S3
+# defaults are forced: provide any AXON_TEST_<PROVIDER>_* credentials to run
+# those providers, and unconfigured providers remain explicit skips:
+#   AXON_TEST_OSS_ENDPOINT=... AXON_TEST_OSS_BUCKET=... \
+#   AXON_TEST_OSS_ACCESS_KEY=... AXON_TEST_OSS_SECRET_KEY=... \
+#   scripts/storage-integration.sh --no-compose
+#   AXON_TEST_KODO_BUCKET=... AXON_TEST_KODO_ACCESS_KEY=... \
+#   AXON_TEST_KODO_SECRET_KEY=... AXON_TEST_KODO_DOMAIN=... \
+#   scripts/storage-integration.sh --no-compose
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -60,17 +68,19 @@ ensure_bucket() {
 
 run_tests() {
   cd "$REPO_ROOT"
-  export AXON_TEST_S3_ENDPOINT="${AXON_TEST_S3_ENDPOINT:-127.0.0.1:8333}"
-  export AXON_TEST_S3_BUCKET="${AXON_TEST_S3_BUCKET:-axon-it}"
-  export AXON_TEST_S3_ACCESS_KEY="${AXON_TEST_S3_ACCESS_KEY:-minioadmin}"
-  export AXON_TEST_S3_SECRET_KEY="${AXON_TEST_S3_SECRET_KEY:-minioadmin}"
-  export AXON_TEST_S3_USE_SSL="${AXON_TEST_S3_USE_SSL:-false}"
+  if [[ "${AXON_STORAGE_SKIP_DEFAULT_S3:-0}" != "1" ]]; then
+    export AXON_TEST_S3_ENDPOINT="${AXON_TEST_S3_ENDPOINT:-127.0.0.1:8333}"
+    export AXON_TEST_S3_BUCKET="${AXON_TEST_S3_BUCKET:-axon-it}"
+    export AXON_TEST_S3_ACCESS_KEY="${AXON_TEST_S3_ACCESS_KEY:-minioadmin}"
+    export AXON_TEST_S3_SECRET_KEY="${AXON_TEST_S3_SECRET_KEY:-minioadmin}"
+    export AXON_TEST_S3_USE_SSL="${AXON_TEST_S3_USE_SSL:-false}"
+  fi
   go test ./filesystem -run '^TestCloudStorageIntegration' -count=1 -v "$@"
 }
 
 if [[ "${1:-}" == "--no-compose" ]]; then
   shift
-  run_tests "$@"
+  AXON_STORAGE_SKIP_DEFAULT_S3=1 run_tests "$@"
   exit 0
 fi
 

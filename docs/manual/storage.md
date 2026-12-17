@@ -41,7 +41,7 @@ domain = ""                   # local 驱动忽略 domain
 - **云端统一上传契约(T85)**:
   - 阈值统一为 `filesystem.CloudMultipartThreshold = 16 MiB`(分片大小 `CloudMultipartPartSize = 8 MiB`):`size > 16 MiB` 或 `size = -1`(未知长度流式,支持时)走分片/流式路径;`size < -1` 返回 `ErrInvalidUpload`;`Content-Type` 统一校验(拒绝控制字符/非 `type/subtype`);声明的 `size` 由流式 reader 严格校验(过短/过长 `ErrSizeMismatch`)。
   - 校验和通过 `filesystem.WithChecksum("md5:<hex|base64>" | "sha256:<hex|base64>")` 提供,流式读取时验证,不整文件缓冲;不匹配返回 `ErrChecksumMismatch` 并中止上传。`FileInfo.ETag` 是云端实体标签(去引号):单分片通常为 MD5,但 multipart/composite ETag 是不透明值,**不能当内容校验和**。
-  - 加密通过 `filesystem.WithEncryption("AES256")` 请求服务端加密(仅 S3/OSS/COS 支持 SSE AES256);其它模式或驱动返回 `ErrUnsupported`。能力矩阵:
+  - 加密通过 `filesystem.WithEncryption("AES256")` 请求服务端加密(S3/OSS/COS 支持 SSE AES256;OBS 通过当前 API 明确永久不支持逐对象 SSE AES256,错误提示配置 OBS bucket 默认 SSE-KMS/SSE-C 或迁移到 s3/oss/cos);其它模式或驱动返回 `ErrUnsupported`。能力矩阵:
 
 | 驱动 | 逐对象 ACL | SSE AES256 | 流式 `size=-1` | Multipart | 校验和(客户端流式) |
 |---|---|---|---|---|---|
@@ -49,11 +49,12 @@ domain = ""                   # local 驱动忽略 domain
 | `oss` | 支持 | 支持 | 支持 | 支持(>16 MiB 手动分片) | 支持 |
 | `cos` | 支持 | 支持 | 支持 | 支持(>16 MiB 手动分片) | 支持 |
 | `obs` | 支持 | 不支持(`ErrUnsupported`) | 支持 | 支持(>16 MiB 手动分片) | 支持 |
-| `kodo` | 不支持(`ErrUnsupported`) | 不支持(`ErrUnsupported`) | 不支持(需已知 size) | 不支持:>16 MiB 返回 `ErrUnsupported` | 支持 |
+| `kodo` | 不支持(`ErrUnsupported`) | 不支持(`ErrUnsupported`) | 支持(SDK ResumeUploader `PutWithoutSize`) | 支持(>16 MiB 走 SDK ResumeUploader 分片) | 支持 |
 
-  - 失败处理:OSS/COS/OBS 手动分片失败/取消会调用 Abort 清理远端分片;每分片有界重试(最多 3 次尝试)后失败即中止;S3 SDK 自动分片并在错误时中止;Kodo 表单上传单请求。单分片 PUT 失败由各 SDK/服务端保证不完成对象替换,框架不会在 generic 失败时误删已有对象。
+  - 失败处理:OSS/COS/OBS 手动分片失败/取消会调用 Abort 清理远端分片;每分片有界重试(最多 3 次尝试)后失败即中止;S3 SDK 自动分片并在错误时中止;Kodo 小对象表单上传单请求,超过 16 MiB 或 size=-1 使用 SDK `ResumeUploader.PutWithoutSize` 分片/流式上传(无独立 Abort API,失败分块由服务端过期回收;客户端取消/尺寸/校验和错误直接返回)。单分片 PUT 失败由各 SDK/服务端保证不完成对象替换,框架不会在 generic 失败时误删已有对象。
   - `local` 与 `memory` 行为保持原状;测试覆盖统一校验/阈值/分片重试/取消/Abort 清理/能力矩阵和 mock 构造,不声称已验证云厂商真实线上往返。
-  - **真实 S3 兼容集成测试(T90)**:`scripts/storage-integration.sh` 使用 Docker Compose 启动 S3 兼容 SeaweedFS(受当前 registry mirror 限制,MinIO 镜像不可拉取)并创建 `axon-it` bucket,执行 `TestCloudStorageIntegration/s3`:小对象 Content-Type/checksum、Stat/List/Copy/Move/Delete、ACL/KMS 拒绝边界及 16 MiB+ multipart 上传/校验通过。也可通过 `AXON_TEST_S3_*` 指向 MinIO/AWS;OSS/COS/OBS/Kodo 仅在提供各自 `AXON_TEST_<PROVIDER>_*` 凭据时运行,否则逐项明确 skip。
+  - **真实 S3 兼容集成测试(T90)**:`scripts/storage-integration.sh` 使用 Docker Compose 启动 S3 兼容 SeaweedFS(受当前 registry mirror 限制,MinIO 镜像不可拉取)并创建 `axon-it` bucket,执行 `TestCloudStorageIntegration/s3`:小对象 Content-Type/checksum、Stat/List/Copy/Move/Delete、ACL/KMS 拒绝边界及 16 MiB+ multipart 上传/校验通过。也可通过 `AXON_TEST_S3_*` 指向 MinIO/AWS。
+  - **可选云真实验收(T97)**:OSS/COS/OBS/Kodo 仅在提供各自 `AXON_TEST_<PROVIDER>_*` 凭据时运行(使用 `scripts/storage-integration.sh --no-compose` 可只运行已配置云厂商,不强制启动本地 S3;未配置项逐项明确 skip 原因);无凭据环境不会把 SDK mock/helper 结果写成云厂商真实结论。本地已验证 Kodo 16 MiB+/流式分派、OBS SSE 明确拒绝与各驱动取消/校验和边界;云厂商真实凭据路径需在具备账号环境执行并记录结果。
 
 ## 2. 选择磁盘与基本操作
 

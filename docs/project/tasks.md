@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96 已完成,T97-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T97 已完成,T98-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
 
 ### 任务分类总览
 
@@ -1169,7 +1169,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`filesystem/{kodo.go,obs.go,helpers.go,storage.go,cloud_upload_test.go,cloud_integration_test.go}`、`scripts/storage-integration.sh`、`docs/manual/storage.md`、`docs/architecture/storage.md`
 - **依赖**：T85、T90
 - **验收线**：`go test ./filesystem -count=1` 与 `go test -race ./filesystem -count=1` 全绿；能力矩阵与真实实现一致；新增 Kodo/OBS 能力测试和 OSS/COS/OBS/Kodo 出错/取消/分片清理回归；真实云环境（若提供凭据）验收记录如实入文档，无凭据 skip 原因可见。
-- **回归测试**：Kodo 16 MiB+ 分片/流式、OBS SSE 或明确拒绝、各云 multipart 重试/Abort/checksum mismatch、ACL/SSE 能力边界、无凭据 skip；**状态**:未开始
+- **回归测试**：Kodo 16 MiB+ 分片/流式、OBS SSE 或明确拒绝、各云 multipart 重试/Abort/checksum mismatch、ACL/SSE 能力边界、无凭据 skip；**状态**:已实现
 
 ### T98 作用域/密钥注册表生命周期清理（P3）
 - **来源**：T88 的 `database.dbScopeRegistry sync.Map` 以 `*gorm.DB` 为 key 永久保存 Scope；T89 的 `crypt.scope.go` `keyIDRegistry map[string]*Cipher` 永久持有所有创建过的 cipher（含密钥与 keyring），长期运行/多 Application 启停会保留已关闭 DB 与旧 cipher，且缺少显式所有权释放。
