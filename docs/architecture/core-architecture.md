@@ -5,6 +5,7 @@
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 > 拆分实施：见 [bootstrap.md](bootstrap.md)（T101–T107 目标内部包边界与迁移门禁）
+> 路由包整理(T122):公开 `router` 包与全部导出 API/路由物化顺序不变;路径规范化与参数填充迁入 `router/internal/pathmatch`,资源命名/路径 helper 迁入 `router/internal/metadata`;`router.go` 拆出 `router_lifecycle.go`/`router_build.go`,`route.go` 拆出 `resource.go`;group/middleware/name/conflict/Raw+Auth/WebSocket/service injector/health/docs 行为保持不变。
 
 框架的贯穿性骨架：包分层、组合根、扁平装配、生命周期、Context/路由封装、统一响应与 CLI。鉴权见 [auth.md](auth.md)，全局中间件见 [middleware.md](middleware.md)。
 

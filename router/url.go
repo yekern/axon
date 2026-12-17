@@ -3,7 +3,6 @@ package router
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -65,46 +64,4 @@ func (r *Router) routeByName(name string) (*Route, bool) {
 		}
 	}
 	return nil, false
-}
-
-// fillParams replaces :name and *name placeholders with params values.
-func fillParams(pattern string, params map[string]string) (string, error) {
-	var b strings.Builder
-	for i := 0; i < len(pattern); {
-		ch := pattern[i]
-		if ch != ':' && ch != '*' {
-			b.WriteByte(ch)
-			i++
-			continue
-		}
-		j := i + 1
-		for j < len(pattern) && pattern[j] != '/' {
-			j++
-		}
-		name := pattern[i+1 : j]
-		v, ok := params[name]
-		if !ok {
-			return "", fmt.Errorf("router: missing param %q for %q", name, pattern)
-		}
-		if ch == ':' {
-			// A :param is a single path segment. net/http decodes %2F back into
-			// '/' before gin matches (UseRawPath is off), so reject '/' outright:
-			// escaping alone would still let the value change route segments.
-			if strings.Contains(v, "/") {
-				return "", fmt.Errorf("router: param %q value must not contain '/'", name)
-			}
-			b.WriteString(url.PathEscape(v))
-		} else {
-			// A *param is a catch-all: preserve '/' boundaries but escape each
-			// segment.
-			for k, seg := range strings.Split(v, "/") {
-				if k > 0 {
-					b.WriteByte('/')
-				}
-				b.WriteString(url.PathEscape(seg))
-			}
-		}
-		i = j
-	}
-	return b.String(), nil
 }

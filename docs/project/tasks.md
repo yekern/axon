@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T121 已完成,T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成。
 
 ### 任务分类总览
 
@@ -1413,6 +1413,6 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`router/{router.go,route.go,context.go,group.go,handlers.go,*_test.go}`、`router/internal/{pathmatch,metadata}/*`、`docs/architecture/core-architecture.md`
 - **依赖**：T108
 - **验收线**：`go test ./router ./bootstrap ./bootstrap/internal/routerwire ./middleware ./apidoc -count=1` 与 `-race` 全绿；路由注册/分组/参数/命名/冲突/Raw+Auth/health/docs 测试全通过；公开 API 无破坏。
-- **回归测试**：路由树匹配/参数/优先级、group/middleware 顺序、命名路由/权限元数据、Raw+Auth/409/冲突、service injector、healthz/readyz/api docs、静态 handler 交互；**状态**:未开始
+- **回归测试**:路由树匹配/参数/优先级、group/middleware 顺序、命名路由/权限元数据、Raw+Auth/409/冲突、service injector、healthz/readyz/api docs、静态 handler 交互;**状态**:已实现
 
 > 后续观察清单（完成 T108-T122 后按度量结果决定是否单列 T123+）：`cron/lease/session/notification/httpclient/websocket` 包内文件拆分；`util/convert.go` 与根包 `app_*.go` 文件整理；大测试文件（`session_test.go`、`httpclient/client_test.go`、`notification/notification_test.go`、`tracing/tracing_test.go`、`queue/integration_test.go`）按行为域拆分；每个任务继续单个模块一提交，禁止为文件行数机械拆公开包。
