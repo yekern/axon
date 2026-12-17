@@ -90,11 +90,34 @@ func (c *Cipher) Decrypt(cipherText string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, err := decryptBytes(raw, key)
-	if err != nil {
-		return "", err
+	// The version prefix alone cannot distinguish keys across multiple key
+	// rotations (with only current+previous keys available). GCM authentication
+	// makes trying the other known key safe: only the matching key decrypts.
+	keys := [][]byte{key}
+	for _, k := range [][]byte{c.key, c.previous} {
+		if len(k) == 0 {
+			continue
+		}
+		dup := false
+		for _, existing := range keys {
+			if string(existing) == string(k) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			keys = append(keys, k)
+		}
 	}
-	return string(b), nil
+	var lastErr error
+	for _, k := range keys {
+		b, derr := decryptBytes(raw, k)
+		if derr == nil {
+			return string(b), nil
+		}
+		lastErr = derr
+	}
+	return "", lastErr
 }
 
 // DecryptBytes reverses EncryptBytes with the current key.
@@ -138,7 +161,11 @@ func (c *Cipher) VerifyHash(plain, hash string) bool {
 		return false
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(parts[3])
-	if err != nil {
+	if err != nil || len(expected) == 0 || len(salt) == 0 {
+		return false
+	}
+	// Reject malformed/absurd parameters before argon2 allocates or panics.
+	if t == 0 || t > 100 || m == 0 || m > 1<<20 || p == 0 || p > 64 {
 		return false
 	}
 	actual := argon2.IDKey([]byte(plain), salt, t, m, uint8(p), uint32(len(expected)))

@@ -9,4 +9,5 @@ type Identity struct {
 	UserID   string
 	TenantID string   // multi-tenant scope; empty when not multi-tenant
 	Roles    []string // optional role codes
+	Guard    string   // JWT guard that authenticated this identity (namespaces permissions)
 }

@@ -39,6 +39,14 @@ func (e Encrypted) Value() (driver.Value, error) {
 
 // Scan decrypts a stored value into the plaintext.
 func (e *Encrypted) Scan(src any) error {
+	if src == nil {
+		e.value = ""
+		return nil
+	}
+	if b, ok := src.([]byte); ok && b == nil {
+		e.value = ""
+		return nil
+	}
 	if defaultCipher == nil {
 		return errors.New("crypt: no default cipher (call crypt.SetDefault in bootstrap)")
 	}
@@ -48,8 +56,6 @@ func (e *Encrypted) Scan(src any) error {
 		s = v
 	case []byte:
 		s = string(v)
-	case nil:
-		s = ""
 	default:
 		return fmt.Errorf("crypt: cannot scan %T", src)
 	}

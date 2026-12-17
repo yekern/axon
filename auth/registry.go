@@ -21,6 +21,11 @@ type GuardRegistry struct {
 // NewGuardRegistry builds a JWTManager for every configured guard and
 // validates that the default guard exists.
 func NewGuardRegistry(cfg config.JWTConfig, c cache.CacheInterface) (*GuardRegistry, error) {
+	if len(cfg.Guards) == 0 && cfg.Secret != "" {
+		// Compatibility shorthand: a top-level jwt.secret configures the
+		// default guard (matches key:generate output).
+		cfg.Guards = map[string]config.JWTGuardConfig{"default": {Secret: cfg.Secret}}
+	}
 	if len(cfg.Guards) == 0 {
 		return nil, errors.New("auth: at least one jwt guard must be configured")
 	}

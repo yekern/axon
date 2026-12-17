@@ -72,21 +72,26 @@ func (a *RBACAuthorizer) Check(id *support.Identity, required []string) bool {
 // InvalidateUser removes the cached permissions for a user (role/permission
 // change), so the next Check re-resolves via the provider (auth.md §5). A
 // version bump invalidates all users at once (coarse-grained).
-func (a *RBACAuthorizer) InvalidateUser(tenantID, userID string) {
+func (a *RBACAuthorizer) InvalidateUser(tenantID, userID string) error {
 	if a.cache == nil {
-		return
+		return nil
 	}
-	_ = a.cache.Delete(context.Background(), permKey(tenantID, a.version, userID))
+	// Key layout puts the encoded user last-prefix before the guard, so a
+	// prefix delete invalidates every guard's cached permissions for the user.
+	prefix := fmt.Sprintf("perm:%s:v%d:%s:", encodeComponent(tenantID), a.version, encodeComponent(userID))
+	return a.cache.DeleteByPrefix(context.Background(), prefix)
 }
 
-func permKey(tenantID string, version int, userID string) string {
-	// Encode components so a crafted tenant/user ID cannot collide two
-	// identities' cached permission entries (e.g. tenant "a:v1:" vs "a").
-	return fmt.Sprintf("perm:%s:v%d:%s", encodeComponent(tenantID), version, encodeComponent(userID))
+func permKey(tenantID, guard string, version int, userID string) string {
+	// Encode components so a crafted tenant/user/guard ID cannot collide two
+	// identities' cached permission entries. The guard namespaces independent
+	// account systems so two guards with the same numeric user ID never share
+	// cached permissions.
+	return fmt.Sprintf("perm:%s:v%d:%s:%s", encodeComponent(tenantID), version, encodeComponent(userID), encodeComponent(guard))
 }
 
 func (a *RBACAuthorizer) permissions(id *support.Identity) []string {
-	key := permKey(id.TenantID, a.version, id.UserID)
+	key := permKey(id.TenantID, id.Guard, a.version, id.UserID)
 	ctx := context.Background()
 	if a.cache != nil {
 		if v, ok := a.cache.Get(ctx, key); ok {

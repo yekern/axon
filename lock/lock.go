@@ -19,6 +19,9 @@ import (
 // ErrNotAcquired is returned by Do when another owner holds the lock.
 var ErrNotAcquired = errors.New("lock: lock not acquired")
 
+// ErrLost is returned by Do when ownership of the lock was lost before release.
+var ErrLost = errors.New("lock: ownership lost before release")
+
 const ownerBytes = 16
 
 // Lock is a named mutual-exclusion primitive with a TTL and a random owner
@@ -144,8 +147,14 @@ func (l *Lock) Do(ctx context.Context, fn func() error) (err error) {
 	stopRenew := l.startRenew(ctx)
 	defer func() {
 		stopRenew()
-		if _, rerr := l.Release(context.WithoutCancel(ctx)); rerr != nil && err == nil {
-			err = rerr
+		ok, rerr := l.Release(context.WithoutCancel(ctx))
+		if err == nil {
+			switch {
+			case rerr != nil:
+				err = rerr
+			case !ok:
+				err = ErrLost
+			}
 		}
 	}()
 	return fn()

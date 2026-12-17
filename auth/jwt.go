@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -118,8 +119,8 @@ type claims struct {
 	jwt.RegisteredClaims
 }
 
-func (c claims) identity() *support.Identity {
-	return &support.Identity{UserID: c.Subject, TenantID: c.TenantID, Roles: c.Roles}
+func (c claims) identity(guard string) *support.Identity {
+	return &support.Identity{UserID: c.Subject, TenantID: c.TenantID, Roles: c.Roles, Guard: guard}
 }
 
 // Sign issues an access+refresh pair for the identity and stores the refresh
@@ -174,7 +175,7 @@ func (m *JWTManager) Parse(token string) (*support.Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.identity(), nil
+	return c.identity(m.guard), nil
 }
 
 func (m *JWTManager) parse(token string, typ string) (*claims, error) {
@@ -206,17 +207,22 @@ func (m *JWTManager) parse(token string, typ string) (*claims, error) {
 
 // Refresh validates a refresh token and atomically consumes it (GetAndDelete),
 // then rotates a fresh access+refresh pair. Rotation makes the old refresh
-// single-use: it cannot be replayed, and a concurrent Revoke cannot be
-// overwritten by a renewal (auth.md §4).
+// single-use and is serialized with RevokeAll for the same user, so a force
+// logout racing with an in-flight refresh cannot leave a live refresh token
+// behind (auth.md §4).
 func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, err error) {
 	c, err := m.parse(refreshToken, refreshType)
 	if err != nil {
 		return "", "", err
 	}
-	if _, ok := m.cache.GetAndDelete(context.Background(), m.refreshKey(c.Subject, c.ID)); !ok {
-		return "", "", errors.New("auth: refresh token revoked or expired")
-	}
-	access, newRefresh, err = m.Sign(c.identity())
+	err = m.withUserLock(c.Subject, func() error {
+		if _, ok := m.cache.GetAndDelete(context.Background(), m.refreshKey(c.Subject, c.ID)); !ok {
+			return errors.New("auth: refresh token revoked or expired")
+		}
+		var serr error
+		access, newRefresh, serr = m.Sign(c.identity(m.guard))
+		return serr
+	})
 	if err != nil {
 		return "", "", err
 	}
@@ -233,9 +239,46 @@ func (m *JWTManager) Revoke(refreshToken string) error {
 }
 
 // RevokeAll invalidates every refresh token for a user in this guard (force
-// logout). The guard name in the prefix keeps guards isolated.
+// logout). The guard name in the prefix keeps guards isolated. It shares the
+// per-user serialization lock with Refresh.
 func (m *JWTManager) RevokeAll(userID string) error {
-	return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
+	return m.withUserLock(userID, func() error {
+		return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
+	})
+}
+
+// refreshLocalMu is the in-process fallback serialization used when the cache
+// backend does not expose AtomicLockStore.
+var refreshLocalMu sync.Mutex
+
+// withUserLock serializes refresh rotation and force-revocation for one user.
+// Built-in cache backends implement AtomicLockStore, extending the exclusion
+// across app instances.
+func (m *JWTManager) withUserLock(userID string, fn func() error) error {
+	ls, ok := m.cache.(cache.AtomicLockStore)
+	if !ok {
+		refreshLocalMu.Lock()
+		defer refreshLocalMu.Unlock()
+		return fn()
+	}
+	key := "axon:refresh-lock:" + m.guard + ":" + encodeComponent(userID)
+	token := uuid.NewString()
+	ctx := context.Background()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		acquired, err := ls.SetNX(ctx, key, token, 10*time.Second)
+		if err != nil {
+			return fmt.Errorf("auth: refresh lock: %w", err)
+		}
+		if acquired {
+			defer func() { _, _ = ls.CompareAndDelete(context.WithoutCancel(ctx), key, token) }()
+			return fn()
+		}
+		if time.Now().After(deadline) {
+			return errors.New("auth: refresh lock timeout")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // refreshKey namespaces the refresh cache entry by guard + user + jti. The
