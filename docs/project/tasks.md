@@ -300,11 +300,11 @@
 
 ### T37 分布式锁
 
-- **行为**：`lock.Lock`（`Acquire/Renew/Release/Do`，Lua + owner 校验）；后端跟随 gocache；[cron.md](../architecture/cron.md) 重构复用。
-- **文件**：`lock/lock.go`、`cron/scheduler.go`（重构）
+- **行为**：`lock.New(cache, name, ttl)` + `Lock.Acquire/Renew/Release/Do`（经 `cache.AtomicLockStore`：SET NX 抢锁 + owner 校验续期/释放；`Do` 自动续期心跳、defer Release（含 panic）、竞争失败返回 `ErrNotAcquired`）；无 AtomicLockStore 后端/非法参数返回错误；cron scheduler 改用 `lock.Lock` 并删除内部 jobLock。
+- **文件**：`lock/{lock.go,lock_test.go}`、`cron/scheduler.go`（重构，删除 cron/lock.go）
 - **依赖**：T3（cache）
 - **验收线**：`go test ./lock -run 'TestAcquire|TestRenew|TestRelease|TestDo|TestOwnerGuard'` 全绿；锁过期被抢后原 owner 无法误删/误续；Do 内 panic 也会 Release
-- **状态**：未开始
+- **状态**：已实现
 
 ### T38 通知（多通道）
 
