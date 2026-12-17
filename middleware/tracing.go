@@ -42,7 +42,7 @@ func Tracing() router.MiddlewareFunc {
 		// Unmatched routes (e.g. Fallback/NoRoute) keep the method-only span
 		// name so raw paths cannot explode label cardinality; url.path still
 		// carries the full path attribute.
-		ctx, span := tracing.Tracer().Start(ctx, name,
+		ctx, span := tracing.TracerFromContext(ctx).Start(ctx, name,
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attrs...))
 		defer func() {

@@ -23,11 +23,13 @@ func OnQueue(q queue.Queue) queue.Queue {
 	if _, ok := q.(*tracedQueue); ok {
 		return q
 	}
-	return &tracedQueue{next: q}
+	return &tracedQueue{next: q, tracer: Tracer(), propagator: Propagator()}
 }
 
 type tracedQueue struct {
-	next queue.Queue
+	next       queue.Queue
+	tracer     trace.Tracer
+	propagator propagation.TextMapPropagator
 }
 
 func (q *tracedQueue) Publish(ctx context.Context, topic string, msg *queue.Message, opts ...queue.PublishOption) error {
@@ -42,7 +44,15 @@ func (q *tracedQueue) Publish(ctx context.Context, topic string, msg *queue.Mess
 	if msg != nil && msg.ID != "" {
 		attrs = append(attrs, attribute.String("messaging.message.id", msg.ID))
 	}
-	ctx, span := Tracer().Start(ctx, "queue.publish",
+	tr := q.tracer
+	if tr == nil {
+		tr = Tracer()
+	}
+	prop := q.propagator
+	if prop == nil {
+		prop = Propagator()
+	}
+	ctx, span := tr.Start(ctx, "queue.publish",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attrs...))
 	defer span.End()
@@ -53,7 +63,7 @@ func (q *tracedQueue) Publish(ctx context.Context, topic string, msg *queue.Mess
 		for k, v := range msg.Headers {
 			cloned.Headers[k] = v
 		}
-		Propagator().Inject(ctx, propagation.MapCarrier(cloned.Headers))
+		prop.Inject(ctx, propagation.MapCarrier(cloned.Headers))
 		if rid := logger.FromRequestID(ctx); rid != "" && cloned.Headers["X-Request-ID"] == "" {
 			cloned.Headers["X-Request-ID"] = rid
 		}
@@ -76,8 +86,16 @@ func (q *tracedQueue) Consume(ctx context.Context, topic, group string, handler 
 			hctx = context.Background()
 		}
 		var requestID string
+		prop := q.propagator
+		if prop == nil {
+			prop = Propagator()
+		}
+		tr := q.tracer
+		if tr == nil {
+			tr = Tracer()
+		}
 		if msg != nil && len(msg.Headers) > 0 {
-			hctx = Propagator().Extract(hctx, propagation.MapCarrier(msg.Headers))
+			hctx = prop.Extract(hctx, propagation.MapCarrier(msg.Headers))
 			requestID = headerValue(msg.Headers, "X-Request-ID")
 			if requestID != "" {
 				hctx = logger.WithRequestID(hctx, requestID)
@@ -98,7 +116,7 @@ func (q *tracedQueue) Consume(ctx context.Context, topic, group string, handler 
 			}
 			attrs = append(attrs, attribute.Int("messaging.message.attempts", msg.Attempts))
 		}
-		hctx, span := Tracer().Start(hctx, "queue.consume",
+		hctx, span := tr.Start(hctx, "queue.consume",
 			trace.WithSpanKind(trace.SpanKindConsumer),
 			trace.WithAttributes(attrs...))
 		defer func() {

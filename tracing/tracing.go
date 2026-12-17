@@ -227,8 +227,15 @@ func Release(s State) {
 	}
 	providerMu.Lock()
 	current := activeState
+	ownedByInstance := false
+	for _, inst := range installedInstances {
+		if inst != nil && inst.state == s.state {
+			ownedByInstance = true
+			break
+		}
+	}
 	providerMu.Unlock()
-	if current != s.state && s.shutdown != nil {
+	if current != s.state && !ownedByInstance && s.shutdown != nil {
 		s.shutdown()
 	}
 }

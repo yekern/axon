@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T91 已完成;T92-T95 后续治理规划待按优先级实施。
+> 当前进度:T44-T92 已完成;T93-T95 后续治理规划待按优先级实施。
 
 ### 任务分类总览
 
@@ -1110,7 +1110,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`logger/*`、`tracing/*`、`bootstrap/{bootstrap.go,serve.go,regression_test.go}`、`middleware/{accesslog.go,recovery.go,tracing.go}`、`docs/architecture/{core-architecture.md,logger.md,tracing.md}`、`docs/manual/bootstrap-config.md`
 - **依赖**:T80、T91
 - **验收线**:`go test ./logger ./tracing ./middleware ./bootstrap -count=1` 与相关 `-race` 全绿;两个 Application 交替/并发启动关闭时日志 sink、trace provider、关闭所有权互不覆盖;若保留进程级 Gin mode 则启动冲突/限制有明确错误与文档。
-- **回归测试**:多应用 logger/tracing 生命周期与失败回滚、交替关闭、并发启动拒绝/隔离、Gin mode 边界;**状态**:未开始
+- **回归测试**:多应用 logger/tracing 生命周期与失败回滚、交替关闭、并发启动拒绝/隔离、Gin mode 边界;**状态**:已实现
 
 ### T93 剩余非核心 setter 收敛与 Options 构造期注入（P3）
 

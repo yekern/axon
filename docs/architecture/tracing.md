@@ -30,6 +30,7 @@ func OnQueue(q queue.Queue) queue.Queue
 - **松耦合**：gorm/httpclient/queue 的埋点经可选 hook（`tracing.OnGorm(db)`/`OnHTTPClient(c)`/`OnQueue(q)`）在 Provider func 后调用（`OnQueue` 返回包装后的 Queue，bootstrap 在 event/notification 消费前包装内置队列），能力包不编译期依赖 tracing；`enabled=false` 时这些 hook 为 no-op。
 - **与 logger 打通**：span 的 `trace_id` 写入日志字段（关联 [logger.md](logger.md) request-id）。
 - **采样/禁用**：`sample_ratio`（prod 建议低采样）；`enabled=false` 时 no-op provider（零开销）。
+- **多 Application 隔离(T92)**:`tracing.New(cfg)` 构建独立 `Instance` provider;bootstrap 安装/移除实例时保留其他存活应用 provider,`RemoveInstance` 回退到最近存活实例。请求中间件把实例 provider 通过 `tracing.WithProvider` 注入 context,`middleware.Tracing` 使用 `tracing.TracerFromContext(ctx)`;gorm/queue/httpclient 埋点在装配时捕获实例 tracer,避免全局 provider 切换串扰;包级 `tracing.Tracer()`/`Enabled()` 保留兼容语义。
 
 ## 3. 配置
 
@@ -59,3 +60,4 @@ sample_ratio = 0.1
 ## 5. 任务
 
 - T39 tracing：`Init` + 四埋点 + request-id 打通 + 采样/禁用（no-op）。
+- T92 多 Application tracing 实例：独立 provider、context 注入、关闭回退与所有权隔离。

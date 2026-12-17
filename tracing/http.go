@@ -27,11 +27,13 @@ func OnHTTPClient(c *http.Client) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	c.Transport = &tracedTransport{base: base}
+	c.Transport = &tracedTransport{base: base, tracer: Tracer(), propagator: Propagator()}
 }
 
 type tracedTransport struct {
-	base http.RoundTripper
+	base       http.RoundTripper
+	tracer     trace.Tracer
+	propagator propagation.TextMapPropagator
 }
 
 // CloseIdleConnections forwards to the wrapped transport so http.Client
@@ -65,7 +67,15 @@ func (t *tracedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if rid := logger.FromRequestID(ctx); rid != "" {
 		attrs = append(attrs, attribute.String("request_id", rid))
 	}
-	ctx, span := Tracer().Start(ctx, "HTTP "+req.Method,
+	tr := t.tracer
+	if tr == nil {
+		tr = Tracer()
+	}
+	prop := t.propagator
+	if prop == nil {
+		prop = Propagator()
+	}
+	ctx, span := tr.Start(ctx, "HTTP "+req.Method,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...))
 	defer span.End()
@@ -74,7 +84,7 @@ func (t *tracedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if outReq.Header == nil {
 		outReq.Header = make(http.Header)
 	}
-	Propagator().Inject(ctx, propagation.HeaderCarrier(outReq.Header))
+	prop.Inject(ctx, propagation.HeaderCarrier(outReq.Header))
 	if rid := logger.FromRequestID(ctx); rid != "" && outReq.Header.Get("X-Request-ID") == "" {
 		outReq.Header.Set("X-Request-ID", rid)
 	}

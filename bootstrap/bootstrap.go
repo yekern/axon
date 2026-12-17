@@ -64,8 +64,10 @@ var (
 	globalOwnershipMu sync.Mutex
 	globalEpoch       uint64
 
-	activeMu  sync.RWMutex
-	activeApp *axon.Application
+	activeMu    sync.RWMutex
+	activeApp   *axon.Application
+	servingMu   sync.RWMutex
+	servingApps = make(map[*axon.Application]string)
 	// fallbackApp stores package-level compatibility hooks/probes registered
 	// when no Application is active (for example a bootless business command).
 	fallbackApp = axon.NewApplication("bootstrap-fallback", "")
@@ -113,6 +115,34 @@ func clearActiveApplication(app *axon.Application) {
 		activeApp = nil
 	}
 	activeMu.Unlock()
+}
+
+// beginServing reserves the process-global Gin mode for app while its HTTP
+// server is running. Gin mode is a process-wide setting, so two concurrently
+// serving Applications with different env classes (local/dev debug vs
+// production release) are rejected with an explicit conflict error.
+func beginServing(app *axon.Application) (func(), error) {
+	mode := modeForEnv(app.Env())
+	servingMu.Lock()
+	for other, otherMode := range servingApps {
+		if other == app || other.Closed() {
+			delete(servingApps, other)
+			continue
+		}
+		if otherMode != mode {
+			servingMu.Unlock()
+			return nil, fmt.Errorf("bootstrap: gin mode is process-global; cannot serve %q (mode=%s) while active application %q (mode=%s) is serving",
+				app.Name(), mode, other.Name(), otherMode)
+		}
+	}
+	servingApps[app] = mode
+	servingMu.Unlock()
+	gin.SetMode(mode)
+	return func() {
+		servingMu.Lock()
+		delete(servingApps, app)
+		servingMu.Unlock()
+	}, nil
 }
 
 func currentActiveApplication() *axon.Application {
@@ -291,6 +321,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		loggerInited  bool
 		dbChanged     bool
 		success       bool
+		appLoggerInst *logger.Instance
 	)
 	defer func() {
 		if success {
@@ -310,7 +341,12 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 			return
 		}
 		if loggerInited {
-			logger.Sync()
+			if appLoggerInst != nil {
+				appLoggerInst.Sync()
+				logger.RemoveInstance(appLoggerInst)
+			} else {
+				logger.Sync()
+			}
 		}
 		if ginRedirected {
 			if gin.DefaultWriter != prevGinWriter {
@@ -347,18 +383,25 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	}()
 
 	envApplied = true
-	if err := applyEnv(cfg); err != nil {
+	if err := applyEnv(app, cfg); err != nil {
 		return nil, err
 	}
 
-	// Step 3: unified logger.
-	if err := logger.Init(cfg.Log); err != nil {
+	// Step 3: per-Application logger sink + compatibility global install.
+	logInst, err := logger.New(cfg.Log)
+	if err != nil {
 		return nil, err
 	}
+	appLoggerInst = logInst
 	loggerInited = true
+	logger.Install(logInst)
+	app.OnClose(func() {
+		logInst.Sync()
+		logger.RemoveInstance(logInst)
+	})
 	ginadapter.Redirect() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
 	ginRedirected = true
-	app.SetLogger(logger.L())
+	app.SetLogger(logInst.Logger())
 	if opts.Logger != nil {
 		if err := app.SetLogger(opts.Logger); err != nil {
 			return nil, err
@@ -394,22 +437,28 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		return app, nil
 	}
 
-	// Tracing provider (OTLP when enabled; no-op otherwise). Registered before
-	// router/assembly so the gin middleware and hooks see the active provider;
-	// the shutdown hook runs last (close hooks are LIFO).
+	// Tracing provider (OTLP when enabled; no-op otherwise). Per-Application
+	// instance is installed globally for compatibility and injected into this
+	// Application's requests/hooks; closing one App never shuts down another.
 	tcfg := cfg.Tracing
 	if tcfg.ServiceName == "" {
 		tcfg.ServiceName = cfg.App.Name
 	}
-	shutdownTracing, err := tracing.Init(tcfg)
+	traceInst, err := tracing.New(tcfg)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: %w", err)
 	}
-	app.OnClose(shutdownTracing)
+	if traceInst.Enabled() {
+		tracing.Install(traceInst)
+	}
+	app.OnClose(func() {
+		tracing.RemoveInstance(traceInst)
+		traceInst.Shutdown()
+	})
 
 	// Create the router (fixed middleware) before business providers mount
 	// routes (core-architecture §3 step 6).
-	if err := createRouter(app); err != nil {
+	if err := createRouter(app, traceInst); err != nil {
 		return nil, err
 	}
 
@@ -417,7 +466,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	// construction, no service container. Each resource registers its close
 	// hook as it is created, so a mid-assembly failure tears down what opened.
 	var defaults assembledDefaults
-	if err := assemble(app, cfg, opts, &defaults); err != nil {
+	if err := assemble(app, cfg, opts, &defaults, traceInst); err != nil {
 		return nil, err
 	}
 
@@ -436,7 +485,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 
 	// Tracing hooks run after providers so provider-built/overridden abilities
 	// are instrumented too; hooks are no-ops when tracing is disabled.
-	if tracing.Enabled() {
+	if traceInst.Enabled() {
 		if m := app.Database(); m != nil {
 			for _, name := range m.Names() {
 				tracing.OnGorm(m.DB(name))
@@ -492,18 +541,24 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 // Application timezone scoped on the Application (and its DB connections)
 // instead of mutating process-global time.Local, which otherwise races with
 // background goroutines of another running Application.
-func applyEnv(cfg *config.Config) error {
+func applyEnv(_ *axon.Application, cfg *config.Config) error {
 	if cfg.App.Timezone != "" {
 		if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
 			return fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
 		}
 	}
-	if cfg.App.Env == "production" {
-		gin.SetMode(gin.ReleaseMode)
-	} else {
-		gin.SetMode(gin.DebugMode)
-	}
+	// Gin mode is a process-global setting applied when an Application begins
+	// serving (beginServing). Bootstrap alone does not mutate it, so building
+	// multiple Applications cannot race or leak process-wide Gin state; serving
+	// two Applications with incompatible env modes is rejected explicitly.
 	return nil
+}
+
+func modeForEnv(env string) string {
+	if env == "production" {
+		return gin.ReleaseMode
+	}
+	return gin.DebugMode
 }
 
 // registerProbes wires the DB/Redis readiness probes. Close hooks are
@@ -573,7 +628,7 @@ func registerProbes(app *axon.Application) {
 
 // createRouter builds the router (fixed middleware) before business providers
 // mount routes (core-architecture §3 step 4).
-func createRouter(app *axon.Application) error {
+func createRouter(app *axon.Application, traceInst *tracing.Instance) error {
 	cfg := app.Config()
 	r := router.NewRouter(cfg.App.URL)
 	r.SetPolicyRegistry(app.PolicyRegistry())
@@ -582,12 +637,24 @@ func createRouter(app *axon.Application) error {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
 	}
 	// Fixed framework middleware (middleware.md §1), registered before provider
-	// assembly so business middleware registered later runs after them. AccessLog
-	// is outermost so it observes the final status even after Recovery writes 5xx.
+	// assembly so business middleware registered later runs after them. The
+	// outermost scope middleware binds this Application's logger/tracer to the
+	// request context so concurrent Applications never share request routing.
+	r.Use(func(c *router.Context) {
+		ctx := c.Request.Context()
+		if l := app.Logger(); l != nil {
+			ctx = logger.WithLogger(ctx, l)
+		}
+		if traceInst != nil && traceInst.Enabled() {
+			ctx = tracing.WithProvider(ctx, traceInst.Provider())
+		}
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
 	r.Use(middleware.AccessLog())
 	r.Use(middleware.Recovery())
 	r.Use(middleware.RequestID())
-	if cfg.Tracing.Enabled {
+	if traceInst != nil && traceInst.Enabled() {
 		r.Use(middleware.Tracing())
 	}
 	r.Use(middleware.CORS(cfg.Cors))
@@ -664,7 +731,7 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 	if err := db.Validate(ctx); err != nil {
 		return err
 	}
-	if err := createRouter(app); err != nil {
+	if err := createRouter(app, nil); err != nil {
 		return err
 	}
 	memCfg := config.CacheConfig{Driver: "memory", DefaultTTL: cfg.Cache.DefaultTTL}
@@ -688,7 +755,7 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 // assemble constructs the built-in singletons in dependency order (database →
 // redis → cache → jwt/authorizer → filesystem) and stores them on the app —
 // flat assembly, no service container, no Register/Boot two-phase.
-func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults *assembledDefaults) error {
+func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults *assembledDefaults, traceInst *tracing.Instance) error {
 	// Bound the startup connectivity check so an unreachable database cannot
 	// hang boot indefinitely (driver-level connect timeouts vary).
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -859,7 +926,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		}
 		// Wrap before event/notification consume the queue so those paths are
 		// traced too (no-op unchanged when tracing is disabled).
-		q = tracing.OnQueue(q)
+		if traceInst != nil && traceInst.Enabled() {
+			q = tracing.OnQueue(q)
+		}
 		app.SetQueue(q)
 		app.OnClose(func() {
 			if cur := app.Queue(); cur != nil && !sameInstance(cur, q) {

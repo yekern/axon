@@ -39,6 +39,8 @@ func Sync()                                    // 退出前 flush（bootstrap de
 
 **gin 适配器(T91)**：`AccessLog()` 中间件记录 method/path/status/latency/req-id/client-ip；gin 默认 writer 重定向已移至独立子包 `logger/ginadapter`（`Redirect()`/`Install(l)`，bootstrap 显式安装），把 `gin.DefaultWriter`、`gin.DefaultErrorWriter` 路由到 zap 的 warn/error 级别，让 gin 内部的 panic 恢复、路由调试信息也进统一文件。核心 `logger` 包不再 import gin；旧的 `logger.RedirectGin()` 保留为弃用 shim，通过 ginadapter init 注册的 hook 委托（未链接 adapter 时为空操作）。
 
+**多 Application 生命周期(T92)**:`logger.New(cfg)` 返回独立 `Instance` sink,bootstrap 为每个 Application 创建并安装兼容全局指针;`Install` 不 retire 其他活跃 Application 的 sink,`RemoveInstance` 在当前实例关闭时回退到最近存活的实例。请求中间件把 `app.Logger()` 注入 `context`, `logger.WithContext` 优先使用 `logger.LoggerFromContext(ctx)`;`app.Logger()` 是应用专属 sink,包级 `logger.L()` 仍是兼容回退。Gin adapter 仍按最近全局兼容 logger 输出。
+
 **敏感信息脱敏（默认开启）**：
 
 - gorm SQL 参数脱敏（含 `db.Scan` 的 Recorder 路径，通过 `gormlogger.RecorderParamsFilter` 保持占位符）、`Authorization`/`Cookie`/密码/手机号/token 等敏感字段按规则打码后才落日志；`Mask` 同时匹配带引号/表限定的列名（`users`.`password` = '...'）与 gorm 错误文本中的敏感值；
@@ -115,3 +117,4 @@ compress = true
 - T2 配置 + 日志初始化（viper 加载、强类型 Config、日志桥）
 - T12 统一日志：`logger` 包 + 旋转 writer（按日+按大小）+ gorm/gin 适配器，验收 `go test ./logger -run 'TestRotate|TestGormAdapter|TestGinAdapter'`
 - T91 logger/gin 适配拆包与依赖图净化：gin writer 重定向移至 `logger/ginadapter`，bootstrap 显式安装，保留 `logger.RedirectGin` 弃用 shim；核心 logger/database 依赖图去除 gin 并增加依赖图回归测试。
+- T92 多 Application logger 实例与 context 路由：独立 sink 安装/回退、关闭所有权隔离、请求 context logger 路由。

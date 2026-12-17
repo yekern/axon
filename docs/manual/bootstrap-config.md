@@ -76,7 +76,7 @@ if err := bootstrap.Run(opts); err != nil { ... }
 ## 3. 生命周期(固定顺序)
 
 1. 加载配置(临时应用 `.env` → TOML → env，返回时恢复 `.env` 环境)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`（纯配置校验，不改动全局运行环境）。
-2. 快照旧全局运行环境并认领全局 epoch，初始化统一 logger / gin 日志桥并设置时区、gin mode、ID 策略与雪花 node、database env；失败时仅在仍拥有该 epoch 且目标未关闭时恢复旧值。启动过程由进程级启动锁串行化，重叠 Bootstrap 等待前一次结束后再开始。
+2. 快照旧全局运行环境并认领全局 epoch，初始化本 Application 的独立 logger sink（安装兼容全局 logger 但不关闭其它 Application sink）、gin 日志桥并设置时区、ID 策略与雪花 node、database env；失败时仅在仍拥有该 epoch 且目标未关闭时恢复旧值。启动过程由进程级启动锁串行化，重叠 Bootstrap 等待前一次结束后再开始。Gin mode 在 `serve` 开始时设置；两个同时 serving 的 Application 若 env 对应 mode 不同会以 `gin mode is process-global` 明确拒绝，避免互相覆盖。
 3. 初始化 tracing(可选;`enabled=false` 不会关闭既有 provider；失败/回滚按快照 generation 与 provider 所有权恢复,不覆盖更新的 provider);创建 router 并装配固定中间件(AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang)。
 4. assemble 按依赖顺序构造内置单例:cipher → cookie → database → redis → cache → jwt/authorizer → filesystem → httpclient → queue → event dispatcher → i18n → validator → captcha → sms → mail → 限流(ip 维度) → session → view(可选) → cron → websocket → notifier;每建一个资源即注册 close hook,失败时逆序清理。
 5. 运行业务 `Providers`;tracing 对 provider 覆盖/构造的 gorm/queue/httpclient 补埋点;内置 dispatcher/notifier/session 中间件重绑到 Provider 覆盖后的最终实例;`app.SetCache` 传播到 JWT/默认 RBAC/captcha/session/cron,并仅在 Provider 未显式调用 `Notifier.SetDedupStore` 时注入默认通知 dedup cache(显式配置含关闭不会被覆盖)。
@@ -84,6 +84,8 @@ if err := bootstrap.Run(opts); err != nil { ... }
 7. `serve`:启动时再次 `app.Seal()` 防卫手工组建的 Application,然后启动 HTTP、静态文件 wrapper、cron;SIGINT/SIGTERM 时优雅关闭:停止接收新请求并关闭 WebSocket → `Shutdown` 等待在途请求(超时取消请求 context/强制关闭连接,再 bounded grace 等待 handler 与 WS 泵退出,确保 session Save 完成) → 逆序执行 close hooks → `logger.Sync()`。
 
 启动中途失败会自动执行所属 `Application` 的 close hooks + logger.Sync(包含已打开的 DB/Redis 连接池),并在仍拥有全局 epoch 时恢复启动前快照的 `time.Local`、Gin mode、database 全局状态、tracing 与 logger;失败回滚不会覆盖更新的 Application,也不会把已关闭的 logger sink/provider 重新恢复为活动状态(logger 快照会延迟旧 sink 的文件关闭直到恢复/释放归属)。`app.OnClose(fn)` / `app.RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露;内置 database/redis/queue 探针各限时 2s,自定义探针自行控制超时)。兼容包级 `bootstrap.OnClose` / `RegisterProbe` 会委托未关闭的当前活跃/最近启动的 `Application`(无活跃应用或 active app 已关闭时进入 bootless fallback lifecycle);多个 Application 同进程时应使用 `app.OnClose/RegisterProbe/Close/RunProbes` 以隔离 hooks/probes。nil hook/probe 会被忽略,单个 hook/probe panic 会被 recover 并记录 stack,不阻断其余清理或就绪检查。Provider 中 `app.SetCache` 会传播到内置 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件;`app.SetDatabase`/`app.SetRedis` 不会重建已构造的 cache/queue/限流器/WS bus,需要整体切换 Redis/DB 请在 Provider 中重建对应组件或通过配置/Options 注入。
+
+- **多 Application 并发(T92)**:每个 Application 拥有独立 logger sink 与 tracing provider;请求、AccessLog、Recovery、gorm/queue/httpclient 埋点按应用归属路由,交替关闭不会错误关闭其他应用的 sink/provider。包级 `logger.Info`/`logger.L()`/`tracing.Tracer()` 仍指向最近安装的存活实例作为兼容回退。Gin mode 为进程级:仅在 `serve` 启动时按 `app.env` 设置(debug/release),两个同时 serving 的应用 mode 不同会被明确拒绝(`gin mode is process-global`);同 env 类别(local/dev)可共存。
 
 ## 4. 在业务代码里使用配置
 

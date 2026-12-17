@@ -24,24 +24,25 @@ func OnGorm(db *gorm.DB) {
 		return
 	}
 	cb := db.Callback()
+	tr := Tracer()
 	instrumentGormProcessor(cb.Create().Get, cb.Create().Replace, func(marker string) error {
 		return cb.Create().Register(marker, func(*gorm.DB) {})
-	}, "gorm:create", "create")
+	}, "gorm:create", "create", tr)
 	instrumentGormProcessor(cb.Query().Get, cb.Query().Replace, func(marker string) error {
 		return cb.Query().Register(marker, func(*gorm.DB) {})
-	}, "gorm:query", "query")
+	}, "gorm:query", "query", tr)
 	instrumentGormProcessor(cb.Update().Get, cb.Update().Replace, func(marker string) error {
 		return cb.Update().Register(marker, func(*gorm.DB) {})
-	}, "gorm:update", "update")
+	}, "gorm:update", "update", tr)
 	instrumentGormProcessor(cb.Delete().Get, cb.Delete().Replace, func(marker string) error {
 		return cb.Delete().Register(marker, func(*gorm.DB) {})
-	}, "gorm:delete", "delete")
+	}, "gorm:delete", "delete", tr)
 	instrumentGormProcessor(cb.Row().Get, cb.Row().Replace, func(marker string) error {
 		return cb.Row().Register(marker, func(*gorm.DB) {})
-	}, "gorm:row", "row")
+	}, "gorm:row", "row", tr)
 	instrumentGormProcessor(cb.Raw().Get, cb.Raw().Replace, func(marker string) error {
 		return cb.Raw().Register(marker, func(*gorm.DB) {})
-	}, "gorm:raw", "raw")
+	}, "gorm:raw", "raw", tr)
 }
 
 func instrumentGormProcessor(
@@ -49,6 +50,7 @@ func instrumentGormProcessor(
 	replace func(string, func(*gorm.DB)) error,
 	addMarker func(marker string) error,
 	builtin, op string,
+	tr trace.Tracer,
 ) {
 	marker := gormCallbackPrefix + "wrapped:" + op
 	if get(marker) != nil {
@@ -58,7 +60,7 @@ func instrumentGormProcessor(
 	if orig == nil {
 		return
 	}
-	if err := replace(builtin, wrapGorm(op, orig)); err != nil {
+	if err := replace(builtin, wrapGormWithTracer(op, tr, orig)); err != nil {
 		return
 	}
 	// Marker callback keeps the wrapper idempotent; it is a bare no-op
@@ -67,6 +69,10 @@ func instrumentGormProcessor(
 }
 
 func wrapGorm(op string, next func(*gorm.DB)) func(*gorm.DB) {
+	return wrapGormWithTracer(op, Tracer(), next)
+}
+
+func wrapGormWithTracer(op string, tr trace.Tracer, next func(*gorm.DB)) func(*gorm.DB) {
 	return func(db *gorm.DB) {
 		if db == nil || db.Statement == nil {
 			next(db)
@@ -80,7 +86,10 @@ func wrapGorm(op string, next func(*gorm.DB)) func(*gorm.DB) {
 		if db.Dialector != nil {
 			attrs = append(attrs, attribute.String("db.system", db.Dialector.Name()))
 		}
-		ctx, span := Tracer().Start(ctx, "gorm."+op,
+		if tr == nil {
+			tr = Tracer()
+		}
+		ctx, span := tr.Start(ctx, "gorm."+op,
 			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(attrs...))
 		db.Statement.Context = ctx

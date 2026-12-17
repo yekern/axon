@@ -147,11 +147,27 @@ func loadState() *loggerState {
 // Init builds the global logger from cfg. It must be called (once) before any
 // logging; bootstrap invokes it as its step 3.
 func Init(cfg config.LogConfig) error {
-	level, err := parseLevel(cfg.Level)
+	st, err := buildState(cfg)
 	if err != nil {
 		return err
 	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	// Retire the previous logger. When a Snapshot still references its sink,
+	// the close is deferred until that snapshot is restored/released so a
+	// failed boot can roll back to a live (not closed) sink.
+	if old := current.Load(); old != nil {
+		retireStateLocked(old)
+	}
+	current.Store(st)
+	return nil
+}
 
+func buildState(cfg config.LogConfig) (*loggerState, error) {
+	level, err := parseLevel(cfg.Level)
+	if err != nil {
+		return nil, err
+	}
 	var enc zapcore.Encoder
 	switch cfg.Format {
 	case "json":
@@ -159,35 +175,31 @@ func Init(cfg config.LogConfig) error {
 	case "console":
 		enc = zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig())
 	default:
-		return fmt.Errorf("logger: unsupported format %q", cfg.Format)
+		return nil, fmt.Errorf("logger: unsupported format %q", cfg.Format)
 	}
-
 	w, closeFn, err := buildWriter(cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	lg := zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCaller())
 	sk := lg.WithOptions(zap.AddCallerSkip(1))
 	life := newLoggerLife(closeFn)
-
-	stateMu.Lock()
-	defer stateMu.Unlock()
-	// Retire the previous logger. When a Snapshot still references its sink,
-	// the close is deferred until that snapshot is restored/released so a
-	// failed boot can roll back to a live (not closed) sink.
-	if old := current.Load(); old != nil {
-		if old.life != nil {
-			old.life.retire()
-		} else if old.stopFn != nil {
-			old.stopFn()
-		}
-	}
 	var stopFn func()
 	if life != nil {
 		stopFn = life.stopNow
 	}
-	current.Store(&loggerState{global: lg, skip: sk, stopFn: stopFn, life: life})
-	return nil
+	return &loggerState{global: lg, skip: sk, stopFn: stopFn, life: life}, nil
+}
+
+func retireStateLocked(s *loggerState) {
+	if s == nil {
+		return
+	}
+	if s.life != nil {
+		s.life.retire()
+	} else if s.stopFn != nil {
+		s.stopFn()
+	}
 }
 
 // buildWriter resolves the output sink for cfg.Output.

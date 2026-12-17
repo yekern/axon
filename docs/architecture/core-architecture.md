@@ -168,6 +168,8 @@ func Run(opts Options) error
 
 **Application 作用域与进程全局状态契约(T80)**：重叠/并发 `Bootstrap` 仍由启动锁串行化；失败回滚凭全局 epoch/activeApp 指针所有权校验，不覆盖更新的应用。T80a 将时区（`app.Location()` / DB NowFunc 与 MySQL DSN Loc）、env、ID 策略、雪花 node、policy/factory/seeder/cipher scope 绑定到 `Application`（DB Manager/GORM 连接按 scope 应用 `Model.BeforeCreate` ID 生成与时间），bootstrap 不再修改进程全局 `time.Local`；按连接保留各 node 最后 ID 高水位避免 A→B→A 重复 ID。T80b 通过 `bootstrap.Options` 在构造期注入核心依赖（Database/Redis/Cipher/Logger/JWT/Cache/Authorizer），框架装配结束后 `SealCore()` 拒绝 Provider 阶段替换核心依赖，`Seal()` 后拒绝全部 setter。兼容边界：`auth.RegisterPolicy`/`factory.Define`/`seed.Register`/`crypt.Default`/`database.CurrentEnv/IDStrategy/SnowflakeNode`/package logger/tracing 仍保留进程级兼容入口供 init 与旧代码使用，但 Application 自有 Registry/Scope/Cipher/Logger/DB scope 优先；跨 Application 使用 scoped API，不依赖全局默认互相覆盖。
 
+**多 Application 并发运行契约(T92)**:每个 `bootstrap` 构造独立的 `logger.Instance` 与 `tracing.Instance`;请求最外层中间件将本应用 logger 与 tracer provider 注入 request context,AccessLog/Recovery/router 错误按 context 路由,GORM/queue/HTTPClient 埋点在装配时捕获本应用 provider;兼容全局 logger/provider 仅指向最近安装的存活实例,关闭当前实例会回退到仍存活的最近实例,不会关闭其它应用 sink/provider。Gin mode 保持进程级限制:`Bootstrap` 不设置 mode,`serve` 启动时按 env 设置 debug/release;并存 serving 应用 mode 冲突返回明确 `gin mode is process-global` 错误。
+
 ## 4. Context 与路由二次封装（权限管理核心）
 
 ### 4.1 请求级 Context

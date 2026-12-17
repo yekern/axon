@@ -38,6 +38,11 @@ func serve(app *axon.Application) error {
 	// Bootstrap already seals after providers; call again defensively for
 	// manually assembled Applications so runtime setters cannot race serving.
 	app.Seal()
+	releaseServing, err := beginServing(app)
+	if err != nil {
+		return err
+	}
+	defer releaseServing()
 	cfg := app.Config()
 	// Start scheduled jobs with the server; Stop is a close hook registered in
 	// assemble and runs during cleanup below.
@@ -90,7 +95,7 @@ func serve(app *axon.Application) error {
 	}()
 
 	logger.Info("server listening", zap.String("addr", srv.Addr))
-	err := srv.ListenAndServe()
+	err = srv.ListenAndServe()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		// ListenAndServe failed (e.g. port in use): stop the shutdown goroutine
 		// and clean up once before returning.
