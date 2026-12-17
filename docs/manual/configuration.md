@@ -21,6 +21,7 @@
 
 - 前缀 `AXON_`，配置路径大写并把 `.` 替换为 `_`：`app.env` → `AXON_APP_ENV`，`server.port` → `AXON_SERVER_PORT`，`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`。
 - 环境变量值按目标字段类型解析（bool/int/float/string/duration/list）；**复杂嵌套 map（如 `database.connections.*`、`storage.disks.*`）建议写在 TOML 或 `Options.Configure`**，环境变量主要覆盖标量。
+- **内置动态 map key 契约**：`database.connections.<name>`、`storage.disks.<name>`、`jwt.guards.<name>` 以及 `database.connections.<name>.params.<key>` 必须全小写且无首尾空白；TOML 中出现大写/混合大小写会在 `config.Load` 启动期明确报错，不会被 Viper 静默转成小写（业务项目应使用 `main` / `images` / `api` 等小写名）。自定义 Section 的嵌套 map 不由 Viper 处理，保留原始 key 大小写。
 - `config.toml` 字符串值支持 `${VAR}` 占位符（仅明确 `${NAME}` 语法；普通 `$` 或 `$VAR` 原样保留），生成项目默认：
   ```toml
   [app]
@@ -146,6 +147,7 @@ if err != nil {
 - 段名必须小写 `[a-z][a-z0-9_]*`，不能与内置段重名/重复注册；`config.toml` 中出现未注册的顶层段（例如写了 `[payment]` 但没建 `config/payment.go`）启动直接报错。
 - `config/payment.go` 的 validator 在启动加载/每次运行时覆盖时都会执行；校验失败不会替换当前值。
 - `${VAR}` 仅作用于 Go 默认值/TOML 字符串（未设置变量展开为空，普通 `$`/`$VAR` 原样保留）；`AXON_*` 环境变量值按字面覆盖并按字段类型解码。
+- Section 环境变量仅支持由 Go 默认值类型可发现的标量、切片/数组和嵌套 struct 路径（例如 `driver`、`retry.max`、`tags`）；**map 字段（包括空 map 与动态 key）不能被 `AXON_<SECTION>_*` 覆盖**。若进程环境中出现已注册 Section 前缀下无法匹配这些路径的 `AXON_<SECTION>_*` 变量，`config.Load` 会明确报错；动态 map 请写 `config.toml`/`<section>.toml` 或使用运行时 `Section.Set/SetTemp`。Section 嵌套 map 的 TOML key 保留原大小写。
 
 4）运行时动态覆盖（同一类型化段，不需要额外配置框架）：
 
@@ -542,6 +544,8 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | 改了 `.env` 不生效 | 进程环境变量优先于 `.env`；检查是否已有同名 `AXON_*`；重启进程 |
 | `AXON_JWT_SECRET` 不生效 | 简写 `jwt.secret` 仅在未配置 `guards` 时使用；默认守卫名由 `jwt.default` 决定（默认 `default`），生成项目用 `AXON_JWT_GUARDS_DEFAULT_SECRET` |
 | `database.connections` 的 map 环境变量不生效 | 嵌套 map 用 `config.toml`/`Options.Configure`；环境变量优先覆盖标量 |
+| 配置里写了 `[database.connections.Main]` / `[storage.disks.Images]` / `[jwt.guards.Admin]` 启动报错 | 内置动态 map key 必须小写；框架拒绝静默小写化，改为 `main` / `images` / `admin` |
+| Section 的 `AXON_<SECTION>_...` 覆盖报错 | 环境变量只支持 Go 默认值可发现的标量/struct/slice 路径；map/动态 key 用 TOML 文件或 `Section.Set/SetTemp` |
 | Redis 连不上导致启动失败 | 当前 bootstrap 启动会 Ping Redis；先启动 Redis 或修正 `[redis] addr` |
 | production 启动报 cron distributed lock | `[cache]` 改为 `redis` 或 `database`（共享后端），不要用 `memory` |
 | 需要不同环境配置 | 维护环境变量/secret 或 `--config config.prod.toml`；默认值 + TOML + env 三层合并 |

@@ -630,11 +630,11 @@
 
 - **来源**：I-11、F-20（Viper 递归小写化嵌套 map key；Section env 只遍历 defaults）
 - **行为**：修复/规范化配置合并，保证 connection/disk/guard/动态 map key 的大小写语义有确定行为（保留或明确报错，不静默改写）；为 Section 空 map/动态键提供可发现的 env 覆盖规则，或明确文档限制并加校验；不合并/重写整个 Viper/Section 双引擎。
-- **文件**：`config/config.go`、`config/section_loader.go`、`config/config_test.go`、`config/review_regression_test.go`、`config/section_test.go`、`docs/manual/configuration.md`、`docs/architecture/config-system.md`
+- **文件**：`config/config.go`、`config/section.go`、`config/section_loader.go`、`config/review_regression_test.go`、`config/section_test.go`、`docs/manual/configuration.md`、`docs/architecture/config-system.md`
 - **依赖**：T2
 - **验收线**：`go test ./config` 全绿；配置含大写 connection/disk/guard 名时按文档契约保留或返回明确错误，不静默小写化；Section 空 map env 行为有测试/文档。
 - **回归测试**：新增大小写 map key、默认 key 与嵌套 key 查找、Section 空 map `AXON_*` 测试；保留 `${VAR}`/duration/未知 section 测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T63 Cache 保留键空间、Clear 与后端值语义（建议修复 · P2）
 

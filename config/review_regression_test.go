@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +128,106 @@ func TestSectionValueCloningTimeAndHandleMismatch(t *testing.T) {
 	}
 	if err := wrong.Set(cfg, other{Value: 1}); err == nil {
 		t.Fatal("Set with mismatched section handle should fail")
+	}
+}
+
+func TestRejectsUppercaseDynamicMapKeys(t *testing.T) {
+	cases := []struct {
+		name string
+		toml string
+		want []string
+	}{
+		{
+			name: "database connection",
+			toml: "[database.connections.Main]\ndriver = \"sqlite\"\ndatabase = \":memory:\"\n",
+			want: []string{"database.connections", "Main", "lowercase"},
+		},
+		{
+			name: "storage disk",
+			toml: "[storage.disks.Images]\ndriver = \"local\"\n",
+			want: []string{"storage.disks", "Images", "lowercase"},
+		},
+		{
+			name: "jwt guard",
+			toml: "[jwt.guards.Admin]\nsecret = \"0123456789abcdef0123456789abcdef\"\n",
+			want: []string{"jwt.guards", "Admin", "lowercase"},
+		},
+		{
+			name: "connection params",
+			toml: "[database.connections.main]\ndriver = \"mysql\"\n[database.connections.main.params]\nCharset = \"utf8mb4\"\n",
+			want: []string{"database.connections.main.params", "Charset", "lowercase"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.toml")
+			if err := os.WriteFile(path, []byte(tc.toml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("Load succeeded with uppercase dynamic key; cfg=%+v", cfg)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want substring %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLowercaseDynamicMapKeysAndNestedLookup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	content := `
+[database]
+default = "main"
+
+[database.connections.main]
+driver = "mysql"
+host = "db.local"
+database = "app"
+
+[database.connections.main.params]
+charset = "utf8mb4"
+parse_time = "true"
+
+[storage]
+default = "images"
+
+[storage.disks.images]
+driver = "local"
+path = "/images"
+
+[jwt]
+default = "api"
+
+[jwt.guards.api]
+secret = "0123456789abcdef0123456789abcdef"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load lowercase dynamic maps: %v", err)
+	}
+	conn, ok := cfg.Database.Connections["main"]
+	if !ok || conn.Host != "db.local" || conn.Params["charset"] != "utf8mb4" || conn.Params["parse_time"] != "true" {
+		t.Fatalf("connections.main = %+v (ok=%v)", conn, ok)
+	}
+	if cfg.Database.Connections["Main"].Host != "" {
+		t.Fatal("unexpected synthesized uppercase connection key")
+	}
+	if _, ok := cfg.Storage.Disks["images"]; !ok {
+		t.Fatalf("storage.disks = %+v", cfg.Storage.Disks)
+	}
+	if cfg.JWT.Guards["api"].Secret != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("jwt.guards = %+v", cfg.JWT.Guards)
+	}
+	if got := cfg.Cache.DefaultTTL; got != 5*time.Minute {
+		t.Fatalf("default nested/config value changed: cache.default_ttl = %v", got)
 	}
 }

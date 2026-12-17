@@ -55,7 +55,9 @@ func init() { Register(PaymentSection) }
 
 - 合并的 map 会递归合并嵌套表，例如 `config.toml` 提供 `[payment.retry] max=4`，`payment.toml` 只覆盖 `backoff_ms=300`，两者合并保留。
 - 业务段解码使用 `mapstructure` tag + `${}` 外的强类型转换(duration/list 等): `WeaklyTypedInput` 仅用于兼容 TOML 数值/环境变量字符串，未知 key 严格报错(`ErrorUnused:true`)。
-- `AXON_PAYMENT_DRIVER` 覆盖 `driver`，`AXON_PAYMENT_RETRY_MAX` 覆盖 `retry.max`;映射由结构体字段 tag 自动推导，不要求为业务段手动注册 viper 默认键。
+- `AXON_PAYMENT_DRIVER` 覆盖 `driver`，`AXON_PAYMENT_RETRY_MAX` 覆盖 `retry.max`;映射由结构体字段 tag 自动推导，不要求为业务段手动注册 viper 默认键。可覆盖路径由 Section 的 Go 类型推导：仅标量、slice/array 与嵌套 struct 字段；map 字段（含空 map/动态 key）不参与 env 路径发现，已注册 Section 前缀下未知/不支持的 `AXON_<SECTION>_*` 变量在加载期明确报错。
+- **键大小写契约**：Viper 会递归小写内置配置 key，因此框架在内置配置合并前校验动态 map key——`database.connections.<name>`、`storage.disks.<name>`、`jwt.guards.<name>` 与 `database.connections.<name>.params.<key>` 必须全小写；大写/混合大小写 TOML key 在 `config.Load` 返回明确错误而不是被静默改写。Section 加载绕过 Viper，递归合并时保留嵌套 map 的原始 key 大小写（如 `headers.Authorization`）。
+- `${VAR}` 占位符展开在 Section 合并（默认值/TOML）后、环境变量覆盖前执行；`AXON_*` 值按字面覆盖。
 
 ### 2.3 运行时覆盖与 atomic snapshot
 

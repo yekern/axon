@@ -99,6 +99,9 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 		return nil, fmt.Errorf("config: read %s: %w", path, os.ErrNotExist)
 	}
 	if exists {
+		if err := validateDynamicMapKeys(raw); err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
 		expanded, _ := expandRawStrings(raw).(map[string]any)
 		if err := v.MergeConfigMap(expanded); err != nil {
 			return nil, fmt.Errorf("config: read %s: %w", path, err)
@@ -139,6 +142,104 @@ func (c *Config) ApplyProductionLogPreset() {
 func (c *Config) MarkLogExplicit(format, output bool) {
 	c.logFormatExplicit = c.logFormatExplicit || format
 	c.logOutputExplicit = c.logOutputExplicit || output
+}
+
+// validateDynamicMapKeys rejects uppercase/mixed-case keys in Viper-backed
+// dynamic maps before Viper can silently lower-case them. Framework contract:
+// database.connections.<name>, storage.disks.<name>, jwt.guards.<name> and
+// database.connections.<name>.params.<key> are lowercase keys; custom Sections
+// preserve their own map keys because they bypass Viper.
+func validateDynamicMapKeys(raw map[string]any) error {
+	if err := validateNamedMap(raw, []string{"database", "connections"}, "database.connections"); err != nil {
+		return err
+	}
+	if err := validateNamedMap(raw, []string{"storage", "disks"}, "storage.disks"); err != nil {
+		return err
+	}
+	if err := validateNamedMap(raw, []string{"jwt", "guards"}, "jwt.guards"); err != nil {
+		return err
+	}
+	// database.connections.<name>.params is a second-level dynamic map.
+	db, ok := lookupFold(raw, "database")
+	if !ok {
+		return nil
+	}
+	dbMap, ok := db.(map[string]any)
+	if !ok {
+		return nil
+	}
+	conns, ok := lookupFold(dbMap, "connections")
+	if !ok {
+		return nil
+	}
+	connMap, ok := conns.(map[string]any)
+	if !ok {
+		return nil
+	}
+	for name, rawConn := range connMap {
+		cm, ok := rawConn.(map[string]any)
+		if !ok {
+			continue
+		}
+		params, ok := lookupFold(cm, "params")
+		if !ok {
+			continue
+		}
+		pm, ok := params.(map[string]any)
+		if !ok {
+			continue
+		}
+		for key := range pm {
+			if !validDynamicMapKey(key) {
+				return fmt.Errorf("config: database.connections.%s.params key %q must be lowercase (dynamic map keys are case-sensitive; uppercase/mixed case is rejected instead of silently lowercased)", name, key)
+			}
+		}
+	}
+	return nil
+}
+
+func validateNamedMap(raw map[string]any, path []string, display string) error {
+	cur := raw
+	for i, part := range path {
+		v, ok := lookupFold(cur, part)
+		if !ok {
+			return nil
+		}
+		if i == len(path)-1 {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil
+			}
+			for key := range m {
+				if !validDynamicMapKey(key) {
+					return fmt.Errorf("config: %s key %q must be lowercase (dynamic map keys are case-sensitive; uppercase/mixed case is rejected instead of silently lowercased)", display, key)
+				}
+			}
+			return nil
+		}
+		next, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = next
+	}
+	return nil
+}
+
+func lookupFold(m map[string]any, key string) (any, bool) {
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func validDynamicMapKey(k string) bool {
+	if k == "" || strings.TrimSpace(k) != k {
+		return false
+	}
+	return strings.ToLower(k) == k
 }
 
 func (c *Config) applyProductionLogPreset() {

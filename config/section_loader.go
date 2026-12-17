@@ -110,14 +110,33 @@ func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
 		return nil, nil
 	}
 
-	dir := filepath.Dir(path)
-	loaded := make(map[string]any, len(specs))
+	defaultsBySection := make(map[string]map[string]any, len(specs))
+	envPathsBySection := make(map[string][]string, len(specs))
+	allowedEnvBySection := make(map[string]map[string]bool, len(specs))
 	for _, spec := range specs {
 		name := spec.SectionName()
 		defaults, err := spec.sectionDefaultsMap()
 		if err != nil {
 			return nil, err
 		}
+		defaultsBySection[name] = defaults
+		paths := sectionAllowedEnvPaths(spec, defaults)
+		envPathsBySection[name] = paths
+		allowed := make(map[string]bool, len(paths))
+		for _, p := range paths {
+			allowed[sectionEnvName(name, p)] = true
+		}
+		allowedEnvBySection[name] = allowed
+	}
+	if err := validateSectionEnvOverrides(specs, allowedEnvBySection); err != nil {
+		return nil, err
+	}
+
+	dir := filepath.Dir(path)
+	loaded := make(map[string]any, len(specs))
+	for _, spec := range specs {
+		name := spec.SectionName()
+		defaults := defaultsBySection[name]
 		merged := map[string]any{}
 		deepMergeMap(merged, defaults)
 
@@ -160,7 +179,7 @@ func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
 		// Expand ${VAR} in values coming from Go defaults / files, then overlay
 		// AXON_<SECTION>_<FIELD> environment variables literally.
 		merged = expandRawStrings(merged).(map[string]any)
-		applySectionEnv(name, defaults, merged)
+		applySectionEnv(name, envPathsBySection[name], merged)
 
 		value, err := spec.decodeSection(merged)
 		if err != nil {
@@ -270,11 +289,65 @@ func expandRawStrings(v any) any {
 	}
 }
 
-func applySectionEnv(section string, defaults, merged map[string]any) {
+type sectionEnvPathsSpec interface {
+	sectionEnvPaths() []string
+}
+
+func sectionAllowedEnvPaths(spec SectionSpec, defaults map[string]any) []string {
+	if p, ok := spec.(sectionEnvPathsSpec); ok {
+		return p.sectionEnvPaths()
+	}
 	var paths []string
 	collectEnvPaths(defaults, "", &paths)
+	return paths
+}
+
+func sectionEnvName(section, path string) string {
+	return "AXON_" + strings.ToUpper(strings.ReplaceAll(section+"."+path, ".", "_"))
+}
+
+func validateSectionEnvOverrides(specs []SectionSpec, allowed map[string]map[string]bool) error {
+	type prefixOwner struct {
+		prefix string
+		name   string
+	}
+	owners := make([]prefixOwner, 0, len(specs))
+	for _, spec := range specs {
+		name := spec.SectionName()
+		owners = append(owners, prefixOwner{
+			prefix: "AXON_" + strings.ToUpper(name) + "_",
+			name:   name,
+		})
+	}
+	for _, entry := range os.Environ() {
+		key := entry
+		if i := strings.IndexByte(entry, '='); i >= 0 {
+			key = entry[:i]
+		}
+		if !strings.HasPrefix(key, "AXON_") {
+			continue
+		}
+		owner := ""
+		ownerLen := 0
+		for _, p := range owners {
+			if strings.HasPrefix(key, p.prefix) && len(p.prefix) > ownerLen {
+				owner = p.name
+				ownerLen = len(p.prefix)
+			}
+		}
+		if owner == "" {
+			continue
+		}
+		if !allowed[owner][key] {
+			return fmt.Errorf("config: env override %s is not supported for section %q: only scalar/nested struct/slice fields declared by Go defaults are env-overridable; map/dynamic keys must use TOML files or Section.Set/SetTemp", key, owner)
+		}
+	}
+	return nil
+}
+
+func applySectionEnv(section string, paths []string, merged map[string]any) {
 	for _, path := range paths {
-		envName := "AXON_" + strings.ToUpper(strings.ReplaceAll(section+"."+path, ".", "_"))
+		envName := sectionEnvName(section, path)
 		val, ok := os.LookupEnv(envName)
 		if !ok || val == "" {
 			continue

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding"
 	"fmt"
 	"reflect"
 	"strings"
@@ -235,6 +236,71 @@ func (s *Section[T]) Watch(cfg *Config, fn func(SectionChange[T])) (func(), erro
 			At:           ch.at,
 		})
 	})
+}
+
+// sectionEnvPaths returns the AXON_<SECTION>_<PATH> env paths discoverable
+// from the section's Go type: scalar, slice/array and nested struct fields.
+// Dynamic map fields (including empty maps) are intentionally excluded because
+// env names cannot preserve arbitrary map-key casing or nested path boundaries;
+// those keys must be configured via TOML or Section.Set/SetTemp.
+func (s *Section[T]) sectionEnvPaths() []string {
+	var out []string
+	collectTypeEnvPaths(reflect.TypeOf(s.defaults), "", &out)
+	return out
+}
+
+var textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+
+func collectTypeEnvPaths(t reflect.Type, prefix string, out *[]string) {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil {
+		return
+	}
+	if t == reflect.TypeOf(time.Time{}) || t.Implements(textUnmarshalerType) || reflect.PointerTo(t).Implements(textUnmarshalerType) {
+		if prefix != "" {
+			*out = append(*out, prefix)
+		}
+		return
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			if sf.PkgPath != "" && !sf.Anonymous {
+				continue
+			}
+			name, opts := parseMapstructureTag(sf.Tag.Get("mapstructure"))
+			if name == "-" || hasOption(opts, "remain") {
+				continue
+			}
+			squash := hasOption(opts, "squash") || sf.Anonymous
+			if squash {
+				collectTypeEnvPaths(sf.Type, prefix, out)
+				continue
+			}
+			if name == "" {
+				name = sf.Name
+			}
+			path := strings.ToLower(name)
+			if prefix != "" {
+				path = prefix + "." + path
+			}
+			collectTypeEnvPaths(sf.Type, path, out)
+		}
+	case reflect.Map:
+		// Dynamic maps are not env-discoverable; see method comment.
+		return
+	case reflect.Slice, reflect.Array:
+		if prefix != "" {
+			*out = append(*out, prefix)
+		}
+	default:
+		if prefix != "" {
+			*out = append(*out, prefix)
+		}
+	}
 }
 
 func (s *Section[T]) sectionDefaultsMap() (map[string]any, error) {

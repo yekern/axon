@@ -476,6 +476,59 @@ X-Custom = "custom"
 	}
 }
 
+type emptyMapSectionConfig struct {
+	Driver  string            `mapstructure:"driver"`
+	Headers map[string]string `mapstructure:"headers"`
+}
+
+func TestSectionEmptyMapEnvRejectedAndTomlKeysPreserved(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	writeFile(t, cfgPath, `
+[app]
+env = "local"
+
+[extras]
+headers.Authorization = "Bearer file"
+`)
+	section := config.NewSection("extras", emptyMapSectionConfig{
+		Driver:  "default-driver",
+		Headers: map[string]string{},
+	})
+
+	t.Run("toml map key preserved and scalar env applies", func(t *testing.T) {
+		t.Setenv("AXON_EXTRAS_DRIVER", "env-driver")
+		cfg, err := config.Load(cfgPath, config.WithSections(section))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		defer cfg.Close()
+		got, err := section.Get(cfg)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if got.Driver != "env-driver" {
+			t.Fatalf("driver = %q, want env override", got.Driver)
+		}
+		if got.Headers["Authorization"] != "Bearer file" {
+			t.Fatalf("dynamic TOML map key not preserved: %#v", got.Headers)
+		}
+	})
+
+	t.Run("empty map env override rejected explicitly", func(t *testing.T) {
+		t.Setenv("AXON_EXTRAS_HEADERS_AUTHORIZATION", "Bearer env")
+		_, err := config.Load(cfgPath, config.WithSections(section))
+		if err == nil {
+			t.Fatal("Load should reject env override for dynamic/empty map field")
+		}
+		for _, want := range []string{"AXON_EXTRAS_HEADERS_AUTHORIZATION", "section \"extras\"", "map/dynamic"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		}
+	})
+}
+
 func TestLoadRejectsUnknownSectionEvenWithoutRegisteredSections(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.toml")
