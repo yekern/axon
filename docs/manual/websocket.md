@@ -37,8 +37,8 @@ r.Upgrade("/ws", func(c *router.Context, conn *websocket.Connection) {
 ```
 
 - `Router.Upgrade` 注册 GET 握手路由:握手失败直接返回;成功后调用 onConnect,再进入连接读/写泵直到连接关闭。
-- `Connection` 方法:`Identity() *support.Identity`、`Send(data []byte) bool`、`Close()`。
-- 当前 Connection 读泵会丢弃客户端入站帧(只处理 close/control);业务服务端推送用 `Send`/Manager;需要入站消息处理时扩展 Connection/Manager(见 architecture/websocket.md)。
+- `Connection` 方法:`Identity() *support.Identity`、`Send(data []byte) bool`、`OnMessage(func(*Connection, []byte))`、`Close()`。
+- 客户端入站文本/二进制帧通过 `conn.OnMessage(...)` 处理(在 onConnect 中注册);回调运行在读泵 goroutine,长任务请自行开 goroutine;未注册时入站帧丢弃。handler panic 会被 recover 并写日志。
 
 ## 3. Manager 广播与房间
 

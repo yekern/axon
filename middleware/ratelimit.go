@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,40 +18,85 @@ import (
 	"github.com/yekern/axon/router"
 )
 
-// RateLimit returns fixed-window rate-limit middleware (memory/redis; redis
-// uses an atomic Lua script). The key dimension is cfg.KeyBy (ip|user|ip+user);
-// exceeding the limit responds 429 with Retry-After (middleware.md §3). A
-// backend error fails open (the request proceeds).
-func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) (router.MiddlewareFunc, error) {
+// RateLimiter enforces a fixed-window rate limit. It is reusable: Middleware
+// installs it in a chain, while Check can be called from another middleware
+// (e.g. an auth failure path) without propagating to the next handler. All
+// checks share one backend/counter, so a user/ip+user limiter can limit
+// authenticated requests by user and auth failures by the same IP fallback.
+type RateLimiter struct {
+	cfg config.RateLimitConfig
+	l   limiter
+}
+
+// NewRateLimiter builds a limiter for cfg (memory/redis; redis uses an atomic
+// Lua script). A disabled config yields a no-op limiter.
+func NewRateLimiter(cfg config.RateLimitConfig, client *goredis.Client) (*RateLimiter, error) {
 	if !cfg.Enabled {
-		return func(c *router.Context) { c.Next() }, nil
+		return &RateLimiter{cfg: cfg}, nil
 	}
 	l, err := newLimiter(cfg, client)
 	if err != nil {
 		return nil, fmt.Errorf("middleware: rate limit: %w", err)
 	}
-	return func(c *router.Context) {
-		ip := clientIPFrom(c.Request.RemoteAddr, c.Request.Header, cfg.TrustProxy)
-		var user string
-		if id := c.Identity(); id != nil {
-			user = id.UserID
-		}
-		key := rateLimitKey(cfg, ip, user)
+	return &RateLimiter{cfg: cfg, l: l}, nil
+}
 
-		allowed, retryAfter, err := l.allow(c.Request.Context(), key)
-		if err != nil {
-			logger.WithContext(c.Request.Context()).Warn("rate limit backend error", zap.Error(err))
-			c.Next() // fail open on backend error
-			return
-		}
-		if !allowed {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-			c.Fail(axhttp.ErrRateLimit)
-			c.Abort()
+// RateLimit returns fixed-window rate-limit middleware (memory/redis; redis
+// uses an atomic Lua script). The key dimension is cfg.KeyBy (ip|user|ip+user);
+// exceeding the limit responds 429 with Retry-After (middleware.md §3). A
+// backend error fails open (the request proceeds).
+func RateLimit(cfg config.RateLimitConfig, client *goredis.Client) (router.MiddlewareFunc, error) {
+	rl, err := NewRateLimiter(cfg, client)
+	if err != nil {
+		return nil, err
+	}
+	return rl.Middleware(), nil
+}
+
+// Middleware returns a router middleware that checks the limit and calls
+// Next when allowed.
+func (rl *RateLimiter) Middleware() router.MiddlewareFunc {
+	return func(c *router.Context) {
+		if !rl.Check(c) {
 			return
 		}
 		c.Next()
-	}, nil
+	}
+}
+
+// Check consults the limiter for the request identity/IP and writes a 429
+// response (with Retry-After) when the bucket is exhausted. It reports false
+// only when the response was already written and the caller must stop.
+func (rl *RateLimiter) Check(c *router.Context) bool {
+	if rl == nil || rl.l == nil || c == nil {
+		return true
+	}
+	// When trust_proxy is enabled, defer to Gin's ClientIP: it only honors
+	// forwarded headers from configured trusted proxies and walks
+	// X-Forwarded-For right-to-left, so a client cannot spoof a fresh bucket
+	// by prepending entries.
+	ip := remoteHost(c.Request.RemoteAddr)
+	if rl.cfg.TrustProxy {
+		ip = c.ClientIP()
+	}
+	var user string
+	if id := c.Identity(); id != nil {
+		user = id.UserID
+	}
+	key := rateLimitKey(rl.cfg, ip, user)
+
+	allowed, retryAfter, err := rl.l.allow(c.Request.Context(), key)
+	if err != nil {
+		logger.WithContext(c.Request.Context()).Warn("rate limit backend error", zap.Error(err))
+		return true // fail open on backend error
+	}
+	if !allowed {
+		c.Header("Retry-After", strconv.Itoa(retryAfter))
+		c.Fail(axhttp.ErrRateLimit)
+		c.Abort()
+		return false
+	}
+	return true
 }
 
 // limiter is the backend abstraction for a fixed-window counter.
@@ -111,10 +154,7 @@ func (l *memoryLimiter) allow(_ context.Context, key string) (bool, int, error) 
 		return true, 0, nil
 	}
 	if h.count >= l.requests {
-		remaining := int(time.Until(h.resetAt).Seconds())
-		if remaining < 1 {
-			remaining = 1
-		}
+		remaining := max(int(time.Until(h.resetAt).Seconds()), 1)
 		return false, remaining, nil
 	}
 	h.count++
@@ -148,10 +188,7 @@ type redisLimiter struct {
 }
 
 func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error) {
-	secs := int(math.Ceil(l.window.Seconds()))
-	if secs < 1 {
-		secs = 1
-	}
+	secs := max(int(math.Ceil(l.window.Seconds())), 1)
 	res, err := rateLimitScript.Run(ctx, l.client, []string{rateLimitKeyPrefix + key}, secs).Int64Slice()
 	if err != nil {
 		return false, 0, err
@@ -167,17 +204,8 @@ func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error)
 
 const rateLimitKeyPrefix = "axon:ratelimit:"
 
-// clientIPFrom resolves the client IP. When trustProxy, the first
-// X-Forwarded-For (or X-Real-IP) is honored; otherwise only the remote addr.
-func clientIPFrom(remoteAddr string, header http.Header, trustProxy bool) string {
-	if trustProxy {
-		if xff := header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
-		}
-		if xri := header.Get("X-Real-IP"); xri != "" {
-			return strings.TrimSpace(xri)
-		}
-	}
+// remoteHost returns the host portion of a TCP remote address.
+func remoteHost(remoteAddr string) string {
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		return h
 	}

@@ -79,6 +79,15 @@ func Generate(dir, module, appName string) error {
 		AppKey:           appKey,
 	}
 
+	// Never overwrite an existing project: re-running new would clobber user
+	// edits and rotate the keys in .env.
+	if entries, rerr := os.ReadDir(dir); rerr == nil {
+		if len(entries) > 0 {
+			return fmt.Errorf("scaffold: target directory %q is not empty (refusing to overwrite)", dir)
+		}
+	} else if !os.IsNotExist(rerr) {
+		return rerr
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

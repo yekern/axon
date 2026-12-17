@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	dysmsapi "github.com/alibabacloud-go/dysmsapi-20170525/v4/client"
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
+	dysmsapi "github.com/alibabacloud-go/dysmsapi-20170525/v4/client"
 	"github.com/alibabacloud-go/tea/tea"
 
 	"github.com/yekern/axon/config"
@@ -42,6 +42,9 @@ func (aliyunDriver) Open(cfg *config.SmsConfig) (Sender, error) {
 	oc.SetAccessKeyId(cfg.Aliyun.AccessKeyID)
 	oc.SetAccessKeySecret(cfg.Aliyun.AccessSecret)
 	oc.SetEndpoint(endpoint)
+	// Explicit HTTP bounds (the SDK default is no timeout).
+	oc.SetConnectTimeout(10000)
+	oc.SetReadTimeout(30000)
 	client, err := dysmsapi.NewClient(oc)
 	if err != nil {
 		return nil, fmt.Errorf("sms: aliyun client: %w", err)

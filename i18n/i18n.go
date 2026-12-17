@@ -5,6 +5,7 @@ package i18n
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -55,6 +56,15 @@ func (m *Manager) TLang(lang, msgID string, args ...any) string {
 	}
 	msg, err := loc.Localize(lc)
 	if err != nil {
+		// go-i18n can return a default-language message together with
+		// MessageNotFoundErr for the requested language; keep that fallback
+		// instead of discarding it.
+		if msg != "" {
+			var notFound *i18n.MessageNotFoundErr
+			if errors.As(err, &notFound) {
+				return msg
+			}
+		}
 		return msgID // untranslated → return the key verbatim
 	}
 	return msg

@@ -33,7 +33,13 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 		return nil, errors.New("obs: endpoint and bucket are required")
 	}
 	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(d.Endpoint), "https://"), "http://"), "/")
-	client, err := obs.New(d.AccessKey, d.SecretKey, "https://"+host)
+	client, err := obs.New(d.AccessKey, d.SecretKey, "https://"+host,
+		obs.WithHttpClient(newCloudHTTPClient()),
+		obs.WithConnectTimeout(10),
+		obs.WithHeaderTimeout(30),
+		obs.WithSocketTimeout(30),
+		obs.WithIdleConnTimeout(90),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("obs: %w", err)
 	}

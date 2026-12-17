@@ -37,7 +37,7 @@ func Count[T any](name string, n int, db *gorm.DB, opts ...Option) []T // 批量
 
 - **Make**（内存）/ **Create**（落库）/ **Count**（批量）；`State` 定义命名变体（admin/active）。
 - **确定性**：`WithSeed(n)` 同 seed 产出相同数据，测试可复现（含 `n=0`，内部用 `gofakeit.NewFaker(rand.NewPCG(seed, seed), true)` 规避 gofakeit 的 seed=0 随机特例；`Count` 用同一 faker 流生成确定性序列）。
-- 定义放项目的 `database/factories/`（`make factory` 生成），框架只提供 `factory` 机制与选项。
+- 定义放项目的 `database/factories/`（`axon make factory` 生成），框架只提供 `factory` 机制与选项。
 
 ## 4. Seeder（数据填充）
 
@@ -52,10 +52,10 @@ func Names() []string                // 注册顺序快照
 func Run(ctx context.Context, only ...string) error // 空 only=全量；逗号分隔名称；未知先报错；首错中止
 ```
 
-- 命令：`axon seed`（全量）、`axon seed --only users`（单个）/`--only users,posts`（逗号分隔）；命令位于 `bootstrap/seed.go` 并注册进 `bootstrap.NewRootCommand`。
+- 命令（在生成项目根目录）：`go run . seed`（全量）、`go run . seed --only users`（单个）/`--only users,posts`（逗号分隔）；命令位于 `bootstrap/seed.go` 并注册进 `bootstrap.NewRootCommand`。
 - 按注册顺序执行；依赖顺序用 `--only` 手动控制；任一 seeder 返回 error 则中止并报错；显式空白 `--only ""` 报错而不退化为全量。
 - **生产保护**：`app.env=production` 下需显式 `--force`（防误刷生产库）。
-- 定义放项目 `database/seeders/`（`make seeder` 生成，含 `init()` 调用 `seed.Register`）；生成项目的 `app/providers.go` 空白导入 `database/factories` 与 `database/seeders`，使工厂/填充器注册自动生效。
+- 定义放项目 `database/seeders/`（`axon make seeder` 生成，含 `init()` 调用 `seed.Register`）；生成项目的 `app/providers.go` 空白导入 `database/factories` 与 `database/seeders`，使工厂/填充器注册自动生效。
 
 ## 5. make 命令
 
@@ -68,8 +68,8 @@ func Run(ctx context.Context, only ...string) error // 空 only=全量；逗号�
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供轻量 Factory + Seeder + `axon seed` |
+| Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供轻量 Factory + Seeder + `go run . seed` |
 
 ## 7. 任务
 
-- T28 工厂与填充：`factory`（Define/Make/Create/Count/State/WithSeed）+ `seed`（Seeder 接口 + Register + `axon seed [--only][--force]`）+ `make factory`/`make seeder`。
+- T28 工厂与填充：`factory`（Define/Make/Create/Count/State/WithSeed）+ `seed`（Seeder 接口 + Register + `go run . seed [--only][--force]`）+ `axon make factory`/`axon make seeder`。

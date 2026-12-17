@@ -11,7 +11,7 @@ import (
 // Signed/Validate (HMAC-signed URLs) are deferred to T16.
 type URLGenerator struct {
 	router  *Router
-	baseURL string        // app.url; empty → derive from the request
+	baseURL string // app.url; empty → derive from the request
 	req     *http.Request
 }
 
@@ -44,7 +44,9 @@ func (u *URLGenerator) base() string {
 	}
 	scheme, host := "http", ""
 	if u.req != nil {
-		if u.req.TLS != nil {
+		if u.req.URL != nil && u.req.URL.Scheme != "" {
+			scheme = u.req.URL.Scheme
+		} else if u.req.TLS != nil {
 			scheme = "https"
 		}
 		host = u.req.Host

@@ -45,7 +45,10 @@ func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
 		return nil, errors.New("queue: nsq requires at least one nsqd address")
 	}
 	nsqCfg := nsq.NewConfig()
-	nsqCfg.MaxAttempts = uint16(cfg.RetryMax)
+	// Leave broker MaxAttempts unlimited: framework Process controls the retry
+	// budget and dead-lettering. A broker-side cap would silently discard a
+	// message when dead-letter publishing fails after the retry budget.
+	nsqCfg.MaxAttempts = 0
 	// nsq.Producer is 1:1 with a destination nsqd (lazy connect); publish via
 	// the first address while the consumer connects to all of them.
 	p, err := nsq.NewProducer(cfg.NSQ.NSQD[0], nsqCfg)
@@ -92,7 +95,7 @@ func (q *nsqQueue) publishMessage(topic string, msg *Message) error {
 		return errors.New("queue: nsq producer unavailable")
 	}
 	body := msg.Body
-	if len(msg.Headers) > 0 {
+	if len(msg.Headers) > 0 || msg.ID != "" || !msg.Timestamp.IsZero() {
 		encoded, err := json.Marshal(nsqEnvelope{Body: msg.Body, Headers: msg.Headers, ID: msg.ID, Timestamp: msg.Timestamp})
 		if err != nil {
 			return fmt.Errorf("queue: nsq marshal envelope: %w", err)
@@ -161,6 +164,10 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 	}
 
 	<-ctx.Done()
+	// Stop() returns before in-flight handlers finish; wait for StopChan so
+	// Consume does not return while a handler still uses shared resources.
+	c.Stop()
+	<-c.StopChan
 	return ctx.Err()
 }
 

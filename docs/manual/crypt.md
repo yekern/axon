@@ -17,9 +17,9 @@ key = "${AXON_APP_KEY}"          # base64(32 字节),必需;生产缺失则拒�
 # .env(临时):AXON_APP_PREVIOUS_KEY=base64:<旧密钥>
 ```
 
-- 用 `axon key:generate` 生成 `app.key = base64:...` 与 `jwt.secret`。
-- `app.key` 用于 `crypt.Cipher`(业务加解密、`database.Encrypted` 字段、cookie 加密);JWT secret 独立,不要复用。
-- 格式:`v<N>:base64(nonce||ciphertext||tag)`,AES-256-GCM;版本前缀用于轮换,当前密钥解不开时自动尝试 previous 版本。
+- 用 `axon key:generate` 生成 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`。
+- `app.key` 用于 `crypt.Cipher`(业务加解密、`crypt.Encrypted` 字段、cookie 加密);JWT secret 独立,不要复用。
+- 格式:`v1|v2:base64(nonce||ciphertext||tag)`,AES-256-GCM;存在 `AXON_APP_PREVIOUS_KEY` 时新写入 `v2`,否则 `v1`;解密会尝试当前与 previous 密钥(认证保护下),二进制 `DecryptBytes` 同样支持回退。
 
 ## 2. 直接使用 Cipher
 
@@ -37,8 +37,8 @@ plain, err := c.DecryptBytes(raw)
 hash, err := c.Hash("password")   // argon2id PHC 格式:"argon2id$m=...,t=...,p=...$salt$hash"
 ok := c.VerifyHash("password", hash) // 参数非法/格式错误/长度越界返回 false,不 panic
 
-// 安全随机串
-s, err := crypt.Random(32) // 64 位 hex
+// 安全随机串(32 字节 base64url;RandomHex 为 hex)
+s, err := crypt.Random(32)
 ```
 
 ## 3. 模型字段自动加解密
@@ -50,14 +50,14 @@ type User struct {
     Secret crypt.Encrypted `gorm:"type:text" json:"-"`
 }
 
-u := &models.User{Email: "a@example.com", Secret: crypt.EncryptedFrom("token-value")}
+u := &models.User{Email: "a@example.com", Secret: crypt.NewEncrypted("token-value")}
 db := app.DB()
 _ = db.Create(u).Error   // 写入前加密
 var got models.User
 _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 不清空)
 ```
 
-- `crypt.Encrypted` 是 gorm Value/Scanner 类型,数据库存密文,Go 侧明文;可直接赋 `crypt.EncryptedFrom("...")` 或在加密后再 Scan。
+- `crypt.Encrypted` 是 gorm Value/Scanner 类型,数据库存密文,Go 侧明文;可直接赋 `crypt.NewEncrypted("...")` 或在加密后再 Scan。
 - GORM 查询条件用加密字段比较不可行(每次加密随机 nonce),需要确定性查找时另建哈希列。
 
 ## 4. 示例与验证

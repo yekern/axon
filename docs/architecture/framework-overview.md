@@ -36,7 +36,7 @@
 | ORM | `gorm.io/gorm` + `gorm.io/driver/{mysql,postgres,sqlite}` | 数据访问 |
 | 配置 | `github.com/spf13/viper` | TOML 文件 + 环境变量 + 默认值 |
 | 鉴权 | `github.com/golang-jwt/jwt/v5` | JWT 签发/校验（`dgrijalva/jwt-go` 已弃用） |
-| 缓存 | `github.com/eko/gocache/v3` | 缓存抽象，统一 Redis/内存/ristretto 后端 |
+| 缓存 | 自有 `cache.CacheInterface` | 缓存抽象，内置 memory/redis/ristretto/database 后端 |
 | Redis | `github.com/redis/go-redis/v9` | 缓存/队列/会话后端 |
 | 日志 | `go.uber.org/zap` | 结构化日志 |
 | 日志轮转 | `gopkg.in/natefinch/lumberjack.v2` | 按大小/保留天数/备份 + 午夜按日分割 |
@@ -57,7 +57,7 @@
 | 短信 | 自有 `Sender` 接口 + 驱动接口注入 | 阿里云 / 腾讯云 / 华为云 / log |
 | 邮件 | 自有 `Mailer` 接口 + 驱动接口注入 | SMTP / 阿里云 / 腾讯云 / SendCloud / log |
 | 表单验证 | `go-playground/validator/v10` | 结构体 tag 校验 + i18n 错误消息 |
-| 会话 | 自研 `Session` + gocache 后端 | 服务端会话，cookie 只放不透明 ID |
+| 会话 | 自研 `Session` + `cache` 后端 | 服务端会话，cookie 只放不透明 ID |
 | CSRF | 自研 `CSRF` 中间件 | 同步令牌，存 session，恒定时间比较 |
 | 业务 Cookie | `cookie.Manager` + `[cookie]` 默认配置 | raw / HMAC 签名 / AES-GCM 加密业务 cookie；不改 session cookie |
 
@@ -70,7 +70,7 @@
 | 全局中间件（CORS / 限流 / 健康检查 / 装配顺序） | [middleware.md](middleware.md) | — |
 | 数据访问（gorm 二次封装/多数据源/redis/迁移） | [database.md](database.md) | Q-24 / Q-25 |
 | 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](scaffold.md) | Q-1 / Q-21 / Q-37 / Q-38 / Q-39 / Q-40 / Q-41 |
-| 缓存（gocache 封装） | [cache.md](cache.md) | — |
+| 缓存（`cache` 抽象 + 多后端） | [cache.md](cache.md) | — |
 | HTTP 客户端（resty 封装） | [httpclient.md](httpclient.md) | Q-26 |
 | 测试（testutil） | [testing.md](testing.md) | Q-27 |
 | 视图渲染（html/template） | [view.md](view.md) | Q-28 |
@@ -213,11 +213,11 @@ type JWTGuardConfig struct {
 
 | env | gin mode | 日志 preset | AutoMigrate | sms/mail `log` 驱动 | 敏感脱敏 | 用途 |
 |---|---|---|---|---|---|---|
-| `local` | debug | console（dev） | 允许 | 允许 | 关（可看详情） | 本地开发 |
-| `dev` | debug | console（dev） | 允许 | 允许 | 关 | 联调/测试 |
-| `production` | release | json→file（prod） | 禁止（仅版本化迁移） | 禁止 | 强制 | 生产 |
+| `local` | debug | console（dev） | 允许 | 允许 | 始终开启 | 本地开发 |
+| `dev` | debug | console（dev） | 允许 | 允许 | 始终开启 | 联调/测试 |
+| `production` | release | json→file（prod） | 禁止（仅版本化迁移） | 禁止 | 始终开启 | 生产 |
 
-- 派生关系：`local`/`dev` → `gin.SetMode(DebugMode)`；`production` → `ReleaseMode`。日志 preset、脱敏、AutoMigrate、log 驱动是否放行均按此表。
+- 派生关系：`local`/`dev` → `gin.SetMode(DebugMode)`；`production` → `ReleaseMode`。日志 preset、AutoMigrate、log 驱动是否放行按此表；敏感脱敏（`logger.Mask`）在各环境始终开启。
 - `app.env` 是唯一事实源，不再维护独立的 `debug/release` 开关；各能力（[logger.md](logger.md)、[database.md](database.md)、[sms.md](sms.md)、[mail.md](mail.md)）按 `app.env` 判断。
 
 **默认值机制（覆盖合并）**：框架内置默认值用**代码级**注册——`config.defaults()` 逐叶子键 `viper.SetDefault`（struct tag 兜底），**不做运行时合并的「默认配置文件」**，避免代码与文件两套默认值源漂移。用户 `config.toml` 只写要改的键，未写的键落到代码默认值（浅合并）；`AXON_` 环境变量再覆盖一层。密钥类配置支持环境变量/文件引用，不进仓库。
@@ -424,7 +424,7 @@ dir = "./locales"
 [cron]
 enabled = true
 timezone = "Asia/Shanghai"
-lock_ttl = 60            # 分布式锁 TTL（秒），>0 启用；需 >= 单任务最长执行时长
+lock_ttl = 60            # leader 租约 TTL（秒），>0 启用；跨实例需共享 redis/database cache
 
 [captcha]
 mode = "image"           # image | behavior
@@ -535,7 +535,7 @@ safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
 
 [cors]
 allowed_origins = ["http://localhost:3000"]
-allowed_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+allowed_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 allowed_headers = ["Authorization", "Content-Type"]
 exposed_headers = []
 allow_credentials = false
@@ -568,14 +568,14 @@ trust_proxy = true
 | Q-12 | 本地化 | go-i18n/v2 + TOML 消息文件，错误码映射本地化 | [i18n.md](i18n.md) |
 | Q-13 | 定时任务 | robfig/cron/v3 + Redis 分布式锁防重复执行 | [cron.md](cron.md) |
 | Q-14 | 通用工具 | 引入 lancet/v2 直接引用不封装 | 本节 §5 |
-| Q-15 | 验证码 | 双模式 image + behavior，存储复用 gocache | [captcha.md](captcha.md) |
+| Q-15 | 验证码 | 双模式 image + behavior，存储复用框架 cache | [captcha.md](captcha.md) |
 | Q-16 | 短信 | `Sender` 接口 + 驱动接口注入（阿里/腾讯/华为/log） | [sms.md](sms.md) |
 | Q-17 | 邮件 | `Mailer` 接口 + 驱动接口注入（SMTP/阿里/腾讯/SendCloud/log） | [mail.md](mail.md) |
 | Q-18 | 表单验证 | validator/v10 + i18n 错误消息 + `Context.BindAndValidate` | [validate.md](validate.md) |
-| Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存 gocache） | [session.md](session.md) |
+| Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存框架 cache） | [session.md](session.md) |
 | Q-20 | CSRF | 自研同步令牌，token 存 session，恒定时间比较 | [session.md](session.md) |
 | Q-21 | make 命令 | 文件生成 18 类（model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
-| Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供 Factory + Seeder + `axon seed` | [factory.md](factory.md) |
+| Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供 Factory + Seeder + `go run . seed` | [factory.md](factory.md) |
 | Q-23 | 包分层 | 单向 DAG：support → 叶子 → router → middleware → bootstrap；Context 方法集中在 router 增量添加 | [core-architecture.md](core-architecture.md) |
 | Q-24 | gorm 二次封装 | 约定优先（减少 tag）+ Model 基类（雪花 ID/软删）+ 泛型 Repository + DB() 逃逸口；不重写 tag/DSL | [database.md](database.md) |
 | Q-25 | 多数据源 | `default` + `connections.*` 命名连接 + `database.Manager`；读写分离用 gorm `dbresolver` 后置 | [database.md](database.md) |
@@ -585,12 +585,12 @@ trust_proxy = true
 | Q-29 | 路由增强 | 借鉴 Laravel Go：Resource 路由（7 CRUD）+ Fallback + MethodOverride + FromRoute 绑模型 | [core-architecture.md](core-architecture.md) |
 | Q-30 | Vite 资产管线 | 可选组件（默认关）：dev 走 hot-file 检测 HMR、prod 读 manifest hash | [vite.md](vite.md) |
 | Q-31 | 授权策略 | Policy 资源级授权（叠加 RBAC）：`Can(action, resource)` 先 Policy 后权限码 | [auth.md](auth.md) |
-| Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随 gocache | [lock.md](lock.md) |
+| Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随框架 cache | [lock.md](lock.md) |
 | Q-33 | 通知 | 多通道编排层，复用 mail/sms/ws，单通道失败隔离 | [notification.md](notification.md) |
 | Q-34 | 追踪 | OpenTelemetry OTLP，埋 gin/gorm/httpclient/queue，与 request-id 打通 | [tracing.md](tracing.md) |
 | Q-35 | 业务 Cookie | 独立 `cookie` 包 + `[cookie]` 默认配置，raw/签名/AES-GCM 加密；session cookie 保持独立 | [cookie.md](cookie.md) |
-| Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter + `make command`；业务命令注册后自动 `defer shutdownBooted()`，返回/报错路径均清理单例资源 | [scaffold.md](scaffold.md) |
-| Q-37 | 模板可用性 | 生成完整注释 `config.toml` 与项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单与 request DTO；`make middleware` 改为 `app/middleware_<name>.go` | [scaffold.md](scaffold.md) |
+| Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter + `axon make command`；业务命令注册后自动 `defer shutdownBooted()`，返回/报错路径均清理单例资源 | [scaffold.md](scaffold.md) |
+| Q-37 | 模板可用性 | 生成完整注释 `config.toml` 与项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单与 request DTO；`axon make middleware` 改为 `app/middleware_<name>.go` | [scaffold.md](scaffold.md) |
 | Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；注册表 + `init` 自动接线与显式切片约定并存 | [scaffold.md](scaffold.md) |
 | Q-39 | 异步 worker | 生成 `worker` 命令并发消费 event bridge / notifications / job topics，支持信号优雅退出 | [scaffold.md](scaffold.md) |
 | Q-40 | 能力手册与示例 | 新增按能力拆分的配置/用法/示例手册(`docs/manual/<capability>.md`);生成项目提供可编译的 `examples/` 示例包与 notification starter | [manual/README.md](../manual/README.md) |
@@ -602,9 +602,15 @@ trust_proxy = true
 axon/
 ├── app.go                    # Application 组合根
 ├── scaffold/                 # 脚手架模板（embed.FS 内嵌）
-│   └── templates/{layout,make}/  # layout=new 项目骨架；make=单文件模板
+│   └── templates/            # app/internal/database/… 项目骨架 + make/ 单文件模板
 ├── bootstrap/
-│   └── bootstrap.go          # Run() 生命周期
+│   ├── bootstrap.go          # Run() 生命周期
+│   ├── run.go                # 根命令树与惰性 boot / teardown
+│   ├── serve.go              # serve 命令
+│   ├── migrate.go            # migrate/rollback/status/fresh
+│   ├── routes.go             # routes:list
+│   ├── seed.go               # seed
+│   └── keygen.go             # key:generate
 ├── router/
 │   ├── router.go             # Router + buildChain + Routes() + 鉴权钩子
 │   ├── route.go              # Route / HandlerFunc / MiddlewareFunc / AuthMode
@@ -672,7 +678,7 @@ axon/
 ├── seed/
 │   └── seeder.go             # Seeder 接口 + Register
 ├── cache/
-│   └── cache.go              # gocache 封装
+│   └── cache.go              # CacheInterface + 驱动注册（memory/redis/ristretto/database）
 ├── captcha/
 │   ├── captcha.go            # Captcha 接口 + Payload
 │   ├── image.go              # base64Captcha 图片模式
@@ -705,6 +711,9 @@ axon/
 │   ├── queue.go              # Queue 接口 + Message + Handler + 选项
 │   ├── retry.go              # 统一重试 + 死信封装
 │   ├── redis.go              # Redis Streams 驱动
+│   ├── database.go           # database 队列驱动
+│   ├── memory.go             # memory 开发/测试驱动
+│   ├── sync.go               # sync 开发/测试驱动
 │   ├── rocketmq.go           # RocketMQ 驱动
 │   ├── rabbitmq.go           # RabbitMQ 驱动
 │   └── nsq.go                # NSQ 驱动
@@ -729,14 +738,9 @@ axon/
 │   ├── manager.go            # hub
 │   └── connection.go         # 连接 + 读写泵
 ├── cmd/
-│   ├── root.go               # 根命令
-│   ├── serve.go
-│   ├── migrate.go
-│   ├── routes.go
-│   ├── keygen.go
+│   ├── main.go               # CLI 入口（bootstrap.NewRootCommand + new/make）
 │   ├── new.go                # 脚手架生成（axon new）
-│   ├── make.go               # 文件生成（axon make）
-│   └── seed.go               # 数据填充（axon seed）
+│   └── make.go               # 文件生成（axon make）
 ├── testutil/                 # 测试辅助（HTTP harness + DB helper；仅测试用，非运行时 Provider）
 │   ├── app.go
 │   ├── request.go

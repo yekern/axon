@@ -101,6 +101,14 @@ func imageDriver(cfg config.CaptchaConfig) (base64Captcha.Driver, error) {
 	}
 }
 
+// SetCache replaces the cache backing generated image challenges.
+func (c *imageCaptcha) SetCache(store cache.CacheInterface) {
+	if c == nil || c.store == nil {
+		return
+	}
+	c.store.cache = store
+}
+
 func (c *imageCaptcha) Generate(ctx context.Context) (string, Payload, error) {
 	id, img, _, err := c.engine.Generate()
 	if err != nil {

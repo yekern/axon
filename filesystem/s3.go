@@ -149,7 +149,7 @@ func (s *s3) Move(ctx context.Context, src, dst string) error {
 
 func (s *s3) URL(_ context.Context, key string) string {
 	if s.domain != "" {
-		return "https://" + strings.TrimSuffix(s.domain, "/") + "/" + escapeKey(key)
+		return "https://" + normalizeDomain(s.domain) + "/" + escapeKey(key)
 	}
 	// Path-style default (MinIO). AWS users should set `domain` for the
 	// virtual-hosted/CDN form.

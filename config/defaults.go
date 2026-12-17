@@ -52,6 +52,7 @@ func defaults(v *viper.Viper) {
 
 	// jwt (multi-guard; per-guard defaults applied by auth.NewJWTManager)
 	v.SetDefault("jwt.default", "default")
+	v.SetDefault("jwt.secret", "")
 
 	// log
 	v.SetDefault("log.level", "info")
@@ -196,7 +197,7 @@ func defaults(v *viper.Viper) {
 
 	// cors
 	v.SetDefault("cors.allowed_origins", []string{})
-	v.SetDefault("cors.allowed_methods", []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"})
+	v.SetDefault("cors.allowed_methods", []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 	v.SetDefault("cors.allowed_headers", []string{"Authorization", "Content-Type"})
 	v.SetDefault("cors.exposed_headers", []string{})
 	v.SetDefault("cors.allow_credentials", false)

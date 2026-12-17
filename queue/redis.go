@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/logger"
 )
 
 // redisQueue drives Redis Streams with consumer groups. Retry is implemented
@@ -46,7 +50,13 @@ func (redisDriver) Open(cfg config.QueueConfig, client *goredis.Client) (Queue, 
 }
 
 func (q *redisQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	if msg == nil {
+		return errors.New("queue: redis publish with nil message")
+	}
 	o := resolvePublishOptions(opts)
+	if topic == "" {
+		topic = q.stream // match Consume's default stream
+	}
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
@@ -67,20 +77,52 @@ func (q *redisQueue) xadd(ctx context.Context, topic string, msg *Message) error
 	}).Err()
 }
 
-// publishDelayed stores the message in a sorted set keyed by due time; the
-// delay pump (started in Consume) moves due messages into the stream.
+// Delayed messages are stored as a ZSET of unique tokens (score = due time)
+// plus a HASH of token -> message JSON. Publishing uses one Lua script and the
+// pump moves due entries into the stream with another atomic Lua script
+// (XADD + HDEL + ZREM), so identical payloads never collapse in the ZSET and a
+// process crash cannot lose a message between removing it from the delay set
+// and adding it to the stream.
+var delayPublishScript = goredis.NewScript(`
+redis.call('HSET', KEYS[2], ARGV[2], ARGV[3])
+redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
+return 1
+`)
+
+var delayMoveScript = goredis.NewScript(`
+local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])
+local moved = 0
+for i = 1, #due do
+    local token = due[i]
+    local payload = redis.call('HGET', KEYS[2], token)
+    if payload then
+        redis.call('XADD', KEYS[3], '*', 'data', payload)
+        moved = moved + 1
+    end
+    redis.call('HDEL', KEYS[2], token)
+    redis.call('ZREM', KEYS[1], token)
+end
+return moved
+`)
+
 func (q *redisQueue) publishDelayed(ctx context.Context, topic string, msg *Message, delay time.Duration) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("queue: marshal: %w", err)
 	}
-	return q.client.ZAdd(ctx, delayKey(topic), goredis.Z{
-		Score:  float64(time.Now().Add(delay).UnixNano()),
-		Member: data,
-	}).Err()
+	// Include a unique token so two identical delayed messages remain distinct
+	// ZSET members (ZADD would otherwise merge them and lose one).
+	score := strconv.FormatInt(time.Now().Add(delay).UnixNano(), 10)
+	token := uuid.NewString()
+	if err := delayPublishScript.Run(ctx, q.client,
+		[]string{delayKey(topic), delayPayloadKey(topic)}, score, token, string(data)).Err(); err != nil {
+		return fmt.Errorf("queue: schedule delayed: %w", err)
+	}
+	return nil
 }
 
-func delayKey(topic string) string { return topic + ":delay" }
+func delayKey(topic string) string        { return topic + ":delay" }
+func delayPayloadKey(topic string) string { return topic + ":delay:data" }
 
 func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
 	if topic == "" {
@@ -155,8 +197,26 @@ func (q *redisQueue) consumeLoop(ctx context.Context, topic, group string, idx i
 			Block:    time.Second,
 		}).Result()
 		if err != nil {
+			if errors.Is(err, goredis.Nil) {
+				// Block timeout with no new messages is the normal idle case.
+				continue
+			}
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return
+			}
+			if strings.Contains(err.Error(), "NOGROUP") {
+				// Stream/group vanished (e.g. Redis restart). Recreate it and
+				// pause briefly so a persistent failure cannot busy-spin.
+				if gerr := q.ensureGroup(ctx, topic, group); gerr != nil {
+					logger.WithContext(ctx).Warn("queue: redis recreate group failed", zap.String("topic", topic), zap.Error(gerr))
+				}
+			} else {
+				logger.WithContext(ctx).Warn("queue: redis xreadgroup failed", zap.String("topic", topic), zap.Error(err))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
 			}
 			continue
 		}
@@ -246,37 +306,25 @@ func (q *redisQueue) deadLetterRaw(ctx context.Context, topic, id string, body [
 func (q *redisQueue) delayPump(ctx context.Context, topic string) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	const batch = 100
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
-		now := float64(time.Now().UnixNano())
-		due, err := q.client.ZRangeByScore(ctx, delayKey(topic), &goredis.ZRangeBy{
-			Min: "0", Max: fmt.Sprintf("%.0f", now),
-		}).Result()
-		if err != nil || len(due) == 0 {
-			continue
-		}
-		for _, member := range due {
-			// ZREM is the atomic claim: only the pump that removed the member
-			// promotes it, so concurrent instances cannot duplicate the message.
-			removed, err := q.client.ZRem(ctx, delayKey(topic), member).Result()
-			if err != nil || removed == 0 {
-				continue
+		now := strconv.FormatInt(time.Now().UnixNano(), 10)
+		for {
+			moved, err := delayMoveScript.Run(ctx, q.client,
+				[]string{delayKey(topic), delayPayloadKey(topic), topic}, now, batch).Int64()
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.WithContext(ctx).Warn("queue: redis delay move failed", zap.Error(err))
+				}
+				break
 			}
-			var m Message
-			if err := json.Unmarshal([]byte(member), &m); err != nil {
-				q.deadLetterRaw(ctx, topic, "", []byte(member), "invalid delayed payload")
-				continue
-			}
-			if err := q.xadd(ctx, topic, &m); err != nil {
-				// Restore the delayed entry for a later attempt instead of losing it.
-				_ = q.client.ZAdd(ctx, delayKey(topic), goredis.Z{
-					Score:  float64(time.Now().Add(time.Second).UnixNano()),
-					Member: member,
-				}).Err()
+			if moved < batch {
+				break
 			}
 		}
 	}

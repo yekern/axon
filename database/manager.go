@@ -156,4 +156,3 @@ func (m *Manager) Close() error {
 	}
 	return errors.Join(errs...)
 }
-

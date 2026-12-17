@@ -3,6 +3,8 @@ package websocket
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
 
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -29,7 +31,13 @@ type Bus interface {
 type redisBus struct {
 	client  *goredis.Client
 	channel string
-	pubsub  *goredis.PubSub
+
+	mu        sync.Mutex
+	pubsub    *goredis.PubSub
+	cancel    context.CancelFunc
+	done      chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewRedisBus builds the redis pub/sub bus.
@@ -46,9 +54,22 @@ func (b *redisBus) Publish(ctx context.Context, msg Message) error {
 }
 
 func (b *redisBus) Subscribe(handler func(Message)) error {
-	b.pubsub = b.client.Subscribe(context.Background(), b.channel)
+	b.mu.Lock()
+	if b.pubsub != nil {
+		b.mu.Unlock()
+		return errors.New("websocket: bus already subscribed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ps := b.client.Subscribe(ctx, b.channel)
+	done := make(chan struct{})
+	b.pubsub = ps
+	b.cancel = cancel
+	b.done = done
+	b.mu.Unlock()
+
 	go func() {
-		for msg := range b.pubsub.Channel() {
+		defer close(done)
+		for msg := range ps.Channel() {
 			var m Message
 			if err := json.Unmarshal([]byte(msg.Payload), &m); err == nil {
 				handler(m)
@@ -58,9 +79,22 @@ func (b *redisBus) Subscribe(handler func(Message)) error {
 	return nil
 }
 
+// Close cancels the subscription, closes the PubSub, and waits for the receive
+// goroutine to exit so no background dial/receive work outlives shutdown.
 func (b *redisBus) Close() error {
-	if b.pubsub != nil {
-		return b.pubsub.Close()
-	}
-	return nil
+	b.closeOnce.Do(func() {
+		b.mu.Lock()
+		ps, cancel, done := b.pubsub, b.cancel, b.done
+		b.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if ps != nil {
+			b.closeErr = ps.Close()
+		}
+		if done != nil {
+			<-done
+		}
+	})
+	return b.closeErr
 }

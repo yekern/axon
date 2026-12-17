@@ -64,7 +64,7 @@ if err := app.Notifier().SendAsync(ctx, n); err != nil {
 ```
 
 - 异步消息由 `app.Notifier().Consume(ctx, opts...)` 消费;生成项目 `worker` 已包含该消费者(见 [worker.md](worker.md))。
-- 异步重试会跳过已成功的通道(通过消息头记录),避免单通道失败导致成功通道重复投递;具体驱动头部持久化差异见 architecture/notification.md。
+- 异步重试会跳过已成功的通道(消息头 `axon:notified` + cache 按通知 ID/通道记录,默认 24h),避免单通道失败导致成功通道重复投递;驱动头部持久化差异见 architecture/notification.md。`Notifier.SetDedupStore(cache, ttl)` 可调整去重缓存/TTL。
 - `ws` 通道通过 `websocket.Manager.SendToUser(userID, data)` 发送 JSON payload。
 
 ## 4. 示例与验证

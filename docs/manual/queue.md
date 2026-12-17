@@ -49,7 +49,7 @@ err := app.Queue().Publish(ctx, "orders", msg)
 err = app.Queue().Publish(ctx, "orders", msg, queue.WithDelay(30*time.Second))
 ```
 
-`Message` 字段:`ID`、`Topic`、`Body []byte`、`Headers map[string]string`、`Timestamp`、`Attempts`(框架维护重试计数)。
+`Message` 字段:`ID`、`Body []byte`、`Headers map[string]string`、`Timestamp`、`Attempts`(框架维护重试计数);topic 通过 `Publish(ctx, topic, msg)` / `Consume(ctx, topic, group, handler)` 参数传入。
 
 ## 3. 消费消息(业务 worker)
 
@@ -65,6 +65,7 @@ err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
 
 - `Consume` 阻塞直到 `ctx` 取消;应在信号优雅退出上下文(生成项目 `worker` 命令已处理)。
 - 每次投递尝试次数:redis 使用 XAUTOCLAIM 回收 pending,rabbitmq 使用 TTL 延迟队列+DLX,NSQ/RocketMQ 使用 broker 重投。
+- Redis 延迟消息由 ZSET(唯一 token)+payload HASH 存储,发布与到期迁移用 Lua 脚本原子完成,不会因相同载荷合并或迁移中断丢失。
 - 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
 
 ## 4. 生成项目的 Job 约定
@@ -86,16 +87,17 @@ func (j *SendMailJob) Handle(ctx context.Context, msg *queue.Message) error {
 }
 ```
 
-- 新增 job:`go run /path/to/axon make job SendMail`(生成 `internal/jobs/send_mail.go` 并 init 注册)。
+- 新增 job:`axon make job SendMail`(在生成项目根目录执行;生成 `internal/jobs/send_mail.go` 并 init 注册)。
 - 启动 `go run . worker` 会自动消费 `internal/jobs.Snapshot()` 中的每个 topic(组名 `<app>-jobs`)。
 - 业务也可以不用注册表,在自定义命令/Provider 里直接 `app.Queue().Consume(...)`。
 
 ## 5. 示例与验证
 
 ```bash
-# 1) 启动 worker(需 Redis 可用,默认 queue.driver=redis)
+# 1) 先生成示例 job(可选): axon make job SendMail
+#    启动 worker(需 Redis 可用,默认 queue.driver=redis)
 go run . worker
-# 输出:worker started: jobs=[demo send_mail]
+# 输出:worker started: jobs=[demo]（生成 SendMail 后为 [demo send_mail]）
 
 # 2) 在另一个终端发布一条 demo 消息(通过业务代码或 console 命令)
 #    例如临时在路由/命令里调用 app.Queue().Publish(ctx, "demo", &queue.Message{Body: []byte("hi")})

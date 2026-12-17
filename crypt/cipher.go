@@ -93,7 +93,21 @@ func (c *Cipher) Decrypt(cipherText string) (string, error) {
 	// The version prefix alone cannot distinguish keys across multiple key
 	// rotations (with only current+previous keys available). GCM authentication
 	// makes trying the other known key safe: only the matching key decrypts.
-	keys := [][]byte{key}
+	var lastErr error
+	for _, k := range c.candidateKeys(key) {
+		b, derr := decryptBytes(raw, k)
+		if derr == nil {
+			return string(b), nil
+		}
+		lastErr = derr
+	}
+	return "", lastErr
+}
+
+// candidateKeys returns the primary key followed by the other known keys
+// (current + previous), de-duplicated.
+func (c *Cipher) candidateKeys(primary []byte) [][]byte {
+	keys := [][]byte{primary}
 	for _, k := range [][]byte{c.key, c.previous} {
 		if len(k) == 0 {
 			continue
@@ -109,20 +123,24 @@ func (c *Cipher) Decrypt(cipherText string) (string, error) {
 			keys = append(keys, k)
 		}
 	}
-	var lastErr error
-	for _, k := range keys {
-		b, derr := decryptBytes(raw, k)
-		if derr == nil {
-			return string(b), nil
-		}
-		lastErr = derr
-	}
-	return "", lastErr
+	return keys
 }
 
-// DecryptBytes reverses EncryptBytes with the current key.
+// DecryptBytes reverses EncryptBytes, trying current and previous keys so
+// binary ciphertext produced before a key rotation still decrypts.
 func (c *Cipher) DecryptBytes(b []byte) ([]byte, error) {
-	return decryptBytes(b, c.key)
+	var lastErr error
+	for _, k := range c.candidateKeys(c.key) {
+		out, err := decryptBytes(b, k)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		return nil, errors.New("crypt: no key configured")
+	}
+	return nil, lastErr
 }
 
 // HMAC returns the base64 HMAC-SHA256 of data under the app key.
@@ -165,7 +183,9 @@ func (c *Cipher) VerifyHash(plain, hash string) bool {
 		return false
 	}
 	// Reject malformed/absurd parameters before argon2 allocates or panics.
-	if t == 0 || t > 100 || m == 0 || m > 1<<20 || p == 0 || p > 64 {
+	// Tight caps keep a corrupted/untrusted hash from forcing gigabytes of
+	// allocation or minutes of CPU work.
+	if t == 0 || t > 10 || m == 0 || m > 256*1024 || p == 0 || p > 16 {
 		return false
 	}
 	actual := argon2.IDKey([]byte(plain), salt, t, m, uint8(p), uint32(len(expected)))
@@ -175,11 +195,22 @@ func (c *Cipher) VerifyHash(plain, hash string) bool {
 // Random returns n random bytes base64url-encoded (tokens/ids). It does not
 // depend on the app key, so session/CSRF id generation can call it directly.
 func Random(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
+	b, err := randomBytes(n)
+	if err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func randomBytes(n int) ([]byte, error) {
+	if n < 0 {
+		return nil, fmt.Errorf("crypt: random length must be >= 0, got %d", n)
+	}
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // Random returns n random bytes base64url-encoded (tokens/ids).
@@ -190,8 +221,8 @@ func (c *Cipher) Random(n int) (string, error) {
 // RandomHex returns n random bytes hex-encoded (2n hex characters), used for
 // CSRF tokens and other hex identifiers.
 func RandomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
+	b, err := randomBytes(n)
+	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
@@ -199,11 +230,7 @@ func RandomHex(n int) (string, error) {
 
 // RandomBytes returns n cryptographically random bytes.
 func (c *Cipher) RandomBytes(n int) ([]byte, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return randomBytes(n)
 }
 
 // currentVersion reports the version prefix for new ciphertext: v1 until a

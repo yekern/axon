@@ -20,7 +20,7 @@ func Lang(defaultLang string) router.MiddlewareFunc {
 }
 
 func resolveLang(c *router.Context, defaultLang string) string {
-	if l := c.Query("lang"); l != "" {
+	if l := normalizeLang(c.Query("lang")); l != "" {
 		return l
 	}
 	if al := c.GetHeader("Accept-Language"); al != "" {
@@ -31,11 +31,35 @@ func resolveLang(c *router.Context, defaultLang string) string {
 	return defaultLang
 }
 
+// normalizeLang canonicalizes a user-supplied language tag to its base
+// subtag and rejects invalid/oversized input so arbitrary query strings are
+// never carried into per-translation language parsing.
+func normalizeLang(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 64 {
+		return ""
+	}
+	tag, err := language.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if base, conf := tag.Base(); conf != language.No {
+		return base.String()
+	}
+	return tag.String()
+}
+
 // parseAcceptLanguage returns the base subtag of the highest-priority language
 // in an Accept-Language header (e.g. "zh" from "zh-CN,zh;q=0.9,en;q=0.8").
 // Malformed entries are skipped individually so one bad token does not discard
 // the whole header.
 func parseAcceptLanguage(h string) string {
+	// Bound attacker-controlled header parsing; real Accept-Language values are
+	// short, while an oversized header must not turn into large allocations.
+	const maxAcceptLanguage = 2048
+	if len(h) > maxAcceptLanguage {
+		h = h[:maxAcceptLanguage]
+	}
 	type candidate struct {
 		tag language.Tag
 		q   float64

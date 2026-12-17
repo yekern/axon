@@ -5,6 +5,8 @@
 ## 快速开始
 
 ```bash
+# 需要 Redis 可连接（默认 127.0.0.1:6379）；本地框架源码开发先执行：
+# go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
 go mod tidy
 go run . migrate        # 执行 starter posts 表迁移（SQLite 默认 storage/app.db）
 go run . seed           # 运行 starter PostSeeder（写入 2 条 posts）
@@ -22,16 +24,16 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `go run . seed --only <name>` | 运行数据库填充器 |
 | `go run . token:issue <user-id> [--tenant t1] [--roles admin,user]` | 签发默认 guard 的演示 JWT（production 需 `--force`） |
 | `go run . hello [name]` | 示例业务命令（`CommandProvider` + 惰性 boot） |
-| `go run . key:generate` | 生成 `app.key` 与 `jwt.secret` |
+| `go run . key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`（只打印，不自动写文件） |
 | `axon make <kind> <Name>` | 生成业务文件，见下方 make 表 |
 
 ## 目录结构
 
-- `app/`: 组合与接线（`providers.go` 装配 Provider/Commands/Middleware，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
+- `app/`: 组合与接线（`providers.go` 汇总 `ServiceProvider` 与 Commands，`provider_*.go` 按领域装配 App/Route/Event/Cron，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
 - `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
 - `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n）；随 `go build ./...` 编译校验，不影响运行入口
 - `database/`: `factories/` 模型工厂（starter `posts`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
-- `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `make migration` 生成）
+- `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `axon make migration` 生成）
 - `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源
 - `config.toml`: 全量配置参考（默认值见 Axon 文档），`.env` 保存本机密钥
@@ -47,7 +49,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
 - Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
 - Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`；邮件/短信直发见 `examples/mail_sms.go`。
-- 测试: `go test ./...`；HTTP 测试可参考 `make test <Name>` 生成的 handler 测试与 Axon `testutil` 包。
+- 测试: `go test ./...`；HTTP 测试可参考 `axon make test <Name>` 生成的 handler 测试与 Axon `testutil` 包。
 
 ## examples/ 文件示例
 
@@ -83,17 +85,17 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `axon make event OrderPaid --fields "order_id:string amount:int"` | `internal/events/order_paid.go` | 事件结构 + `Name()` + 自动注册（队列桥可反序列化） |
 | `axon make listener OrderPaid` | `internal/listeners/order_paid.go` | `event.Handler` 骨架 + 自动注册到 `Dispatcher.On` |
 | `axon make job SendMail` | `internal/jobs/send_mail.go` | 队列 job 处理器 + 自动注册 topic（`worker` 消费） |
-| `axon make notification Welcome` | `internal/notifications/welcome.go` | `notification.Notification` 多通道通知骨架 |
+| `axon make notification OrderPaid` | `internal/notifications/order_paid.go` | `notification.Notification` 多通道通知骨架（starter 已有 `welcome.go`，避免同名） |
 | `axon make policy Post` | `internal/policies/post.go` | `auth.Policy` 资源级授权骨架 + `RegisterPolicy` |
 | `axon make task Cleanup` | `internal/tasks/cleanup.go` | cron 定时任务骨架 + 自动注册（`serve` 启动调度） |
-| `axon make provider User` | `app/provider_user.go` | `axon.Provider` 骨架，追加到 `Providers` 切片 |
+| `axon make provider User` | `app/provider_user.go` | `ServiceProvider` 骨架（实现 `Register`），加入 `app/providers.go` 的 `providerList(...)` |
 | `axon make command Sync` | `app/console/sync.go` | `CommandProvider` 骨架，追加到 `Commands` 切片 |
 | `axon make middleware Auth` | `app/middleware_auth.go` | 中间件骨架，返回 `AuthMiddleware()`，加入 `Middleware()` 切片 |
 | `axon make migration create_users` | `migrations/<ts>_create_users.sql` | goose Up/Down 迁移 |
 | `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（init 自动注册） |
 | `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（init 自动注册） |
 
-注册约定：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 使用 `init` 注册，已在生成项目自动接线；`Providers`/`Commands`/`Middleware` 是显式切片，按模板注释追加即可。
+注册约定：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 使用 `init` 注册，已在生成项目自动接线；业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
 
 ## 能力用法速查
 
@@ -103,10 +105,11 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 repo := database.NewRepository[models.User](app.DB())
 user := &models.User{Name: "alice"}
 _ = repo.Create(ctx, user)     // 雪花/自增主键与时间戳自动填充
-found, _ := repo.FirstByID(ctx, user.ID, &models.User{})
+var found models.User
+_ = repo.FirstByID(ctx, user.ID, &found)
 ```
 
-生产环境禁止 `AutoMigrate`，使用 `migrations/` + `go run . migrate`。模型字段可用 `database.Encrypted` 加密存储。
+生产环境禁止 `AutoMigrate`，使用 `migrations/` + `go run . migrate`。模型字段可用 `crypt.Encrypted` 加密存储。
 
 ### 事件（event）
 
@@ -148,7 +151,7 @@ access, refresh, err := app.JWT().Default().Sign(&support.Identity{UserID: "1", 
 
 ### 定时任务（cron）
 
-`serve` 会启动调度器；`internal/tasks` 下注册的任务（如 `make task Cleanup`）自动生效：
+`serve` 会启动调度器；`internal/tasks` 下注册的任务（如 `axon make task Cleanup`）自动生效：
 
 ```go
 // 或手动: app.Cron().Add("@every 1m", "demo", func(ctx context.Context) error { return nil }, cron.WithTimeout(time.Minute))

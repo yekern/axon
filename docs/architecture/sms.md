@@ -7,7 +7,7 @@
 
 ## 1. 需求
 
-统一 `Sender` 接口 + 驱动接口注入，内置国内三家 + `log` 驱动；自定义厂商只需实现接口并 `Register` 即可接入。
+统一 `Sender` 接口 + 驱动接口注入，内置国内三家 + `log` 驱动；自定义厂商实现 `sms.Driver` 接口并经 `bootstrap.Options.SmsDrivers` 注入。
 
 ## 2. 设计
 
@@ -47,7 +47,7 @@ func New(cfg *config.SmsConfig, drivers ...Driver) (Sender, error) // 按 [sms] 
 | `huawei` | 华为云短信 | `github.com/huaweicloud/huaweicloud-sdk-go-v3/services/smsapi/v1`（注：`services/sms` 是 Server Migration Service，非短信） |
 | `log` | 本地开发 | 不真发，短信内容写统一日志（生产环境 `app.env=production` 拒绝启动） |
 
-- **签名/模板归一**：三家字段（阿里 sign+templateCode、腾讯 sdkAppId+templateId+signName、华为 signId+sender+templateId）统一收敛到 `SendRequest`，驱动内部映射；默认签名可配 `[sms] default_sign` 或各厂商段。
+- **签名/模板归一**：三家字段（阿里 sign+templateCode、腾讯 sdkAppId+templateId+signName、华为 signId+sender+templateId）统一收敛到 `SendRequest`，驱动内部映射；签名优先级 `SendRequest.Sign` → `sms.default_sign` → 厂商段 `sign_name`（华为使用 `sign_id`/`sender` 时由驱动按模板参数处理）。
 - **参数归一**：`Params`（顺序）与 `ParamsMap`（键值）二选一，驱动按厂商要求转成对应模板变量格式。
 - **回执**：发送结果回执（成功/失败明细）由各厂商 HTTP 回调推送，不在 `Send` 内；框架可另提供回调签名校验工具（可选，后续）。
 
@@ -103,7 +103,7 @@ sign_name = "某某"
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-16 | 短信 | 自有 `Sender` 接口 + 驱动接口注入：阿里云 / 腾讯云 / 华为云 / log，自定义厂商 `Register` 接入 |
+| Q-16 | 短信 | 自有 `Sender` 接口 + 驱动接口注入：阿里云 / 腾讯云 / 华为云 / log，自定义厂商经 `Options.SmsDrivers` 接入 |
 
 ## 5. 任务
 

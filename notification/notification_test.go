@@ -8,7 +8,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/yekern/axon/cache"
+	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/sms"
@@ -292,6 +295,64 @@ func TestFailIsolate(t *testing.T) {
 	err = n3.Send(ctx, &testNotification{channels: []string{"bogus", "mail"}, mailMsg: &mail.Message{To: []string{"x"}, Text: "T"}})
 	if err == nil || !strings.Contains(err.Error(), "unsupported channel") || ml3.count() != 1 {
 		t.Fatalf("unsupported channel err=%v mail=%d", err, ml3.count())
+	}
+}
+
+func TestHandleDedupWithoutPersistedHeaders(t *testing.T) {
+	ctx := context.Background()
+	ml := &stubMailer{err: errors.New("mail down")}
+	sm := &stubSMS{}
+	q := &stubQueue{}
+	dedup, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	n := &Notifier{mailer: ml, sms: sm, queue: q}
+	n.SetDedupStore(dedup, time.Hour)
+
+	ntf := &testNotification{
+		channels: []string{"mail", "sms"},
+		mailMsg:  &mail.Message{To: []string{"a@example.com"}, Subject: "S", Text: "T"},
+		smsReq:   &sms.SendRequest{Phones: []string{"1"}, TemplateID: "T1"},
+	}
+	if err := n.SendAsync(ctx, ntf); err != nil {
+		t.Fatalf("SendAsync: %v", err)
+	}
+	if q.msg == nil || q.msg.ID == "" {
+		t.Fatal("SendAsync must assign a stable message ID")
+	}
+	body := append([]byte(nil), q.msg.Body...)
+
+	// First attempt: mail fails, sms succeeds (recorded in cache).
+	if err := n.Handle(ctx, &queue.Message{ID: q.msg.ID, Body: body, Headers: map[string]string{"type": "notification"}}); err == nil {
+		t.Fatal("first attempt should return the mail error")
+	}
+	if sm.count() != 1 || ml.count() != 1 {
+		t.Fatalf("first attempt calls mail=%d sms=%d", ml.count(), sm.count())
+	}
+
+	// Redelivery from a driver that loses updated headers (NSQ/RocketMQ):
+	// freshly decoded message has no axon:notified header and even no ID;
+	// the body ID + cache marker must skip the already-delivered sms channel.
+	ml.mu.Lock()
+	ml.err = nil
+	ml.mu.Unlock()
+	if err := n.Handle(ctx, &queue.Message{Body: body, Headers: nil}); err != nil {
+		t.Fatalf("second attempt: %v", err)
+	}
+	if sm.count() != 1 {
+		t.Fatalf("sms delivered again on retry: calls=%d", sm.count())
+	}
+	if ml.count() != 2 {
+		t.Fatalf("mail not retried after failure: calls=%d", ml.count())
+	}
+
+	// A third redelivery must be a no-op for both channels.
+	if err := n.Handle(ctx, &queue.Message{Body: body, Headers: nil}); err != nil {
+		t.Fatalf("third attempt: %v", err)
+	}
+	if sm.count() != 1 || ml.count() != 2 {
+		t.Fatalf("already delivered notification resent: mail=%d sms=%d", ml.count(), sm.count())
 	}
 }
 

@@ -13,11 +13,24 @@ import (
 // AuthRequired returns middleware that requires a valid access token from the
 // named guard ("" → default). On success the identity is injected into the
 // request KV (c.Identity() reads it); on failure it responds 401 and aborts.
-func AuthRequired(guards *auth.GuardRegistry, guard string) router.MiddlewareFunc {
+//
+// An optional onFailure callback runs before the 401 response; when it returns
+// false (e.g. RateLimiter.Check denied the request with 429) the failure
+// response already written is kept and the middleware stops. This closes the
+// user/ip+user rate-limit gap on protected routes without double-counting
+// authenticated requests.
+func AuthRequired(guards *auth.GuardRegistry, guard string, onFailure ...func(*router.Context) bool) router.MiddlewareFunc {
 	m := guards.Get(guard)
+	var failCheck func(*router.Context) bool
+	if len(onFailure) > 0 {
+		failCheck = onFailure[0]
+	}
 	return func(c *router.Context) {
 		id, err := m.Parse(bearer(c.Request))
 		if err != nil {
+			if failCheck != nil && !failCheck(c) {
+				return
+			}
 			c.Fail(http.ErrUnauthorized)
 			c.Abort()
 			return

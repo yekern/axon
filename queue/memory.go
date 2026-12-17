@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -24,6 +25,9 @@ func newMemoryQueue(retryMax int) *memoryQueue {
 }
 
 func (m *memoryQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	if msg == nil {
+		return errors.New("queue: memory publish with nil message")
+	}
 	o := resolvePublishOptions(opts)
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
@@ -78,33 +82,48 @@ func (m *memoryQueue) Consume(ctx context.Context, topic, group string, handler 
 	m.mu.Unlock()
 	defer m.unsubscribe(topic, ch)
 
+	var wg sync.WaitGroup
 	for i := 0; i < o.Concurrency; i++ {
-		go m.consumeLoop(ctx, topic, ch, handler)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.consumeLoop(ctx, topic, ch, handler)
+		}()
 	}
 
 	<-ctx.Done()
+	wg.Wait()
 	return ctx.Err()
 }
 
 func (m *memoryQueue) consumeLoop(ctx context.Context, topic string, ch chan *Message, handler Handler) {
+	// Retries are kept in a local pending queue instead of being re-sent to the
+	// bounded channel, where a full buffer would silently drop them.
+	var pending []*Message
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case msg := <-ch:
-			outcome, _ := Process(ctx, msg, handler, m.retryMax)
-			switch outcome {
-			case Ack:
-				// delivered once
-			case Retry:
-				msg.Attempts++
-				select {
-				case ch <- cloneMessage(msg):
-				default:
-				}
-			case DeadLetter:
-				m.deliver(topic+".dlq", msg)
+		var msg *Message
+		if len(pending) > 0 {
+			msg = pending[0]
+			pending = pending[1:]
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case msg = <-ch:
 			}
+		}
+		if msg == nil {
+			continue
+		}
+		outcome, _ := Process(ctx, msg, handler, m.retryMax)
+		switch outcome {
+		case Ack:
+			// delivered once
+		case Retry:
+			msg.Attempts++
+			pending = append(pending, cloneMessage(msg))
+		case DeadLetter:
+			m.deliver(topic+".dlq", msg)
 		}
 	}
 }

@@ -63,21 +63,23 @@ v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
 l := lock.New(app.Cache(), "order:42:pay", 30*time.Second)
 
 // 方式一:Do 自动续期 + defer Release(含 panic 恢复路径仍释放)
-err := l.Do(ctx, func(ctx context.Context) error {
-    // 临界区;上下文 ctx 可传给下游 DB/HTTP
+err := l.Do(ctx, func() error {
+    // 临界区;沿用外层 ctx 传给下游 DB/HTTP
     return processOrder(ctx, 42)
 })
 if errors.Is(err, lock.ErrNotAcquired) {
     // 其他实例/协程持有锁
 }
 
-// 方式二:手动 Acquire/Renew/Release
-if err := l.Acquire(ctx); err != nil { return err }
+// 方式二:手动 Acquire/Renew/Release(都返回 (bool, error);false=未抢到/所有权已丢失)
+ok, err := l.Acquire(ctx)
+if err != nil || !ok { return err }
 defer l.Release(ctx)
-if err := l.Renew(ctx); err != nil { return err } // 长任务手动续期
+if ok, err := l.Renew(ctx); err != nil || !ok { return err } // 长任务手动续期
 ```
 
-- 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 不会误删或误续(返回 lost ownership 错误)。
+- 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 返回 `(false, nil)` 而不会误删或误续;`Do` 会把释放时的 `false` 转为 `lock.ErrLost`。
+- 锁 key 在 cache 键空间内带 `axon:lock:` 前缀命名空间,不会与普通业务缓存键冲突。
 - 没有 `AtomicLockStore` 的后端(不应出现于内置实现)或非法参数会直接返回错误。
 - 不要用小 TTL + 不续期;长任务使用 `Do` 或手动 `Renew`。
 

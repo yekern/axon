@@ -166,6 +166,9 @@ func (q *databaseQueue) Consume(ctx context.Context, topic, _ string, handler Ha
 	if err := q.checkTable(); err != nil {
 		return err
 	}
+	if handler == nil {
+		return errors.New("queue: database consumer handler is nil")
+	}
 	o := resolveConsumeOptions(opts)
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
@@ -173,68 +176,108 @@ func (q *databaseQueue) Consume(ctx context.Context, topic, _ string, handler Ha
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	errc := make(chan error, o.Concurrency)
+	// One poller claims work and hands rows to a bounded worker pool. Polling
+	// from every worker goroutine multiplied idle DB queries by concurrency
+	// (N queries per poll interval); now idle load is one query per interval
+	// regardless of concurrency, and the semaphore bounds claimed-but-unstarted
+	// work so leases are renewed as soon as a worker picks a job up.
+	jobs := make(chan *queueJob)
+	sem := make(chan struct{}, o.Concurrency)
+	var (
+		errOnce  sync.Once
+		firstErr error
+	)
+	fail := func(err error) {
+		if err == nil {
+			return
+		}
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
 	var wg sync.WaitGroup
-	for i := 0; i < o.Concurrency; i++ {
+	for range o.Concurrency {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := q.consumeLoop(ctx, topic, handler); err != nil {
-				select {
-				case errc <- err:
-				default:
-				}
-				cancel()
-			}
+			q.worker(ctx, topic, jobs, sem, handler, fail)
 		}()
 	}
+	pollerDone := make(chan struct{})
+	go func() {
+		defer close(pollerDone)
+		defer close(jobs)
+		q.pollLoop(ctx, topic, jobs, sem, fail)
+	}()
+
 	<-ctx.Done()
+	<-pollerDone
 	wg.Wait()
-	select {
-	case err := <-errc:
-		return err
-	default:
-		return ctx.Err()
+	if firstErr != nil {
+		return firstErr
 	}
+	return ctx.Err()
 }
 
-func (q *databaseQueue) consumeLoop(ctx context.Context, topic string, handler Handler) error {
+func (q *databaseQueue) pollLoop(ctx context.Context, topic string, jobs chan<- *queueJob, sem chan struct{}, fail func(error)) {
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
 		}
-		processed, err := q.pollOnce(ctx, topic, handler)
+		job, ok, err := q.claim(ctx, topic)
 		if err != nil {
-			return err
+			<-sem
+			fail(err)
+			return
 		}
-		if processed {
+		if !ok {
+			<-sem
+			timer := time.NewTimer(q.poll)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			continue
 		}
-		timer := time.NewTimer(q.poll)
 		select {
+		case jobs <- job:
 		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+			<-sem
+			return
 		}
 	}
 }
 
-func (q *databaseQueue) pollOnce(ctx context.Context, topic string, handler Handler) (bool, error) {
-	job, ok, err := q.claim(ctx, topic)
-	if err != nil || !ok {
-		return false, err
+func (q *databaseQueue) worker(ctx context.Context, topic string, jobs <-chan *queueJob, sem chan struct{}, handler Handler, fail func(error)) {
+	for {
+		select {
+		case job, ok := <-jobs:
+			if !ok {
+				return
+			}
+			if err := q.processClaimed(ctx, topic, job, handler); err != nil {
+				fail(err)
+			}
+			<-sem
+		case <-ctx.Done():
+			return
+		}
 	}
+}
+
+func (q *databaseQueue) processClaimed(ctx context.Context, topic string, job *queueJob, handler Handler) error {
 	var msg Message
 	if err := json.Unmarshal(job.Payload, &msg); err != nil {
 		// Poisoned payload: move it to the DLQ instead of failing every poll and
 		// wedging the whole topic.
-		if derr := q.deadLetterPoison(ctx, job, topic); derr != nil {
-			return false, derr
-		}
-		return true, nil
+		return q.deadLetterPoison(ctx, job, topic)
 	}
-
 	token := ""
 	if job.LockedBy != nil {
 		token = *job.LockedBy
@@ -245,11 +288,7 @@ func (q *databaseQueue) pollOnce(ctx context.Context, topic string, handler Hand
 	outcome, _ := Process(ctx, &msg, handler, q.retryMax)
 	close(stopRenew)
 	<-renewDone
-
-	if err := q.finish(ctx, job.ID, token, topic, &msg, outcome); err != nil {
-		return false, err
-	}
-	return true, nil
+	return q.finish(ctx, job.ID, token, topic, &msg, outcome)
 }
 
 // deadLetterPoison moves an undecodable row to <topic>.dlq atomically.

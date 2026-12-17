@@ -1,0 +1,16 @@
+package app
+
+import (
+	appseeders "{{.Module}}/database/seeders"
+
+	"github.com/yekern/axon"
+)
+
+// AppServiceProvider wires application-level helpers (starter seeder DB).
+type AppServiceProvider struct{}
+
+// Register injects the default DB handle into the starter seeder.
+func (AppServiceProvider) Register(app *axon.Application) error {
+	appseeders.DB = app.DB()
+	return nil
+}

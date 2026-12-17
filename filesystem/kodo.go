@@ -22,6 +22,7 @@ type kodoStorage struct {
 	mac      *auth.Credentials
 	manager  *storage.BucketManager
 	uploader *storage.FormUploader
+	client   *http.Client
 	bucket   string
 	domain   string
 }
@@ -42,6 +43,7 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 		mac:      mac,
 		manager:  storage.NewBucketManager(mac, cfg),
 		uploader: storage.NewFormUploader(cfg),
+		client:   newCloudHTTPClient(),
 		bucket:   d.Bucket,
 		domain:   normalizeDomain(d.Domain),
 	}, nil
@@ -76,7 +78,7 @@ func (k *kodoStorage) Get(ctx context.Context, key string) (io.ReadCloser, error
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := k.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +187,7 @@ func (k *kodoStorage) UploadURL(context.Context, string, time.Duration) (string,
 // normalizeDomain strips any scheme and trailing slash so URL/Get/SignedURL
 // prepend https:// exactly once (Kodo's MakePrivateURL wants a bare domain).
 func normalizeDomain(domain string) string {
+	domain = strings.TrimSpace(domain)
 	domain = strings.TrimSuffix(domain, "/")
 	domain = strings.TrimPrefix(domain, "https://")
 	domain = strings.TrimPrefix(domain, "http://")

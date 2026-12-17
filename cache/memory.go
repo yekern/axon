@@ -20,13 +20,22 @@ type memoryItem struct {
 // memoryCache is the in-memory backend: a mutex-guarded map with per-key TTL
 // and lazy expiry. GetAndDelete is atomic under the same lock.
 type memoryCache struct {
-	mu    sync.Mutex
-	items map[string]memoryItem
-	ttl   time.Duration
+	mu         sync.Mutex
+	items      map[string]memoryItem
+	ttl        time.Duration
+	sweepEvery time.Duration
+	lastSweep  time.Time
 }
 
 func newMemoryCache(ttl time.Duration) *memoryCache {
-	return &memoryCache{items: make(map[string]memoryItem), ttl: ttl}
+	sweepEvery := ttl / 4
+	if sweepEvery < time.Second {
+		sweepEvery = time.Second
+	}
+	if sweepEvery > time.Minute {
+		sweepEvery = time.Minute
+	}
+	return &memoryCache{items: make(map[string]memoryItem), ttl: ttl, sweepEvery: sweepEvery}
 }
 
 // memoryDriver registers the in-memory backend.
@@ -65,15 +74,19 @@ func (c *memoryCache) Set(_ context.Context, key string, value any, ttl time.Dur
 	if ttl > 0 {
 		expire = time.Now().Add(ttl)
 	}
+	now := time.Now()
 	c.mu.Lock()
 	c.items[key] = memoryItem{value: value, expire: expire}
-	if len(c.items) > sweepThreshold {
-		now := time.Now()
+	// Amortize the full-map sweep by time (not just write count): once the map
+	// is large, scanning every 256 writes is still O(n) per 256 writes and can
+	// dominate under a large working set.
+	if len(c.items) > sweepThreshold && (c.lastSweep.IsZero() || now.Sub(c.lastSweep) >= c.sweepEvery) {
 		for k, it := range c.items {
 			if !it.expire.IsZero() && now.After(it.expire) {
 				delete(c.items, k)
 			}
 		}
+		c.lastSweep = now
 	}
 	c.mu.Unlock()
 	return nil

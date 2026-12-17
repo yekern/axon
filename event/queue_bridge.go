@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"time"
 
+	"go.uber.org/zap"
+
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/queue"
 )
 
@@ -22,7 +25,8 @@ type envelope struct {
 // consuming side (Consume) deserializes by `type` and re-emits locally.
 // Message.ID is a hash of the body, usable as a dedup key by consumers.
 func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
-	if d.q == nil {
+	q, topic := d.queueBridge()
+	if q == nil {
 		return errors.New("event: queue bridge not configured (WithQueue)")
 	}
 	payload, err := json.Marshal(e)
@@ -33,7 +37,7 @@ func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
 	if err != nil {
 		return fmt.Errorf("event: marshal envelope: %w", err)
 	}
-	return d.q.Publish(ctx, d.topic, &queue.Message{
+	return q.Publish(ctx, topic, &queue.Message{
 		ID:        messageID(body),
 		Body:      body,
 		Timestamp: time.Now(),
@@ -44,16 +48,19 @@ func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
 // its `type` and re-emitted locally. An unknown type returns an error, so the
 // queue's retry/dead-letter policy routes it to <topic>.dlq — not dropped.
 func (d *Dispatcher) Consume(ctx context.Context, group string, opts ...queue.ConsumeOption) error {
-	if d.q == nil {
+	q, topic := d.queueBridge()
+	if q == nil {
 		return errors.New("event: queue bridge not configured (WithQueue)")
 	}
-	return d.q.Consume(ctx, d.topic, group, func(ctx context.Context, msg *queue.Message) error {
+	return q.Consume(ctx, topic, group, func(ctx context.Context, msg *queue.Message) error {
 		var env envelope
 		if err := json.Unmarshal(msg.Body, &env); err != nil {
+			logger.WithContext(ctx).Error("event: decode envelope failed", zap.Error(err))
 			return fmt.Errorf("event: decode envelope: %w", err)
 		}
 		ctor, ok := d.lookup(env.Type)
 		if !ok {
+			logger.WithContext(ctx).Error("event: unknown type", zap.String("type", env.Type))
 			return fmt.Errorf("event: unknown type %q", env.Type)
 		}
 		e := ctor()

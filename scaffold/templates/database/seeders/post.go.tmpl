@@ -11,7 +11,7 @@ import (
 	"{{.Module}}/internal/models"
 )
 
-// DB is injected by app/providers.go (databaseProvider) before seed runs.
+// DB is injected by app/provider_app.go (AppServiceProvider) before seed runs.
 var DB *gorm.DB
 
 // PostSeeder seeds starter posts using the registered "posts" factory.

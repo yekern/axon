@@ -43,7 +43,9 @@ func TestGenerate(t *testing.T) {
 
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
-		"app/providers.go", "app/middleware.go", "app/configure.go",
+		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
+		"app/provider_events.go", "app/provider_cron.go",
+		"app/middleware.go", "app/configure.go",
 		"app/console/hello.go", "app/console/token.go", "app/console/worker.go",
 		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go", "app/routes/ws.go",
 		"internal/handlers/home.go", "internal/handlers/ping.go", "internal/handlers/auth.go",
@@ -85,10 +87,26 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), `"example.com/demo/app"`) {
 		t.Errorf("main.go missing module import: %s", b)
 	}
-	// app/providers.go links factories/seeders and wires the route package.
-	b, _ = os.ReadFile(filepath.Join(dir, "app/providers.go"))
-	providers := string(b)
+	// Service providers are split by concern and aggregated in app/providers.go.
+	var providers strings.Builder
+	for _, p := range []string{
+		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
+		"app/provider_events.go", "app/provider_cron.go",
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		providers.Write(b)
+	}
+	providerSrc := providers.String()
 	for _, want := range []string{
+		`type ServiceProvider interface`,
+		`AppServiceProvider{}`,
+		`RouteServiceProvider{}`,
+		`EventServiceProvider{}`,
+		`CronServiceProvider{}`,
+		`providerList(`,
 		`appconsole "example.com/demo/app/console"`,
 		`appconsole.NewHello()`,
 		`appconsole.NewToken()`,
@@ -106,8 +124,8 @@ func TestGenerate(t *testing.T) {
 		`applisteners.Bind(d)`,
 		`apptasks.Apply(app.Cron())`,
 	} {
-		if !strings.Contains(providers, want) {
-			t.Errorf("app/providers.go missing %q:\n%s", want, providers)
+		if !strings.Contains(providerSrc, want) {
+			t.Errorf("app providers missing %q:\n%s", want, providerSrc)
 		}
 	}
 

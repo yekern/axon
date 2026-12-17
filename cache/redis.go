@@ -61,6 +61,8 @@ func (c *redisCache) Get(ctx context.Context, key string) (any, bool) {
 	}
 	v, err := decode(b)
 	if err != nil {
+		// Drop undecodable payloads so Has stays consistent with Get.
+		_ = c.client.Del(ctx, c.key(key)).Err()
 		return nil, false
 	}
 	return v, true

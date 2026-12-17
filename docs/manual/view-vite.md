@@ -14,12 +14,12 @@ dir = "./views"            # 模板目录(html/template 文件)
 [vite]
 enabled = false            # 可选;默认关闭
 public_dir = "./public"
-build_dir = "./public/build"
-hot_file = "./public/hot"
+build_dir = "build"          # 相对 public_dir → public/build
+hot_file = "hot"             # 相对 public_dir → public/hot
 ```
 
 - 视图目录不存在/无模板时,启动行为按 view 文档:生成项目已带 `views/home.html`/`prefs.html` 保证可启动;若业务不需要视图可保留或调整 `view.dir`。
-- Vite 默认关闭;开启时 `hot_file` 存在视为 dev(输出 `@vite/client` + 源入口),否则读 `build/manifest.json` 做 prod 资源解析。
+- Vite 默认关闭;开启时 `hot_file` 存在视为 dev(输出 `@vite/client` + 源入口),否则读 `<public_dir>/<build_dir>/.vite/manifest.json` 做 prod 资源解析。
 
 ## 2. 渲染页面
 

@@ -9,20 +9,22 @@
 
 框架中间件由 **bootstrap（组合根）** 按固定顺序 `r.Use(...)` 装配（`Router` 只提供 `Use/Group`，不 import middleware；见 [core-architecture.md](core-architecture.md) §0/§4.3）。顺序如下，业务中间件插在「用户全局」之后：
 
+0. `MethodOverride`（预路由：在 gin 路由匹配与全部全局中间件之前改写 `_method`；读体受 `server.max_body_bytes` 限制）
 1. `AccessLog`（最外层访问日志，带 request-id；在 Recovery 之外以便 panic 被恢复后仍记录到最终 5xx 状态）
 2. `Recovery`（捕获一切 panic）
 3. `request-id`（注入 context，供日志关联；`tracing.enabled=true` 时其后紧跟 `Tracing` span 中间件）
 4. `CORS`
 5. `body_limit`（`server.max_body_bytes` 413，请求体解析前）
 6. `i18n` 语言解析（`?lang=` → `Accept-Language` → 默认；用户偏好由业务在鉴权后 `c.SetLang()` 覆盖）
-7. `Session`（早于 CSRF）
-8. `CSRF`（依赖 Session）
-9. `MethodOverride`（`_method` 表单方法伪装，CSRF 之后、路由匹配之前）
+7. `RateLimit`（ip 维度：在 Session/CSRF 与业务全局中间件之前；user/ip+user 维度在 post-auth 槽位）
+8. `Session`（早于 CSRF；响应首次写出前同步 cookie）
+9. `CSRF`（依赖 Session）
 10. 用户全局中间件（`Router.Use`）
 11. 组中间件（`Group`）
 12. 路由级中间件（`Route.Middleware`）
 13. 鉴权 + 权限（Router 按 `Route.Auth/Permissions` 自动插入）
-14. 处理器
+14. `RateLimit`（user/ip+user post-auth 槽位）
+15. 处理器
 
 ```go
 func (r *Router) Use(mws ...MiddlewareFunc)                       // 全局
@@ -59,7 +61,9 @@ type RateLimitConfig struct {
 ```
 
 - 算法：首版固定窗口（`INCR`+`EXPIRE`，redis 用 Lua 保证原子）；key 维度 ip（默认）/user/ip+user。
-- 超限返回 `ErrRateLimit`（429）+ `Retry-After`；`TrustProxy` 决定是否用 `X-Forwarded-For`（反代后需开，否则限的是代理 IP）。
+- 超限返回 `ErrRateLimit`（429）+ `Retry-After`。ip 维度在 Session/CSRF 之前运行，被 CSRF/鉴权拒绝的匿名请求同样计入桶且限流请求不创建 session。
+- `TrustProxy=true` 时使用 Gin 的 `ClientIP()`（由 `server.trusted_proxies` 决定信任哪些反代，按 XFF 从右到左取真实客户端）；`false` 时仅用 TCP RemoteAddr。
+- user/ip+user 维度在鉴权之后按身份计数；受保护路由鉴权失败时，同一 limiter 在返回 401 前以 IP 回退桶计数（`middleware.AuthRequired(..., limiter.Check)`），连续失败会返回 429 + `Retry-After`。已通过鉴权的请求只计入 user 桶，不重复计入 IP 桶。
 - 与 [captcha.md](captcha.md)「防刷」联用：验证码路由单独配更严窗口。
 
 ## 4. 表单方法伪装（MethodOverride）

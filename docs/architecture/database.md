@@ -91,7 +91,7 @@ func (r *Repository[T]) Update(ctx context.Context, v *T) error
 func (r *Repository[T]) Delete(ctx context.Context, v *T) error          // 软删除
 func (r *Repository[T]) Restore(ctx context.Context, id any) error       // 恢复软删
 func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error   // 硬删除
-func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], error)
+func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], error) // Where/Like 列名、Order 项、Preload 关联名均按标识符校验，拒绝原始 SQL 片段
 func (r *Repository[T]) Transaction(ctx context.Context, fn func(ctx context.Context) error) error
 func (r *Repository[T]) DB() *gorm.DB   // 逃逸口：复杂查询回退裸 gorm
 
@@ -132,11 +132,11 @@ func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *
 
 ## 4. 迁移
 
-- **SQL 迁移（goose）**：`migrations/` 目录使用 [pressly/goose](https://github.com/pressly/goose) v3  Provider，**单文件同时包含 Up/Down**：文件命名 `<数字版本>_<name>.sql`，内容用 `-- +goose Up` / `-- +goose Down` 标注；版本记录在 `goose_db_version`。支持 goose 的 Go 迁移（`goose.AddMigration` 注册到全局 registry 后自动合并）与 `-- +goose StatementBegin/End`。`Migrator` 开启 `WithAllowOutofOrder(true)`。`migrate --connection <name>` 指定目标连接（默认 `database.default`）。
-- **命令**：`axon migrate`（应用 pending）、`axon migrate:status`（列出 migration / ran|pending / applied_at）、`axon migrate:fresh`（drop 所有 table/view 后从零重跑）、`axon migrate:rollback`（执行最新一条迁移的 goose Down）。生产环境 `migrate` / `migrate:fresh` / `migrate:rollback` 必须显式 `--force`，否则拒绝执行。
+- **SQL 迁移（goose）**：`migrations/` 目录使用 [pressly/goose](https://github.com/pressly/goose) v3  Provider，**单文件同时包含 Up/Down**：文件命名 `<数字版本>_<name>.sql`，内容用 `-- +goose Up` / `-- +goose Down` 标注；版本记录在 `goose_db_version`。支持 goose 的 Go 迁移（`goose.AddMigration` 注册到全局 registry 后自动合并）与 `-- +goose StatementBegin/End`。`Migrator` 开启 `WithAllowOutofOrder(true)`。`go run . migrate --connection <name>` 指定目标连接（默认 `database.default`）。
+- **命令**（在生成项目根目录）: `go run . migrate`（应用 pending）、`go run . migrate:status`（列出 migration / ran|pending / applied_at）、`go run . migrate:fresh`（drop 所有 table/view 后从零重跑）、`go run . migrate:rollback`（执行最新一条迁移的 goose Down）。生产环境 `migrate` / `migrate:fresh` / `migrate:rollback` 必须显式 `--force`，否则拒绝执行。
 - **事务与 NO TRANSACTION**：goose 默认每条 SQL 迁移在事务中执行；文件顶部加 `-- +goose NO TRANSACTION` 可关闭事务（用于 `CREATE INDEX CONCURRENTLY` 等不可事务语句）。goose 内部负责 SQL 解析（`-- +goose Up/Down`、StatementBegin/End），axon 不再自维护 SQL 拆分器与 `.up.sql/.down.sql` 双文件。
 - **并发安全**：Postgres/MySQL 交由 goose Provider 的锁机制：Postgres 使用 `lock.NewPostgresSessionLocker`（session advisory lock），MySQL 使用 `lock.NewMySQLTableLocker`（表 lease + heartbeat，要求连接池 `max_open_conns != 1`）。**SQLite 未启用 goose 跨进程锁**：并发运行多个 migrate 进程操作同一 SQLite 文件不受支持，需外部串行化（或改用 Postgres/MySQL）；单进程迁移依赖 goose 的事务与 SQLite 文件锁。
-- **框架表**：database queue/cache 驱动的队列/缓存表由 `axon migrate` 在文件迁移后按配置表名幂等建立（开发环境驱动打开时自动建表；生产不自动建表，未迁移时写入报错提示运行 `axon migrate`）。
+- **框架表**：database queue/cache 驱动的队列/缓存表由 `go run . migrate` 在文件迁移后按配置表名幂等建立（开发环境驱动打开时自动建表；生产不自动建表，未迁移时写入报错提示运行 `go run . migrate`）。
 - **AutoMigrate 仅开发环境**：`app.env != production` 时可用 gorm `AutoMigrate` 快速建表；生产禁用——启动期校验拒绝 AutoMigrate，只允许迁移。
 - **与 laravel-go-framework / goose 的关系**：参考 laravel-go 的迁移命令面（status/fresh/生产 `--force`/迁移锁）；具体迁移执行引擎采用成熟第三方库 goose（单文件 Up/Down、支持 Go 迁移），不再自研 SQL 拆分与 schema builder；表结构继续通过 SQL 或 goose Go migration 中的 GORM/原生 SQL 表达，保持 axon「GORM 二次封装、不重写 DSL」的定位。
 
@@ -149,6 +149,6 @@ func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *
 
 ## 6. 任务
 
-- T3 gorm / redis / gocache Provider（连接池、单例、预热、命名策略）
+- T3 gorm / redis / cache Provider（连接池、单例、预热、命名策略）
 - T30 多数据源 Manager（default + connections.*，懒实例化、Boot 校验、DB(name)/Database()）
 - T29 gorm 二次封装：`Model` 基类（雪花 ID + 软删）+ 泛型 `Repository` + `Query/ListResult` + ID 策略可配；验收 `go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTransaction|TestSnowflake'`

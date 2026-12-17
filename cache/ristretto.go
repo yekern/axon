@@ -29,13 +29,28 @@ type ristrettoCache struct {
 func newRistrettoCache(ttl time.Duration) (*ristrettoCache, error) {
 	r, err := ristretto.NewCache(&ristretto.Config{
 		NumCounters: 1e7,
-		MaxCost:     1 << 30,
+		MaxCost:     1 << 30, // byte budget; writes use an approximate value size as cost
 		BufferItems: 64,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &ristrettoCache{client: r, keys: make(map[string]time.Time), ttl: ttl}, nil
+}
+
+// valueCost estimates a cached value's memory footprint in bytes so MaxCost
+// behaves as a byte budget (a constant cost of 1 would allow ~1e9 items).
+func valueCost(v any) int64 {
+	switch x := v.(type) {
+	case nil:
+		return 1
+	case string:
+		return int64(len(x)) + 16
+	case []byte:
+		return int64(len(x)) + 16
+	default:
+		return 64
+	}
 }
 
 // ristrettoDriver registers the ristretto backend.
@@ -82,12 +97,10 @@ func (c *ristrettoCache) pruneLocked(now time.Time) {
 }
 
 func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
-	if ttl == 0 {
-		ttl = c.ttl
-	}
+	ttl = c.normalizeTTL(ttl)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.client.SetWithTTL(key, value, 1, ttl) {
+	if !c.client.SetWithTTL(key, value, valueCost(value), ttl) {
 		return fmt.Errorf("cache: ristretto rejected set for %q", key)
 	}
 	c.client.Wait()
@@ -139,7 +152,7 @@ func (c *ristrettoCache) normalizeTTL(ttl time.Duration) time.Duration {
 // admission policy can silently drop a new key even when SetWithTTL returns
 // true, so a lock must not report success without checking.
 func (c *ristrettoCache) setStringChecked(key, value string, ttl time.Duration) error {
-	if !c.client.SetWithTTL(key, value, 1, ttl) {
+	if !c.client.SetWithTTL(key, value, valueCost(value), ttl) {
 		return fmt.Errorf("cache: ristretto rejected set for %q", key)
 	}
 	c.client.Wait()

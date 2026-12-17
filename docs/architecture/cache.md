@@ -1,4 +1,4 @@
-# 缓存（gocache 封装）
+# 缓存（cache 抽象与多后端）
 
 > 状态：已确认｜日期：2026-12-16
 > 关联代码：`cache/`
@@ -11,7 +11,7 @@
 
 ## 2. 设计
 
-选型 `github.com/eko/gocache/v3`，封装为 `cache.CacheInterface`，后端驱动：`memory` / `redis`（复用 go-redis）/ `ristretto` / `database`（复用框架 GORM 连接）。
+自研轻量 `cache.CacheInterface`（不引入外部缓存门面库），内置后端驱动：`memory` / `redis`（复用 go-redis）/ `ristretto` / `database`（复用框架 GORM 连接），并支持 `Options.CacheDrivers` 注入自定义驱动。
 
 ```go
 // cache/cache.go
@@ -28,8 +28,8 @@ type CacheInterface interface {
 - `GetAndDelete` 提供原子「取出即删」原语，供验证码 `Verify`（[captcha.md](captcha.md)）、一次性 token 等场景防并发重复使用。
 - 内置后端均实现 `AtomicLockStore`（`SetNX` / `CompareAndDelete` / `CompareAndRenew`）：redis 用 SET NX/Lua，memory/ristretto 互斥锁（单实例），**database 用 SQL upsert/条件 UPDATE**（多实例可用）。redis/database 额外实现 `cache.DistributedLockStore` 密封标记，cron 启动时按**实际装配的缓存后端**校验（生产使用 memory/ristretto 或未知自定义驱动且启用锁则报错，非生产告警），不信任配置字符串或覆盖驱动名。
 - **database 后端**：值用 gob 编码（与 redis 一致，`init` 预注册常用动态类型），存 `cache_entries` 表（`cache_key` 主键、`payload`、`expires_at` 索引）；`Set` 用 GORM `ON CONFLICT DO UPDATE` upsert；`GetAndDelete` 条件删除保证并发只消费一次；`DeleteByPrefix` 用 `substr(cache_key,1,n)=prefix`（跨 sqlite/mysql/postgres，规避 LIKE 通配符转义差异）；`Clear` 全删；过期条目读取时惰性清理并每 256 次写入机会式批量清理；`table` 可配并做标识符校验。
-- **database 表创建**：`app.env != production` 驱动打开时自动 `EnsureDatabaseCacheTable` 建表；生产不自动建表，由 `axon migrate` 在跑完文件迁移后幂等建表（遵循 `cache.database.table`）；未迁移时写操作返回错误提示运行 `axon migrate`，读操作返回 miss；`migrate:rollback` 不删表。
-- Provider `cache` 读 `[cache]`，`bootstrap.assemble` 通过 `cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...)` 装配后 `app.SetCache`（`cache.New` 旧签名保留兼容）；
+- **database 表创建**：`app.env != production` 驱动打开时自动 `EnsureDatabaseCacheTable` 建表；生产不自动建表，由 `go run . migrate` 在跑完文件迁移后幂等建表（遵循 `cache.database.table`）；未迁移时写操作返回错误提示运行 `go run . migrate`，读操作返回 miss；`migrate:rollback` 不删表。
+- Provider `cache` 读 `[cache]`，`bootstrap.assemble` 通过 `cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...)` 装配后 `app.SetCache`（`cache.New` 旧签名保留兼容）；Provider 中调用 `app.SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件（旧实例与新实例都在关闭时清理）；
 - 验证码、会话、权限查询都消费同一接口，`[cache] driver` 一处切换全局生效。
 
 ## 3. 配置
@@ -57,4 +57,4 @@ table = "cache_entries"
 
 ## 4. 任务
 
-- T3 gorm / redis / gocache Provider（连接池、单例、预热）
+- T3 gorm / redis / cache Provider（连接池、单例、预热）

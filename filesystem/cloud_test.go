@@ -10,7 +10,6 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-
 // TestOSS: no AK → memory mock walks the interface; with AK → real client
 // constructs (lazily, no connection) and URL generation is correct.
 func TestOSS(t *testing.T) {

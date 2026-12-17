@@ -111,7 +111,7 @@ poll_interval = "100ms"
 [cron]
 enabled = true
 timezone = ""                    # empty follows app.timezone
-lock_ttl = 60                    # seconds; >0 requires a distributed cache backend in production
+lock_ttl = 60                    # seconds; >0 enables per-job leader lease (requires shared cache redis/database for multi-instance)
 
 [storage]
 default = "local"
@@ -195,7 +195,7 @@ safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
 
 [cors]
 allowed_origins = []
-allowed_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+allowed_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 allowed_headers = ["Authorization", "Content-Type"]
 exposed_headers = []
 allow_credentials = false

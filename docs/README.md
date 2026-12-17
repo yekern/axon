@@ -2,18 +2,28 @@
 
 > 本仓为 Axon 框架库（module `github.com/yekern/axon`）。
 
-## 入口
+## 新手入口
 
+- [../README.md](../README.md) — 仓库总入口：项目介绍、安装、5 分钟快速开始、生成项目目录与配置速览
+- [manual/getting-started.md](manual/getting-started.md) — 安装/构建 CLI、创建第一个项目、启动验证、常见排错
+- [manual/project-structure.md](manual/project-structure.md) — 生成项目目录结构、启动/请求链路、ServiceProvider 与扩展位置
+- [manual/configuration.md](manual/configuration.md) — 全局配置加载顺序、全部配置段与默认值、环境变量、生产安全校验与多实例清单
+- [manual/README.md](manual/README.md) — 使用手册总索引（全局入门 3 篇 + 能力文档 27 篇）
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [project/tasks.md](project/tasks.md) — 开发计划（T1–T43 依赖顺序与状态）
-- [manual/README.md](manual/README.md) — 能力使用手册索引(按能力拆分 28 篇,含配置、用法与示例代码)
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-make-worker/report.md](reviews/2026-12-17-scaffold-make-worker/report.md) — 脚手架可用性、make 扩展与异步 worker 验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-capability-guide/report.md](reviews/2026-12-17-capability-guide/report.md) — 能力使用手册与模板示例包验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-capability-coverage/report.md](reviews/2026-12-17-capability-coverage/report.md) — 全能力覆盖分析与模板缺口补齐验收快照（2026-12-17，只读）
+- [reviews/2026-12-17-full-review/report.md](reviews/2026-12-17-full-review/report.md) — 全能力逐项审查、整体链路复核与修复快照（2026-12-17，只读）
+- [reviews/2026-12-17-full-review-followup/report.md](reviews/2026-12-17-full-review-followup/report.md) — 全量审查剩余问题与风险续修快照（2026-12-17，只读）
+- [reviews/2026-12-17-hardening-review/report.md](reviews/2026-12-17-hardening-review/report.md) — 稳定性、性能与安全加固审查快照（2026-12-17，只读）
+- [reviews/2026-12-17-cron-leader-lease-provider-split/report.md](reviews/2026-12-17-cron-leader-lease-provider-split/report.md) — 定时任务 leader 租约防重与模板 ServiceProvider 拆分快照（2026-12-17，只读）
+- [reviews/2026-12-17-doc-command-verification/report.md](reviews/2026-12-17-doc-command-verification/report.md) — 文档命令示例验证与修正快照（2026-12-17，只读）
+- [reviews/2026-12-17-manual-architecture-command-audit/report.md](reviews/2026-12-17-manual-architecture-command-audit/report.md) — 功能手册与架构文档命令示例复核快照（2026-12-17，只读）
 
 ## 能力设计（architecture/）
 
@@ -24,7 +34,7 @@
 | 全局中间件（CORS/限流/健康检查/装配顺序） | [middleware.md](architecture/middleware.md) |
 | 数据访问（gorm 二次封装/redis/迁移） | [database.md](architecture/database.md) |
 | 工厂与数据填充（factory/faker/seeder） | [factory.md](architecture/factory.md) |
-| 缓存（gocache 封装） | [cache.md](architecture/cache.md) |
+| 缓存（cache 抽象 + 多后端） | [cache.md](architecture/cache.md) |
 | HTTP 客户端（resty 封装） | [httpclient.md](architecture/httpclient.md) |
 | 测试（testutil） | [testing.md](architecture/testing.md) |
 | 视图渲染（html/template） | [view.md](architecture/view.md) |
@@ -34,7 +44,7 @@
 | 追踪（OTel） | [tracing.md](architecture/tracing.md) |
 | 日志（gorm/gin 适配 + 轮转） | [logger.md](architecture/logger.md) |
 | 文件存储（6 驱动） | [storage.md](architecture/storage.md) |
-| 消息队列（4 驱动） | [queue.md](architecture/queue.md) |
+| 消息队列（redis/database/sync/RocketMQ/RabbitMQ/NSQ） | [queue.md](architecture/queue.md) |
 | 事件系统 | [event.md](architecture/event.md) |
 | 加解密（应用密钥） | [crypt.md](architecture/crypt.md) |
 | 本地化 | [i18n.md](architecture/i18n.md) |
@@ -56,6 +66,6 @@
 | 开发计划/任务账本 | `docs/project/tasks.md` |
 | 决策记录 | 随能力文档的「决策」节；贯穿性决策见 overview |
 | 强制规范 | `docs/specs/` |
-| 教程/使用手册 | `docs/manual/` |
+| 教程/使用手册 | `docs/manual/`(全局入门:getting-started/project-structure/configuration;能力:其余 27 篇) |
 | 验收/评审快照 | `docs/reviews/` |
 | 被取代/归档 | `docs/archive/` |

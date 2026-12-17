@@ -2,6 +2,8 @@ package filesystem
 
 import (
 	"fmt"
+	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -10,11 +12,37 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-// isCloudDriver reports whether a driver needs cloud credentials (as opposed to
-// local/s3, whose s3 client is lazily constructed without a validity check).
+// newCloudTransport returns a shared transport shape with bounded dial/TLS/
+// response-header timeouts. No overall Client.Timeout is used so streaming
+// uploads/downloads are not cut off mid-body.
+func newCloudTransport() *http.Transport {
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
+}
+
+func newCloudHTTPClient() *http.Client {
+	return &http.Client{Transport: newCloudTransport()}
+}
+
+// isCloudDriver reports whether a cloud driver must carry static credentials
+// in production. local never requires them; cloud drivers (including s3, which
+// signs with the configured static key pair) are rejected when credentials are
+// missing.
 func isCloudDriver(driver string) bool {
 	switch driver {
-	case "oss", "cos", "obs", "kodo":
+	case "s3", "oss", "cos", "obs", "kodo":
 		return true
 	}
 	return false

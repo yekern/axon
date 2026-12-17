@@ -2,8 +2,10 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/apache/rocketmq-client-go/v2"
@@ -58,6 +60,9 @@ func (rocketmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, er
 }
 
 func (q *rocketMQQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	if msg == nil {
+		return errors.New("queue: rocketmq publish with nil message")
+	}
 	o := resolvePublishOptions(opts)
 	pm := primitive.NewMessage(topic, msg.Body)
 	if o.Tag != "" {
@@ -88,9 +93,26 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 	if err != nil {
 		return fmt.Errorf("queue: rocketmq consumer: %w", err)
 	}
-	defer c.Shutdown()
+	var shutdownOnce sync.Once
+	shutdown := func() { shutdownOnce.Do(func() { _ = c.Shutdown() }) }
+	defer shutdown()
 
-	if err := c.Subscribe(topic, consumer.MessageSelector{}, func(ctx context.Context, msgs ...*primitive.MessageExt) (consumer.ConsumeResult, error) {
+	var inflight sync.WaitGroup
+	var stateMu sync.Mutex
+	stopping := false
+
+	if err := c.Subscribe(topic, consumer.MessageSelector{}, func(_ context.Context, msgs ...*primitive.MessageExt) (consumer.ConsumeResult, error) {
+		// The SDK passes a background context; use the outer Consume context so
+		// handlers observe cancellation/deadlines. Track callbacks so Consume
+		// does not return before in-flight handlers finish.
+		stateMu.Lock()
+		if stopping {
+			stateMu.Unlock()
+			return consumer.ConsumeRetryLater, nil
+		}
+		inflight.Add(1)
+		stateMu.Unlock()
+		defer inflight.Done()
 		for _, m := range msgs {
 			id := ""
 			if keys := strings.Fields(m.GetKeys()); len(keys) > 0 {
@@ -128,6 +150,11 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 	}
 
 	<-ctx.Done()
+	stateMu.Lock()
+	stopping = true
+	stateMu.Unlock()
+	shutdown()
+	inflight.Wait()
 	return ctx.Err()
 }
 

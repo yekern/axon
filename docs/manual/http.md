@@ -14,7 +14,7 @@ trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 [cors]
 allowed_origins = ["http://localhost:3000"]
-allowed_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+allowed_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 allowed_headers = ["Authorization", "Content-Type"]
 exposed_headers = []
 allow_credentials = false
@@ -30,7 +30,7 @@ trust_proxy = false
 ```
 
 - CORS `allowed_origins=["*"]` 不能与 `allow_credentials=true` 同时使用(启动校验拒绝)。
-- `[ratelimit] key_by=user|ip+user` 在鉴权后按用户维度限流;`driver=redis` 需要 `[redis]`/`[cache]` 可用。
+- `[ratelimit] key_by=user|ip+user` 在鉴权后按用户维度限流;受保护路由鉴权失败时回退到 IP 桶并在返回 401 前计数(连续失败返回 429);`driver=redis` 需要 `[redis]`/`[cache]` 可用。
 
 ## 2. 路由注册
 
@@ -67,7 +67,7 @@ c.FailWithData(http.ErrBadRequest, map[string]string{"field": "invalid"})
 
 | 变量 | code | HTTP | 含义 |
 |---|---|---|---|
-| `http.ErrBadRequest` | 10001 | 400 | 参数/绑定错误 |
+| `http.ErrBadRequest` | 10001 | 422 | 参数/绑定/校验错误 |
 | `http.ErrUnauthorized` | 10002 | 401 | 未登录/无效 token |
 | `http.ErrForbidden` | 10003 | 403 | 无权限 |
 | `http.ErrNotFound` | 10004 | 404 | 不存在 |
@@ -104,6 +104,7 @@ func (h *Handler) Show(c *router.Context) {
 
 bootstrap 固定装配:
 
+0. `MethodOverride`(预路由):在路由匹配与全部全局中间件之前根据 `_method` 改写 POST→PUT/PATCH/DELETE;预路由读体受 `server.max_body_bytes` 限制。
 1. `AccessLog`:访问日志(request_id/method/path/query/status/latency/client_ip),在 Recovery 外以记录最终 5xx。
 2. `Recovery`:panic 恢复,记录堆栈并返回 `ErrInternal` 500 信封。
 3. `RequestID`:生成/透传 `X-Request-ID`,写入请求 context 供 logger 关联。
@@ -111,17 +112,17 @@ bootstrap 固定装配:
 5. `CORS`:预检/跨域响应头。
 6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。
 7. `Lang`:`?lang=` → `Accept-Language` → `i18n.default`。
-8. `Session`:加载/创建服务端 session,请求结束自动 Save。
-9. `CSRF`:有 session 的写请求校验 token;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免。
-10. `MethodOverride`:路由匹配前根据 `_method` 改写 POST→PUT/PATCH/DELETE。
-11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → 处理器。
+8. `RateLimit`(ip 维度):在 Session/CSRF 之前执行,CSRF 拒绝的匿名请求仍计入限流且被限流请求不创建 session。
+9. `Session`:加载/创建服务端 session,响应写出前同步 cookie,请求结束自动 Save。
+10. `CSRF`:有 session 的写请求校验 token;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免。
+11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → `RateLimit`(user/ip+user post-auth)→ 处理器;`.Auth()` 校验失败时先执行同一限流器的 IP 回退检查(可能直接 429),再返回 401。
 
 健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`bootstrap.RegisterProbe(name, fn)` 可追加探针。
 
 ## 6. 示例与验证
 
 - 生成项目:`app/routes/{routes,web,api,ws}.go`、`internal/handlers/{home,ping,auth}.go`;`/prefs` 演示表单 CSRF;`/api/echo` 演示 `BindAndValidate`;`/api/me` 演示 `.Auth()`;`/ws` 演示 `Upgrade().Auth()`。
-- 手动验证:
+- 手动验证(先启动 `go run . serve`):
   ```bash
   go run . routes:list
   curl -i http://127.0.0.1:8080/healthz

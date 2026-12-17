@@ -39,7 +39,7 @@ func init() {
 }
 ```
 
-`axon make factory Post` 生成的骨架默认以 `map[string]any` 作为模型类型(带 TODO 注释);把类型替换为你的 `models.Post` 并补齐字段即可。
+`axon make factory Article` 生成的骨架默认以 `map[string]any` 作为模型类型(带 TODO 注释);把类型替换为你的 `models.Article` 并补齐字段即可（starter 已有 `database/factories/post.go`,重复 `Post` 会被拒绝覆盖）。
 
 ## 3. 使用工厂
 
@@ -63,7 +63,7 @@ list := factory.Count[models.Post]("posts", 10, app.DB())
 
 ## 4. 定义与执行 Seeder
 
-生成项目已提供可运行的 starter:`database/seeders/post.go` 注册 `"posts"` seeder,`app/providers.go` 的 `databaseProvider` 在启动时注入 `appseeders.DB = app.DB()`;执行 `go run . seed` 会通过 `"posts"` 工厂写入 2 条 `models.Post`(需先 `go run . migrate`)。
+生成项目已提供可运行的 starter:`database/seeders/post.go` 注册 `"posts"` seeder,`app/provider_app.go` 的 `AppServiceProvider` 在启动时注入 `appseeders.DB = app.DB()`;执行 `go run . seed` 会通过 `"posts"` 工厂写入 2 条 `models.Post`(需先 `go run . migrate`)。
 
 `seed.Seeder` 接口只有 `Run(ctx context.Context) error`;新增 seeder 遵循同样的包级 `DB` 约定:
 
@@ -98,10 +98,10 @@ func init() {
 }
 ```
 
-生成项目已在 `app/providers.go` 提供 `databaseProvider` 完成同样的注入:
+生成项目已在 `app/provider_app.go` 提供 `AppServiceProvider` 完成同样的注入:
 
 ```go
-func databaseProvider(app *axon.Application) error {
+func (AppServiceProvider) Register(app *axon.Application) error {
     appseeders.DB = app.DB()
     return nil
 }
@@ -110,19 +110,19 @@ func databaseProvider(app *axon.Application) error {
 执行:
 
 ```bash
-go run . seed                    # 运行全部已注册 seeder(按注册顺序)
-go run . seed --only posts,users # 只运行指定 seeder(逗号分隔)
-go run . seed --force            # production 下允许执行
+go run . seed                # 运行全部已注册 seeder(按注册顺序)
+go run . seed --only posts   # 只运行指定 seeder;多个已注册 seeder 用逗号:--only a,b
+go run . seed --force        # production 下允许执行
 ```
 
 - `seed.Register` 同名注册会原位替换(保持顺序);空名或 nil 会 panic;未知 seeder 名会在执行任何 seeder 前报错。
 - 某个 seeder 返回 error 会中止后续 seeder 并包装 seeder 名返回。
-- `axon make seeder Post` 生成 `database/seeders/post.go` 骨架(`seed.Register` + 空 `Run`);按业务补运行逻辑。
+- `axon make seeder Article` 生成 `database/seeders/article.go` 骨架(`seed.Register` + 空 `Run`);starter 已有 `database/seeders/post.go`,同名 `Post` 会被拒绝;按业务补运行逻辑。
 
 ## 5. 示例与验证
 
 - `go test ./factory ./seed` 覆盖定义/Make/Create/Count/State/Override、注册与运行、`--only`、production 无 `--force` 拒绝。
-- 生成项目依赖 `gofakeit/v7`;若首次 `go mod tidy` 移除了未使用的 gofakeit,运行 `make factory` 生成依赖后需再执行一次 `go mod tidy`。
+- 生成项目依赖 `gofakeit/v7`;若首次 `go mod tidy` 移除了未使用的 gofakeit,运行 `axon make factory` 生成依赖后需再执行一次 `go mod tidy`。
 
 ## 6. 注意
 

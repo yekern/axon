@@ -11,8 +11,9 @@ import (
 )
 
 // nameRe restricts a make name to identifier-safe characters (no '/', '\', or
-// '.'), so a name can never traverse out of the project directory.
-var nameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// '.'), so a name can never traverse out of the project directory. A leading
+// letter is required: names starting with '_' would produce Go-ignored files.
+var nameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 // Field is a parsed model field (name:type from --fields).
 type Field struct {
@@ -151,6 +152,9 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		FileName: toSnake(name),
 		TypeName: toPascal(name),
 	}
+	if data.TypeName == "" {
+		return fmt.Errorf("scaffold: name %q produces an empty type name", name)
+	}
 
 	if kind == "migration" {
 		// Goose versions are numeric; milliseconds give a 17-digit
@@ -220,7 +224,13 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		data.Fields = fields
 		data.Imports = imports
 	}
-	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.suffix+spec.ext), data)
+	dst := filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.suffix+spec.ext)
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("scaffold: %s already exists (refusing to overwrite)", dst)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return renderMake("templates/make/"+spec.template, dst, data)
 }
 
 // reserveMigrationVersion atomically claims a numeric goose version by creating

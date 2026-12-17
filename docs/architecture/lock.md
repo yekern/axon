@@ -14,7 +14,7 @@
 ```go
 // lock/lock.go
 type Lock struct {
-    cache cache.CacheInterface  // 后端跟随 gocache，保持一致
+    cache cache.CacheInterface  // 后端跟随框架 cache，保持一致
     name  string
     ttl   time.Duration
     owner string                 // owner token（crypt.Random）
@@ -26,7 +26,7 @@ func (l *Lock) Release(ctx context.Context) (bool, error)    // Lua：compare ow
 func (l *Lock) Do(ctx context.Context, fn func() error) error // Acquire→defer Release→Renew 心跳→fn
 ```
 
-- **后端跟随 gocache**：`[cache] driver=redis` 才有多实例互斥语义；`memory` 仅单机（启动期告警同 [session.md](session.md)）。
+- **后端跟随框架 cache**：`[cache] driver=redis` 才有多实例互斥语义；`memory` 仅单机（启动期告警同 [session.md](session.md)）。
 - **owner 校验**：Renew/Release 都校验 owner token，防止「锁过期被他人抢走后，原持有者误删/误续」。
 - [cron.md](cron.md) 的锁重构为使用本原语；队列消费、幂等操作复用。
 
@@ -34,7 +34,7 @@ func (l *Lock) Do(ctx context.Context, fn func() error) error // Acquire→defer
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随 gocache |
+| Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随框架 cache |
 
 ## 4. 任务
 

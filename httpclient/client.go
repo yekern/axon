@@ -55,6 +55,7 @@ type Client struct {
 	r       *resty.Client
 	log     *zap.Logger
 	timeout time.Duration
+	retry   int
 }
 
 // New builds a client from cfg. Safety defaults apply for zero timeout /
@@ -124,13 +125,15 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.SetRetryMaxWaitTime(maxWait)
 	r.SetRetryResetReaders(true)
 	r.SetLogger(restyLogger{log: log})
-	c := &Client{r: r, log: log, timeout: time.Duration(timeoutSec) * time.Second}
+	c := &Client{r: r, log: log, timeout: time.Duration(timeoutSec) * time.Second, retry: retry}
 	r.AddRetryCondition(c.shouldRetry)
 	r.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
 		// Force-disable resty's debug dumps (they include headers/bodies) and
 		// buffer io.Reader bodies on the first attempt so retries replay them.
+		// With retries disabled there is nothing to replay, so leave streaming
+		// readers untouched instead of reading the whole body into memory.
 		req.Debug = false
-		if req.Attempt <= 1 {
+		if c.retry > 0 && req.Attempt <= 1 {
 			if rd, ok := req.Body.(io.Reader); ok {
 				data, err := io.ReadAll(rd)
 				if err != nil {

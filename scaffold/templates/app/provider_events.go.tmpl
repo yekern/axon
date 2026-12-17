@@ -1,0 +1,19 @@
+package app
+
+import (
+	appevents "{{.Module}}/internal/events"
+	applisteners "{{.Module}}/internal/listeners"
+
+	"github.com/yekern/axon"
+)
+
+// EventServiceProvider binds generated event constructors and listeners.
+type EventServiceProvider struct{}
+
+// Register binds event types (for queue bridge deserialization) and listeners.
+func (EventServiceProvider) Register(app *axon.Application) error {
+	d := app.EventDispatcher()
+	appevents.Bind(d)
+	applisteners.Bind(d)
+	return nil
+}

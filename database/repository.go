@@ -2,8 +2,17 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"regexp"
+	"strings"
 
 	"gorm.io/gorm"
+)
+
+var (
+	columnNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
+	preloadNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	orderTermRe   = regexp.MustCompile(`(?i)^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(\s+(asc|desc))?(\s+nulls\s+(first|last))?$`)
 )
 
 // Repository is the generic CRUD base over a gorm connection. It wraps only
@@ -115,7 +124,15 @@ type ListResult[T any] struct {
 
 // List applies q's filters and returns a page. Page defaults to 1, PageSize to
 // 20 (aligned with core-architecture §5.1). Items is a non-nil empty slice.
+//
+// Where/Like keys, Preload associations, and Order terms are validated as
+// identifiers before being placed in SQL/association names, so request-derived
+// filters or sort parameters cannot inject raw SQL. Advanced expressions
+// should use Repository.DB() directly.
 func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], error) {
+	if err := validateListQuery(q); err != nil {
+		return nil, err
+	}
 	page, size := q.Page, q.PageSize
 	if page < 1 {
 		page = 1
@@ -151,6 +168,33 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 		return nil, err
 	}
 	return &ListResult[T]{Items: items, Total: total, Page: page, PageSize: size}, nil
+}
+
+func validateListQuery(q Query) error {
+	for col := range q.Where {
+		if !columnNameRe.MatchString(col) {
+			return fmt.Errorf("database: invalid where column %q", col)
+		}
+	}
+	for col := range q.Like {
+		if !columnNameRe.MatchString(col) {
+			return fmt.Errorf("database: invalid like column %q", col)
+		}
+	}
+	if q.Order != "" {
+		for _, raw := range strings.Split(q.Order, ",") {
+			term := strings.TrimSpace(raw)
+			if term == "" || !orderTermRe.MatchString(term) {
+				return fmt.Errorf("database: invalid order term %q", raw)
+			}
+		}
+	}
+	for _, p := range q.Preload {
+		if !preloadNameRe.MatchString(p) {
+			return fmt.Errorf("database: invalid preload %q", p)
+		}
+	}
+	return nil
 }
 
 // Transaction runs fn inside a transaction. fn's ctx carries the transaction,

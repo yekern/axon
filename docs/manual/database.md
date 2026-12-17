@@ -59,7 +59,7 @@ type ApiKey struct {
 }
 ```
 
-生成:`axon make model Post --fields "title:string content:string published_at:time.Time"`(自动补 `time` import;其它包限定类型会报错)。
+生成:`axon make model Article --fields "title:string content:string published_at:time.Time"`(自动补 `time` import;其它包限定类型会报错;starter 已有 `Post` 模型,不要重复生成同名文件)。
 
 ## 3. Repository
 
@@ -92,9 +92,12 @@ err = repo.Restore(ctx, post.ID)   // 恢复软删
 err = repo.ForceDelete(ctx, post.ID) // 物理删除(参数绑定)
 
 // 分页/排序/过滤
+// Where/Like 的键、Order 的排序项、Preload 的关联名必须为合法标识符
+// （列名/table.column/关联路径 + ASC|DESC）；原始 SQL 表达式会被拒绝，需走 repo.DB()
 res, err := repo.List(ctx, database.Query{
-    Page: 1, PageSize: 20, Order: "id DESC",
-    Where: "title LIKE ?", Args: []any{"H%"},
+    Page: 1, PageSize: 20, Order: "id DESC, created_at DESC",
+    Where: map[string]any{"status": "published"},
+    Like:  map[string]string{"title": "H"},
 })
 
 // 事务:ctx 透传给嵌套 Repository 调用会自动复用同一事务
@@ -107,7 +110,6 @@ err = repo.Transaction(ctx, func(txCtx context.Context) error {
 ## 4. 路由参数绑定
 
 ```go
-r.PUT("/api/posts/:post", h.Update).BindModel("post", postRepo) // 或
 func (h *Handler) Update(c *router.Context) {
     var post models.Post
     if err := database.FromRoute(c.Context, h.repo, "post", &post); err != nil {
@@ -126,11 +128,11 @@ func (h *Handler) Update(c *router.Context) {
 go run . migrate                 # 执行 migrations/*.sql 中的 -- +goose Up
 go run . migrate:rollback        # 回滚最近一次(-- +goose Down)
 go run . migrate:status          # 查看状态
-go run . migrate:fresh           # 清库重建(仅 local/dev,开发慎用)
+go run . migrate:fresh           # 清库重建(production 需 --force,开发慎用)
 ```
 
 - 迁移文件由 `axon make migration CreatePosts` 生成单文件 goose 格式:`-- +goose Up` / `-- +goose Down`;版本号毫秒时间戳 + 锁文件防并发冲突。
-- 生成项目 `migrations/` 初始为空;业务表用 `make migration` 添加后执行 `migrate`。
+- 生成项目自带 starter 迁移 `00001_create_posts.sql`;业务表用 `axon make migration` 添加后执行 `go run . migrate`。
 - `database.EnsureDatabaseQueueTable` / cache database 表由迁移管理(见各自文档)。
 
 ## 6. 生成项目的 starter 数据库链路
@@ -140,7 +142,7 @@ go run . migrate:fresh           # 清库重建(仅 local/dev,开发慎用)
 - `internal/repositories/post.go`:`PostRepository` 包装 `database.Repository[models.Post]`,构造器接收 `*axon.Application`
 - `migrations/00001_create_posts.sql`:goose Up/Down 建表
 - `database/factories/post.go`:注册 `"posts"` 工厂 + `draft` state
-- `database/seeders/post.go`:注册 `"posts"` seeder;`app/providers.go` 的 `databaseProvider` 注入 `seeders.DB = app.DB()`
+- `database/seeders/post.go`:注册 `"posts"` seeder;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
 - `examples/database.go`:`CreatePostDemo` 演示经 Repository 写入
 
 ```bash
@@ -153,7 +155,7 @@ go run . seed       # 运行 PostSeeder,写入 2 条
 
 ## 7. 示例与验证
 
-- 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`examples/database.go` 演示 Repository;`make model`/`make migration`/`make repository` 生成模型、迁移与仓储。
+- 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`examples/database.go` 演示 Repository;`axon make model`/`axon make migration`/`axon make repository` 生成模型、迁移与仓储。
 - 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.TestDB`(sqlite 内存,见 [testing.md](testing.md))。
 
 ## 8. 注意

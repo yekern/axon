@@ -162,6 +162,9 @@ func (c *databaseCache) Get(ctx context.Context, key string) (any, bool) {
 	}
 	v, err := decode(row.Payload)
 	if err != nil {
+		// Drop undecodable payloads so Has does not report true forever for a
+		// key Get can never return.
+		_ = c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Delete(&cacheEntry{}).Error
 		return nil, false
 	}
 	return v, true

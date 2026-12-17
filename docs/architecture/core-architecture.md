@@ -130,8 +130,9 @@ func assemble(app *Application, cfg *config.Config, opts Options) error {
 | 22 | notification | mail/sms/ws/queue/database | T38 |
 
 - **注入规则**：内置单例由 `assemble` 按顺序构造；业务 Provider（`func(app *Application) error`）经 `Options.Providers` 注入，在其后运行。
-- **能力可选**：对应配置段未启用时 `assemble` 跳过构造（字段保持 nil），不解析、不连接。
+- **内置单例始终构造**：DB/Redis/cache/JWT/queue/sms/mail/cron/websocket 等内置单例在 `assemble` 中总会构造并校验（连不上即启动失败）；仅 `view` 在目录不存在时保持 nil，`tracing` 未启用时为 no-op。
 - **驱动可扩展**：storage/cache 驱动用接口注入（`Driver` 接口 + `Options.FilesystemDrivers`/`Options.CacheDrivers`）；数据库驱动用 gorm dialector 开放接口。
+- **Provider 覆盖**：Provider 可经 `SetXxx` 覆盖默认能力；内置事件调度器/通知器/session 中间件/追踪包装会在 Provider 之后重新绑定到最终实例；`SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件，close hook 同时关闭内置实例与覆盖实例。`SetDatabase`/`SetRedis` 仅替换 app 字段与后续访问者，已构造的 cache/queue/限流器/bus 仍持有装配期实例（需要整体切换请在 Provider 中自行重建或使用配置项/Options）。
 
 ## 3. Bootstrap 生命周期
 
@@ -145,16 +146,16 @@ func Run(opts Options) error
 1. `NewApplication(name, version)` 建立组合根；
 2. 加载配置（viper：默认值 → `config.toml` → 环境变量覆盖 → 反序列化到 `config.Config`）；配置格式固定 TOML（服务器上 vim 编辑 YAML 易缩进/格式出错），`--config` 仅指定配置文件路径；按 `app.timezone` 设 `time.Local`，按 `server.trusted_proxies` 设 `gin.SetTrustedProxies`；
 3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；随后初始化 tracing（`tracing.Init`：`enabled=true` 用 OTLP gRPC exporter，否则 no-op；shutdown 以 close hook 逆序最后执行）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`）；
-4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit）；
-5. `assemble` 按依赖顺序直接构造内置单例（DB→Redis→Cache→JWT/Authorizer→Filesystem），每建一个资源即注册其 close hook；
-6. 运行业务 Provider（`func(app *Application) error`）挂业务路由、覆盖默认；
-7. `finalizeRouter` 注入鉴权钩子（§4.3）、限流、WebSocket hub、健康检查，并校验路由；
+4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang）；
+5. `assemble` 按依赖顺序直接构造内置单例，每建一个资源即注册其 close hook；`assemble` 末尾追加 ip 维度限流（在 Session/CSRF 之前）与 `Session`/`CSRF` 中间件；
+6. 运行业务 Provider（`func(app *Application) error`）挂业务路由、覆盖默认；随后对 provider 覆盖/构造的 gorm/queue/httpclient 补 tracing 埋点，并把内置事件调度器/通知器重绑到最终实例；
+7. `finalizeRouter` 注入鉴权钩子（§4.3）、user/ip+user 限流（post-auth 槽位，与 `.Auth()` 失败路径共享 IP 回退桶）、WebSocket hub、i18n/validator、per-request 注入与健康检查，并校验路由；
 8. 构建 cobra 命令树（内置 `serve`/`migrate`/`routes:list`/`key:generate` + `cmds` 注入的业务命令）；
 9. `rootCmd.Execute()`。
 
 失败在启动期即返回错误（缺配置、DB 连不上、Redis 不通、缺 `app.key`），不进入半启动状态。
 
-**启动期安全校验**（`bootstrap.validate(app)`，集中在 T8）：`app.env=production` 下拒绝 AutoMigrate、拒绝 sms/mail `driver=log`、要求 `SameSite=None` 配 `Secure`、拒绝 CORS `*`+`AllowCredentials`、`cron` 启用锁（`lock_ttl>0`）时要求 `[cache] driver=redis`、缺 `app.key` 启动失败、多实例共享能力（session/验证码/权限/队列/锁）用 `memory` cache 时告警/拒绝。
+**启动期安全校验**（`validateConfig` + 各能力 Provider）：`app.env=production` 下拒绝 AutoMigrate、拒绝 sms/mail `driver=log`、要求 `SameSite=None` 配 `Secure`、拒绝 CORS `*`+`AllowCredentials`、`cron` 启用锁（`lock_ttl>0`）时要求多实例缓存后端（redis 或 database，生产为 memory/ristretto 时拒绝）、缺 `app.key` 启动失败、生产使用单实例 cache 时告警。
 
 **优雅关闭（挂接点）**：`serve` 捕获 `SIGINT`/`SIGTERM`，按序收尾：
 
@@ -313,7 +314,7 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 
 **内省能力**：`Router.Routes()` 输出全量路由表（含 Name/Auth/Permissions/NoCSRF），供 `routes:list` 与后台权限配置页使用。
 
-### 4.4 URL 生成（具名路由 + 签名 URL）
+### 4.4 URL 生成（具名路由）
 
 ```go
 // router/url.go
@@ -323,13 +324,11 @@ type URLGenerator struct {
 }
 func (u *URLGenerator) To(name string, params map[string]string) (string, error)
 func (u *URLGenerator) ToAbsolute(name string, params map[string]string) (string, error)
-func (u *URLGenerator) Signed(name string, params map[string]string, ttl time.Duration) (string, error)
-func (u *URLGenerator) Validate(path string) error
 ```
 
-- 具名路由：`Name → path pattern`（`user.show → /users/:id`），`To` 用 params 填充；未知路由/缺参数报错。
-- 签名 URL：`Signed` 拼 `?expires=<unix>&sig=<HMAC-SHA256(path+expires, app.key)>`；`Validate` 校验签名与过期。签名 URL 的 HMAC 复用 [crypt.md](crypt.md)，**延后到 T16 交付**（T4 只实现 `To/ToAbsolute`，`Signed/Validate` 在 T16 补）。
-- base URL：`app.url`（缺省用请求 Host 推导）。
+- 具名路由：`Name → path pattern`（`user.show → /users/:id`），`To` 用 params 填充；未知路由/缺参数报错；`:param` 值拒绝 `/`，`*param` 逐段转义。
+- base URL：`app.url`；缺省时用请求 URL scheme(http/https) 与 Host 推导。
+- 签名 URL（`Signed`/`Validate`）当前**未实现**（不在此版本契约内）；需要时业务可基于 `crypt.Cipher.HMAC` 自行封装。
 
 ## 5. 请求与响应（HTTP 层）
 
@@ -409,9 +408,9 @@ type CommandProvider interface {
 | `serve` | T8 | 启动 HTTP + 挂 `public/` 到 `/`（robots/favicon/`.well-known/*`/静态资源） |
 | `migrate` / `migrate:rollback` | T8（迁移引擎 T3） | 版本化迁移（database.md） |
 | `routes:list` | T8 | 打印路由/权限清单 |
-| `key:generate` | T8 | 生成 `app.key` 与 `jwt.secret` 两个独立密钥 |
+| `key:generate` | T8 | 输出 `.env` 兼容的 `AXON_APP_KEY` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET` 两个独立密钥 |
 | `new` | T9 | 脚手架骨架生成 |
-| `make` | T9b | 文件生成（九类，含 `command`） |
+| `make` | T9b | 文件生成（18 类构件，见 scaffold.md） |
 | `seed` | T28 | 数据填充（factory/seeder） |
 
 根命令 `axon` 由 T8 建（`cmd/` 包 + 内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。

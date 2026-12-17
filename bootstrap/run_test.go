@@ -501,7 +501,7 @@ func TestKeygenCmdStandalone(t *testing.T) {
 		t.Fatalf("keygen: %v", err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "app.key = base64:") || !strings.Contains(out, "jwt.secret = ") {
+	if !strings.Contains(out, "AXON_APP_KEY=base64:") || !strings.Contains(out, "AXON_JWT_GUARDS_DEFAULT_SECRET=") {
 		t.Fatalf("unexpected keygen output: %q", out)
 	}
 }

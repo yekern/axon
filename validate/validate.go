@@ -32,12 +32,14 @@ type Validator struct {
 	// RegisterValidation is not safe to call while Struct reads its rule map.
 	mu     sync.RWMutex
 	msgIDs map[string]string // custom rule tag → i18n message key
+	rules  map[string]validator.Func
 }
 
-// New builds a Validator whose messages are resolved from m.
-func New(m *i18n.Manager) *Validator {
+// newPlayground creates the underlying validator with the shared field-name
+// resolver. It is rebuilt on re-registration so validator's per-type metadata
+// cache does not keep stale rule function pointers.
+func newPlayground() *validator.Validate {
 	v := validator.New()
-	// Field errors use the client-facing name from the json (or form) tag.
 	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
 		for _, key := range []string{"json", "form"} {
 			tag := fld.Tag.Get(key)
@@ -51,19 +53,31 @@ func New(m *i18n.Manager) *Validator {
 		}
 		return fld.Name
 	})
-	return &Validator{v: v, i18n: m, msgIDs: map[string]string{}}
+	return v
+}
+
+// New builds a Validator whose messages are resolved from m.
+func New(m *i18n.Manager) *Validator {
+	return &Validator{v: newPlayground(), i18n: m, msgIDs: map[string]string{}, rules: map[string]validator.Func{}}
 }
 
 // Struct validates s and returns all field errors (nil when valid).
-func (v *Validator) Struct(s any) []FieldError {
+func (v *Validator) Struct(s any) (out []FieldError) {
 	v.mu.RLock()
+	defer v.mu.RUnlock()
+	defer func() {
+		// A panic from a malformed tag or a custom rule must not leave the
+		// read lock held (which would deadlock later Register calls).
+		if r := recover(); r != nil {
+			out = []FieldError{{Tag: "invalid", Param: fmt.Sprint(r)}}
+		}
+	}()
 	err := v.v.Struct(s)
-	v.mu.RUnlock()
 	if err == nil {
 		return nil
 	}
 	if verrs, ok := errors.AsType[validator.ValidationErrors](err); ok {
-		out := make([]FieldError, 0, len(verrs))
+		out = make([]FieldError, 0, len(verrs))
 		for _, fe := range verrs {
 			out = append(out, FieldError{
 				Field: fieldPath(fe),
@@ -128,18 +142,35 @@ func (v *Validator) Register(tag string, fn validator.Func, msgID string) (err e
 	defer v.mu.Unlock()
 	// RegisterValidation panics on restricted/invalid tag names; turn that
 	// into an error so a bad provider registration fails startup cleanly.
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("validate: register rule %q: %v", tag, r)
-		}
-	}()
-	if err = v.v.RegisterValidation(tag, fn); err != nil {
+	if err = safeRegisterRule(v.v, tag, fn); err != nil {
 		return err
 	}
+	if v.rules == nil {
+		v.rules = map[string]validator.Func{}
+	}
+	v.rules[tag] = fn
+	// Rebuild the validator so cached struct metadata cannot retain an older
+	// function pointer after re-registering an existing tag.
+	nv := newPlayground()
+	for t, f := range v.rules {
+		if err := safeRegisterRule(nv, t, f); err != nil {
+			return err
+		}
+	}
+	v.v = nv
 	if msgID != "" {
 		v.msgIDs[tag] = msgID
 	} else {
 		delete(v.msgIDs, tag)
 	}
 	return nil
+}
+
+func safeRegisterRule(v *validator.Validate, tag string, fn validator.Func) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("validate: register rule %q: %v", tag, r)
+		}
+	}()
+	return v.RegisterValidation(tag, fn)
 }

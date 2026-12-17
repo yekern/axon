@@ -2,24 +2,36 @@ package app
 
 import (
 	appconsole "{{.Module}}/app/console"
-	approutes "{{.Module}}/app/routes"
+
+	// Registry-style packages populate global registries in init().
 	_ "{{.Module}}/database/factories"
-	appseeders "{{.Module}}/database/seeders"
-	appevents "{{.Module}}/internal/events"
-	applisteners "{{.Module}}/internal/listeners"
 	_ "{{.Module}}/internal/policies"
-	apptasks "{{.Module}}/internal/tasks"
 
 	"github.com/yekern/axon"
 )
 
-// Providers lists the business providers that run after the framework built-ins
-// are assembled (core-architecture §3). Add your assembly funcs here.
-var Providers = []axon.Provider{
-	databaseProvider,
-	routes,
-	events,
-	tasks,
+// ServiceProvider is one unit of business wiring. The framework kernel
+// (bootstrap.Bootstrap) assembles built-in abilities first; these providers run
+// afterwards in order to mount routes, register events/tasks, or override
+// defaults. Implement Register and add an instance to providerList below.
+type ServiceProvider interface {
+	Register(app *axon.Application) error
+}
+
+// Providers is the ordered list of business service providers.
+var Providers = providerList(
+	AppServiceProvider{},
+	RouteServiceProvider{},
+	EventServiceProvider{},
+	CronServiceProvider{},
+)
+
+func providerList(providers ...ServiceProvider) []axon.Provider {
+	out := make([]axon.Provider, 0, len(providers))
+	for _, p := range providers {
+		out = append(out, p.Register)
+	}
+	return out
 }
 
 // Commands lists the business CLI commands (core-architecture §6). Each
@@ -29,33 +41,4 @@ var Commands = []axon.CommandProvider{
 	appconsole.NewHello(),
 	appconsole.NewToken(),
 	appconsole.NewWorker(),
-}
-
-// databaseProvider injects the default DB handle into the starter seeder.
-func databaseProvider(app *axon.Application) error {
-	appseeders.DB = app.DB()
-	return nil
-}
-
-// routes mounts business middleware and routes.
-func routes(app *axon.Application) error {
-	r := app.Router()
-	for _, mw := range Middleware() {
-		r.Use(mw)
-	}
-	approutes.Register(r)
-	return nil
-}
-
-// events binds generated event constructors and listeners to the dispatcher.
-func events(app *axon.Application) error {
-	d := app.EventDispatcher()
-	appevents.Bind(d)
-	applisteners.Bind(d)
-	return nil
-}
-
-// tasks registers generated cron tasks on the scheduler.
-func tasks(app *axon.Application) error {
-	return apptasks.Apply(app.Cron())
 }

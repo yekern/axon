@@ -2,9 +2,13 @@ package {{.Package}}
 
 import "github.com/yekern/axon"
 
-// New{{.TypeName}} 是业务装配函数（扁平装配，无容器、无两阶段）。把它加入
-// app.Providers 切片后，bootstrap 会在内置单例构造完成后调用它。
-func New{{.TypeName}}(app *axon.Application) error {
+// {{.TypeName}}ServiceProvider 是业务 ServiceProvider 骨架。实现 Register
+// 后，把 {{.TypeName}}ServiceProvider{} 加入 app/providers.go 的
+// providerList(...) 即生效；bootstrap 在框架内置能力装配完成后按顺序调用它。
+type {{.TypeName}}ServiceProvider struct{}
+
+// Register 装配 {{.TypeName}} 相关能力（路由/事件/任务/覆盖默认等）。
+func ({{.TypeName}}ServiceProvider) Register(app *axon.Application) error {
 	// 例：在函数里挂业务服务/路由：
 	//   r := app.Router()
 	//   r.GET("/{{.FileName}}", ...)

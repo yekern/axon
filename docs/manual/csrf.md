@@ -73,7 +73,7 @@ r.POST("/api/echo", echo.Route).NoCSRF()
 
 ## 6. 示例与验证
 
-生成项目 `/prefs`:
+生成项目 `/prefs`(先启动 `go run . serve`):
 
 ```bash
 # 1) GET 拿到 session cookie + 页面中的 _csrf token

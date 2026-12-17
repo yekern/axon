@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -199,7 +200,8 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	// Step 4: assemble the built-in singletons in dependency order — flat
 	// construction, no service container. Each resource registers its close
 	// hook as it is created, so a mid-assembly failure tears down what opened.
-	if err := assemble(app, cfg, opts); err != nil {
+	var defaults assembledDefaults
+	if err := assemble(app, cfg, opts, &defaults); err != nil {
 		return nil, err
 	}
 
@@ -231,6 +233,17 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		}
 	}
 
+	// Rebind built-in orchestrators to the final ability instances so provider
+	// overrides (SetQueue/SetMailer/SetSMS/SetWebSocket) take effect. Custom
+	// dispatchers/notifiers installed by providers/options are left untouched.
+	if defaults.dispatcher != nil && app.EventDispatcher() == defaults.dispatcher {
+		defaults.dispatcher.SetQueue(app.Queue(), cfg.App.Name+".events")
+	}
+	if defaults.notifier != nil && app.Notifier() == defaults.notifier {
+		defaults.notifier.Rebind(app.Mailer(), app.SMS(), app.WebSocket(), app.Queue())
+		defaults.notifier.SetDedupStore(app.Cache(), 0)
+	}
+
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
 	// health routes) now that business providers have run.
 	if err := finalizeRouter(app); err != nil {
@@ -251,7 +264,12 @@ func applyEnv(cfg *config.Config) error {
 		if err != nil {
 			return fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
 		}
-		time.Local = loc
+		// Avoid a redundant write to the process-global time.Local when the
+		// timezone is already applied (repeated bootstrap in tests/tools);
+		// concurrent time.Now calls would otherwise race with the assignment.
+		if time.Local.String() != loc.String() {
+			time.Local = loc
+		}
 	}
 	if cfg.App.Env == "production" {
 		gin.SetMode(gin.ReleaseMode)
@@ -264,6 +282,13 @@ func applyEnv(cfg *config.Config) error {
 // registerProbes wires the DB/Redis readiness probes. Close hooks are
 // registered inside assemble, one per resource as it is created.
 func registerProbes(app *axon.Application) {
+	// Bound built-in readiness probes so /readyz cannot hang behind a stalled
+	// dependency; custom probes registered through RegisterProbe own their
+	// timeout policy.
+	const probeTimeout = 2 * time.Second
+	probeCtx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), probeTimeout)
+	}
 	RegisterProbe("database", func() error {
 		db := app.DB()
 		if db == nil {
@@ -273,14 +298,18 @@ func registerProbes(app *axon.Application) {
 		if err != nil {
 			return err
 		}
-		return sqlDB.PingContext(context.Background())
+		ctx, cancel := probeCtx()
+		defer cancel()
+		return sqlDB.PingContext(ctx)
 	})
 	RegisterProbe("redis", func() error {
 		rc := app.Redis()
 		if rc == nil {
 			return errors.New("redis unavailable")
 		}
-		return rc.Ping(context.Background()).Err()
+		ctx, cancel := probeCtx()
+		defer cancel()
+		return rc.Ping(ctx).Err()
 	})
 	RegisterProbe("cron", func() error {
 		s := app.Cron()
@@ -301,7 +330,9 @@ func registerProbes(app *axon.Application) {
 			return errors.New("queue unavailable")
 		}
 		if p, ok := q.(queue.Prober); ok {
-			return p.Probe(context.Background())
+			ctx, cancel := probeCtx()
+			defer cancel()
+			return p.Probe(ctx)
 		}
 		return nil
 	})
@@ -332,11 +363,44 @@ func createRouter(app *axon.Application) error {
 	return nil
 }
 
+// assembledDefaults records framework-built orchestrators that bootstrap
+// rebinds after providers may have overridden their dependencies.
+type assembledDefaults struct {
+	dispatcher *event.Dispatcher
+	notifier   *notification.Notifier
+}
+
+// sameInstance reports whether a and b refer to the same dynamic value without
+// panicking on non-comparable interface implementations.
+func sameInstance(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Type().Comparable() {
+		return false
+	}
+	return va.Interface() == vb.Interface()
+}
+
+func closeCacheBackend(cl cache.CacheInterface) {
+	switch x := cl.(type) {
+	case nil:
+	case interface{ Close() }:
+		x.Close()
+	case interface{ Close() error }:
+		_ = x.Close()
+	}
+}
+
 // assemble constructs the built-in singletons in dependency order (database →
 // redis → cache → jwt/authorizer → filesystem) and stores them on the app —
 // flat assembly, no service container, no Register/Boot two-phase.
-func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
-	ctx := context.Background()
+func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults *assembledDefaults) error {
+	// Bound the startup connectivity check so an unreachable database cannot
+	// hang boot indefinitely (driver-level connect timeouts vary).
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	// cipher (app.key): the one required key. Missing → fail startup, no
 	// half-boot (crypt.md §2).
@@ -364,30 +428,32 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("bootstrap: database: %w", err)
 	}
-	// Register the close hook before Validate so a validation failure still
-	// closes any connection pools it opened. Hooks resolve the live app
-	// getters so provider overrides are closed too.
+	// Store the manager before Validate so a validation failure still closes
+	// any pools it opened. The second hook closes a provider override; the
+	// captured instance is always closed even if the getter was never set.
+	app.SetDatabase(db)
 	OnClose(func() {
-		if m := app.Database(); m != nil {
+		if m := app.Database(); m != nil && m != db {
 			_ = m.Close()
 		}
 	})
+	OnClose(func() { _ = db.Close() })
 	if err := db.Validate(ctx); err != nil {
 		return err
 	}
-	app.SetDatabase(db)
 
 	rc := redis.New(cfg.Redis)
-	// Register before Ping so a ping failure still closes the client pools.
+	// Store the client before Ping so a ping failure still closes its pools.
+	app.SetRedis(rc)
 	OnClose(func() {
-		if c := app.Redis(); c != nil {
+		if c := app.Redis(); c != nil && c != rc {
 			_ = c.Close()
 		}
 	})
+	OnClose(func() { _ = rc.Close() })
 	if err := rc.Ping(ctx).Err(); err != nil {
 		return fmt.Errorf("bootstrap: redis: %w", err)
 	}
-	app.SetRedis(rc)
 
 	// Only construct the default cache when no override is supplied, so an
 	// override does not open (and then leak) a discarded backend.
@@ -403,14 +469,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetCache(c)
 	OnClose(func() {
-		switch cl := app.Cache().(type) {
-		case nil:
-		case interface{ Close() }:
-			cl.Close()
-		case interface{ Close() error }:
-			_ = cl.Close()
+		if cur := app.Cache(); cur != nil && !sameInstance(cur, c) {
+			closeCacheBackend(cur)
 		}
 	})
+	OnClose(func() { closeCacheBackend(c) })
 	if cfg.App.Env == "production" {
 		if _, ok := c.(cache.DistributedLockStore); !ok {
 			app.Logger().Warn("cache backend is process-local; session/captcha/permissions/rate-limit are not shared across instances",
@@ -443,13 +506,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	// attached after providers via OnHTTPClient).
 	hc := httpclient.New(cfg.HttpClient, app.Logger())
 	app.SetHTTPClient(hc)
-	// Resolve the client at shutdown so a provider overriding it via
-	// SetHTTPClient also gets its idle connections closed.
+	// Close both the built client and any provider override.
 	OnClose(func() {
-		if client := app.HTTPClient(); client != nil {
+		if client := app.HTTPClient(); client != nil && client != hc {
 			client.CloseIdleConnections()
 		}
 	})
+	OnClose(func() { hc.CloseIdleConnections() })
 
 	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
 	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
@@ -464,22 +527,27 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	q = tracing.OnQueue(q)
 	app.SetQueue(q)
 	OnClose(func() {
-		if q := app.Queue(); q != nil {
-			_ = q.Close()
+		if cur := app.Queue(); cur != nil && !sameInstance(cur, q) {
+			_ = cur.Close()
 		}
 	})
+	OnClose(func() { _ = q.Close() })
 
 	// event dispatcher (bridged to <app>.events via the queue).
 	dispatcher := opts.EventDispatcher
 	if dispatcher == nil {
 		dispatcher = event.NewDispatcher(event.WithQueue(q, cfg.App.Name+".events"))
+		if defaults != nil {
+			defaults.dispatcher = dispatcher
+		}
 	}
 	app.SetEventDispatcher(dispatcher)
 	OnClose(func() {
-		if d := app.EventDispatcher(); d != nil {
+		if d := app.EventDispatcher(); d != nil && d != dispatcher {
 			d.Close()
 		}
 	})
+	OnClose(func() { dispatcher.Close() })
 
 	// i18n (locale files; missing/malformed → startup failure).
 	m, err := i18n.New(cfg.I18n)
@@ -514,6 +582,21 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	}
 	app.SetMailer(mailer)
 
+	// Rate limiting (T27): ip-keyed runs in the global slot before
+	// Session/CSRF (and before provider middleware), so rejected CSRF/auth
+	// floods are still throttled and throttled requests do not create sessions.
+	// user/ip+user need the identity; it is wired in finalizeRouter against
+	// the final Redis client and shared with the auth-failure fallback.
+	if cfg.RateLimit.Enabled && cfg.RateLimit.KeyBy != "user" && cfg.RateLimit.KeyBy != "ip+user" {
+		rl, err := middleware.RateLimit(cfg.RateLimit, app.Redis())
+		if err != nil {
+			return fmt.Errorf("bootstrap: rate limit: %w", err)
+		}
+		if r := app.Router(); r != nil {
+			r.Use(rl)
+		}
+	}
+
 	// session (server-side, values stored in the configured cache backend).
 	sessionMgr := session.New(c, cfg.Session)
 	app.SetSession(sessionMgr)
@@ -521,7 +604,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		// Fixed middleware order (middleware.md §1): Session (#7) before CSRF (#8);
 		// MethodOverride (#9) rewrites _method before gin matches the route.
 		r.UseBeforeRouting(middleware.MethodOverride())
-		r.Use(middleware.Session(sessionMgr))
+		r.Use(middleware.SessionProvider(func() *session.Manager { return app.Session() }))
 		r.Use(middleware.CSRF(cfg.Csrf))
 	}
 
@@ -559,10 +642,11 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	scheduler := cron.New(cfg.Cron, app.Logger(), c)
 	app.SetCron(scheduler)
 	OnClose(func() {
-		if s := app.Cron(); s != nil {
+		if s := app.Cron(); s != nil && s != scheduler {
 			s.Stop()
 		}
 	})
+	OnClose(func() { scheduler.Stop() })
 
 	// websocket hub (redis bus when enabled and available).
 	var bus websocket.Bus
@@ -572,13 +656,20 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	wsMgr := websocket.NewManager(cfg.WS, bus)
 	app.SetWebSocket(wsMgr)
 	OnClose(func() {
-		if m := app.WebSocket(); m != nil {
+		if m := app.WebSocket(); m != nil && m != wsMgr {
 			m.Close()
 		}
 	})
+	OnClose(func() { wsMgr.Close() })
 
-	// notification orchestrator (mail/sms/websocket + queue for async).
-	app.SetNotifier(notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue()))
+	// notification orchestrator (mail/sms/websocket + queue for async; cache
+	// backing per-channel delivery dedup is rebound after providers).
+	defaultNotifier := notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue())
+	defaultNotifier.SetDedupStore(app.Cache(), 0)
+	app.SetNotifier(defaultNotifier)
+	if defaults != nil {
+		defaults.notifier = defaultNotifier
+	}
 
 	return nil
 }
@@ -589,12 +680,29 @@ func finalizeRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := app.Router()
 
+	// user/ip+user rate limiting needs the authenticated identity, so it runs
+	// in the post-auth slot. The same limiter is passed to AuthRequired: a
+	// failed auth on a protected route falls back to the IP bucket (the same
+	// bucket anonymous requests use) instead of skipping rate limiting.
+	var userLimiter *middleware.RateLimiter
+	if cfg.RateLimit.Enabled && (cfg.RateLimit.KeyBy == "user" || cfg.RateLimit.KeyBy == "ip+user") {
+		var err error
+		userLimiter, err = middleware.NewRateLimiter(cfg.RateLimit, app.Redis())
+		if err != nil {
+			return fmt.Errorf("bootstrap: rate limit: %w", err)
+		}
+		r.SetPostAuth(userLimiter.Middleware())
+	}
+
 	if app.JWT() != nil {
 		authz := app.Authorizer()
 		r.SetAuthFactories(
 			func(mode router.AuthMode, guard string) router.MiddlewareFunc {
 				switch mode {
 				case router.AuthRequired:
+					if userLimiter != nil {
+						return middleware.AuthRequired(app.JWT(), guard, userLimiter.Check)
+					}
 					return middleware.AuthRequired(app.JWT(), guard)
 				case router.AuthOptional:
 					return middleware.AuthOptional(app.JWT(), guard)
@@ -606,21 +714,6 @@ func finalizeRouter(app *axon.Application) error {
 				return middleware.Require(authz, perms)
 			},
 		)
-	}
-
-	// Rate limiting (T27): ip-keyed runs in the global slot (before auth, so it
-	// also throttles anonymous floods); user-keyed must run after auth to see the
-	// identity, so it goes in the post-auth slot.
-	if cfg.RateLimit.Enabled {
-		rl, err := middleware.RateLimit(cfg.RateLimit, app.Redis())
-		if err != nil {
-			return fmt.Errorf("bootstrap: rate limit: %w", err)
-		}
-		if cfg.RateLimit.KeyBy == "user" || cfg.RateLimit.KeyBy == "ip+user" {
-			r.SetPostAuth(rl)
-		} else {
-			r.Use(rl)
-		}
 	}
 
 	// websocket hub (created in assemble; wired here for Upgrade routes).
@@ -688,6 +781,12 @@ func validateConfig(cfg *config.Config) error {
 	if cfg.App.Env == "production" && cfg.App.Key == "" {
 		return errors.New("bootstrap: app.key is required in production")
 	}
+	if cfg.Server.MaxBodyBytes < 0 {
+		return fmt.Errorf("bootstrap: invalid server.max_body_bytes %d (want >= 0)", cfg.Server.MaxBodyBytes)
+	}
+	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
+		return fmt.Errorf("bootstrap: invalid server.port %d (want 0..65535)", cfg.Server.Port)
+	}
 	if cfg.Cron.Timezone != "" {
 		if _, err := time.LoadLocation(cfg.Cron.Timezone); err != nil {
 			return fmt.Errorf("bootstrap: invalid cron.timezone %q: %w", cfg.Cron.Timezone, err)
@@ -726,6 +825,25 @@ func validateConfig(cfg *config.Config) error {
 // validateRoutes cross-checks route guards against the JWT registry so a
 // .Guard("typo") fails startup with an error instead of panicking inside Build.
 func validateRoutes(app *axon.Application) error {
+	routes := app.Router().Routes()
+	// Fail fast on duplicate method+path registrations or duplicate route
+	// names (both would otherwise panic inside gin Build or make URL
+	// generation ambiguous at serve time).
+	seenPath := make(map[string]bool, len(routes))
+	seenName := make(map[string]string, len(routes))
+	for _, rt := range routes {
+		key := rt.Method + " " + rt.Path
+		if seenPath[key] {
+			return fmt.Errorf("bootstrap: duplicate route %s %s", rt.Method, rt.Path)
+		}
+		seenPath[key] = true
+		if rt.Name != "" {
+			if prev, ok := seenName[rt.Name]; ok {
+				return fmt.Errorf("bootstrap: duplicate route name %q (%s and %s)", rt.Name, prev, key)
+			}
+			seenName[rt.Name] = key
+		}
+	}
 	reg := app.JWT()
 	if reg == nil {
 		return nil
@@ -734,7 +852,7 @@ func validateRoutes(app *axon.Application) error {
 	for _, name := range reg.Names() {
 		known[name] = true
 	}
-	for _, rt := range app.Router().Routes() {
+	for _, rt := range routes {
 		if rt.Guard != "" && !known[rt.Guard] {
 			return fmt.Errorf("bootstrap: route %s %s references unknown jwt guard %q", rt.Method, rt.Path, rt.Guard)
 		}
@@ -756,6 +874,11 @@ func staticHandler(next http.Handler, dir string) http.Handler {
 	if err != nil {
 		return next
 	}
+	// Resolve the root itself so symlinked public directories still compare
+	// correctly against per-file EvalSymlinks results.
+	if realRoot, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = realRoot
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
@@ -766,21 +889,49 @@ func staticHandler(next http.Handler, dir string) http.Handler {
 		if rel == "" {
 			rel = "index.html"
 		}
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if within, err := filepath.Rel(root, full); err == nil && !strings.HasPrefix(within, "..") {
-			if fi, err := os.Stat(full); err == nil {
-				if fi.IsDir() {
-					idx := filepath.Join(full, "index.html")
+		full, ok := resolveStaticPath(root, rel)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if fi, err := os.Stat(full); err == nil {
+			if fi.IsDir() {
+				if idx, iok := resolveStaticPath(root, path.Join(rel, "index.html")); iok {
 					if ifi, ierr := os.Stat(idx); ierr == nil && !ifi.IsDir() {
 						http.ServeFile(w, r, idx)
 						return
 					}
-				} else {
-					http.ServeFile(w, r, full)
-					return
 				}
+			} else {
+				http.ServeFile(w, r, full)
+				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// resolveStaticPath maps a cleaned URL-relative path to a real path under root,
+// rejecting traversal and symlinks that resolve outside the root.
+func resolveStaticPath(root, rel string) (string, bool) {
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if !withinStaticRoot(root, full) {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return "", false
+	}
+	if !withinStaticRoot(root, real) {
+		return "", false
+	}
+	return real, true
+}
+
+func withinStaticRoot(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
 }

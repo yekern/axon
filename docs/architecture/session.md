@@ -7,7 +7,7 @@
 
 ## 1. 会话（session）
 
-自研轻量**服务端** session——cookie 只放不透明 ID（`crypt.Random` 生成，见 [crypt.md](crypt.md)），数据存 gocache。评估过 `gin-contrib/sessions`：其 cookie store 把数据序列化进 cookie（4KB 上限、需额外加密），redis store 又耦合 go-redis；自研能与验证码/缓存同栈（gocache 后端在 memory/redis/ristretto 间切换）。
+自研轻量**服务端** session——cookie 只放不透明 ID（`crypt.Random` 生成，见 [crypt.md](crypt.md)），数据存框架 `cache` 层。评估过 `gin-contrib/sessions`：其 cookie store 把数据序列化进 cookie（4KB 上限、需额外加密），redis store 又耦合 go-redis；自研能与验证码/缓存同栈（缓存后端在 memory/redis/ristretto/database 间切换）。
 
 ```go
 // session/session.go
@@ -36,7 +36,7 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error
 ```
 
 - **Context 接入**：`c.Session() *Session` 是 `router/context_session.go`（T25）方法，读 KV 的 `session.Manager` 再 `From(c.Context)`；会话中间件 `middleware.Session(mgr)`（在 middleware 包）负责「无 cookie 则建新会话 → 请求结束 Save」。
-- **后端跟随 gocache**：`[cache] driver=redis` 则 session 存 redis（多实例共享），`memory` 则单机，无独立驱动配置。
+- **后端跟随框架 cache**：`[cache] driver=redis` 则 session 存 redis（多实例共享），`memory` 则单机，无独立驱动配置。
 - **防固定攻击**：登录/提权成功后调用 `Session.Regenerate()` 换新 ID（数据保留）；`SameSite=None` 必须配 `Secure=true`（启动期校验）。
 - **安全**：`HttpOnly` 默认开、`SameSite=lax`、生产 `Secure=true`（HTTPS）；ID 用 `crypto/rand`，序列化用框架 JSON 编码。
 - **TTL 滑动续期**：`Save` 刷新过期时间。
@@ -102,10 +102,10 @@ safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-19 | 会话 | 自研服务端 Session（cookie 只放不透明 ID，数据存 gocache，后端跟随 `[cache]`） |
+| Q-19 | 会话 | 自研服务端 Session（cookie 只放不透明 ID，数据存框架 cache，后端跟随 `[cache]`） |
 | Q-20 | CSRF | 自研同步令牌中间件，token 存 session，恒定时间比较，支持 header/表单字段 |
 
 ## 5. 任务
 
-- T25 会话：Session + Manager + 中间件 + gocache 后端，验收 `go test ./session -run 'TestSetGet|TestDestroy|TestTTL'`
+- T25 会话：Session + Manager + 中间件 + cache 后端，验收 `go test ./session -run 'TestSetGet|TestDestroy|TestTTL'`
 - T26 CSRF：中间件 + Token + 恒定时间比较，验收 `go test ./csrf -run 'TestPass|TestReject|TestSafeMethods'`

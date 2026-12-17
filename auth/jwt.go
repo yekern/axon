@@ -42,6 +42,15 @@ type JWTManager struct {
 	cache      cache.CacheInterface
 }
 
+// SetCache replaces the refresh-token/revocation cache backend. Bootstrap calls
+// it during provider-time SetCache propagation, before requests are served.
+func (m *JWTManager) SetCache(c cache.CacheInterface) {
+	if m == nil {
+		return
+	}
+	m.cache = c
+}
+
 // NewJWTManager builds a single guard's manager from its config and the shared
 // cache. It validates the algorithm whitelist and the secret length, applying
 // defaults for empty algo/TTL fields.

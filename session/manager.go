@@ -75,6 +75,16 @@ func New(store cache.CacheInterface, cfg config.SessionConfig) *Manager {
 	}
 }
 
+// SetCache replaces the backing cache for subsequent session loads/saves.
+// Bootstrap calls it during provider-time SetCache propagation, before
+// requests are served.
+func (m *Manager) SetCache(store cache.CacheInterface) {
+	if m == nil {
+		return
+	}
+	m.store = store
+}
+
 // From resolves the request's session from the session cookie and the cache.
 // A missing/expired/invalid cookie produces a fresh session (saved with a new
 // ID on the next Save). The resolved session is cached on the gin.Context so
@@ -112,15 +122,66 @@ func (m *Manager) From(gc *gin.Context) *Session {
 			gc:      gc,
 		}
 	}
-	// Bind the cookie before the handler chain runs: once a handler writes the
-	// response, headers are already flushed and a Set-Cookie added by the
-	// post-handler Save would be lost. Save/Destroy/Regenerate replace this
-	// header if the ID or lifecycle changes.
-	if s.id != "" {
+	// Bind a fresh session cookie before the handler chain runs: once a handler
+	// writes the response, headers are already flushed and a Set-Cookie added
+	// afterwards would be lost. Loaded sessions defer their refresh cookie to
+	// SyncCookie (before the response is written) so a concurrent
+	// Regenerate/Destroy cannot be overwritten by a stale in-flight request.
+	if s.id != "" && s.fresh {
 		m.writeCookie(gc, s.id)
 	}
 	gc.Set(sessionInstanceKey, s)
 	return s
+}
+
+// SyncCookie writes the current session cookie just before response headers are
+// flushed. Loaded sessions are re-checked against the store so a request that
+// loaded an old ID cannot re-set it (or delete a new cookie) after another
+// request rotated/destroyed the session; fresh sessions are written
+// unconditionally (saved after the handler).
+func (m *Manager) SyncCookie(gc *gin.Context, s *Session) {
+	if m == nil || gc == nil || s == nil {
+		return
+	}
+	s.mu.Lock()
+	destroyed, invalid, fresh, id := s.destroyed, s.invalid, s.fresh, s.id
+	s.mu.Unlock()
+	if destroyed || invalid || id == "" {
+		// Destroy() already emitted the clearing cookie; a stale session must
+		// not touch another request's freshly rotated cookie.
+		return
+	}
+	if !fresh {
+		if _, ok := m.load(id); !ok {
+			m.removeCookieHeader(gc)
+			return
+		}
+	}
+	m.writeCookie(gc, id)
+}
+
+// removeCookieHeader drops this manager's session cookie from Set-Cookie
+// without emitting a deletion (which would clobber a newer concurrent cookie).
+func (m *Manager) removeCookieHeader(gc *gin.Context) {
+	if gc == nil || m == nil {
+		return
+	}
+	h := gc.Writer.Header()
+	prefix := m.cookieName + "="
+	existing := append([]string(nil), h.Values("Set-Cookie")...)
+	removed := false
+	h.Del("Set-Cookie")
+	for _, v := range existing {
+		if strings.HasPrefix(v, prefix) {
+			removed = true
+			continue
+		}
+		h.Add("Set-Cookie", v)
+	}
+	if !removed {
+		// Del/Add already rebuilt the same list; nothing else to do.
+		return
+	}
 }
 
 func (m *Manager) newSession(gc *gin.Context, id string, values map[string]any) *Session {

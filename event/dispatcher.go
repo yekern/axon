@@ -22,6 +22,8 @@ type Dispatcher struct {
 	mu       sync.RWMutex
 	handlers map[string][]Handler
 	pool     *WorkerPool
+	poolSize int
+	poolSet  bool
 	mw       []Middleware
 	registry map[string]func() Event
 
@@ -35,7 +37,7 @@ type Option func(*Dispatcher)
 
 // WithPoolSize sets the worker count (default DefaultPoolSize).
 func WithPoolSize(n int) Option {
-	return func(d *Dispatcher) { d.pool = newWorkerPool(n) }
+	return func(d *Dispatcher) { d.poolSize = n; d.poolSet = true }
 }
 
 // WithMiddleware prepends middleware (innermost first; recovery is always
@@ -59,14 +61,37 @@ func WithErrorHandler(fn func(error)) Option {
 func NewDispatcher(opts ...Option) *Dispatcher {
 	d := &Dispatcher{
 		handlers: make(map[string][]Handler),
-		pool:     newWorkerPool(DefaultPoolSize),
 		registry: make(map[string]func() Event),
 		onError:  func(err error) { logger.L().Error("event: async handler error", zap.Error(err)) },
 	}
 	for _, o := range opts {
 		o(d)
 	}
+	size := DefaultPoolSize
+	if d.poolSet {
+		size = d.poolSize
+	}
+	if size < 1 {
+		size = 1
+	}
+	d.pool = newWorkerPool(size)
 	return d
+}
+
+// SetQueue replaces the queue bridge used by EmitQueue/Consume. Call during
+// assembly before the worker starts consuming.
+func (d *Dispatcher) SetQueue(q queue.Queue, topic string) {
+	d.mu.Lock()
+	d.q = q
+	d.topic = topic
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) queueBridge() (queue.Queue, string) {
+	d.mu.RLock()
+	q, topic := d.q, d.topic
+	d.mu.RUnlock()
+	return q, topic
 }
 
 // On registers a handler for name. Handlers run in registration order.
@@ -86,6 +111,9 @@ func (d *Dispatcher) Register(name string, ctor func() Event) {
 
 // Emit runs handlers synchronously in order, returning the first error.
 func (d *Dispatcher) Emit(ctx context.Context, e Event) error {
+	if e == nil {
+		return fmt.Errorf("event: nil event")
+	}
 	hs := d.handlersFor(e.Name())
 	for _, h := range hs {
 		if err := d.chain(h)(ctx, e); err != nil {
@@ -96,11 +124,20 @@ func (d *Dispatcher) Emit(ctx context.Context, e Event) error {
 }
 
 // EmitAsync dispatches on the worker pool; a handler error is logged, not
-// returned (fire-and-forget).
+// returned (fire-and-forget). Cancellation is detached (values such as trace
+// ids are preserved) because the caller's request context is canceled as soon
+// as the handler returns, before the worker necessarily runs the job.
 func (d *Dispatcher) EmitAsync(ctx context.Context, e Event) {
+	if ctx == nil {
+		ctx = context.Background()
+	} else {
+		ctx = context.WithoutCancel(ctx)
+	}
 	if !d.pool.Submit(func() {
 		if err := d.Emit(ctx, e); err != nil {
-			d.onError(err)
+			if d.onError != nil {
+				d.onError(err)
+			}
 		}
 	}) {
 		err := fmt.Errorf("event: async worker pool saturated; event %q dropped", e.Name())
@@ -131,12 +168,20 @@ func (d *Dispatcher) chain(h Handler) Handler {
 	return recoveryMiddleware(chained)
 }
 
-// recoveryMiddleware turns a handler panic into an error with a stack trace.
+// recoveryMiddleware turns a handler panic into an error with a stack trace and
+// records it through the unified logger.
 func recoveryMiddleware(h Handler) Handler {
 	return func(ctx context.Context, e Event) (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = fmt.Errorf("event: handler panic on %q: %v\n%s", e.Name(), r, debug.Stack())
+				stack := debug.Stack()
+				logCtx := ctx
+				if logCtx == nil {
+					logCtx = context.Background()
+				}
+				logger.WithContext(logCtx).Error("event: handler panic",
+					zap.String("event", e.Name()), zap.Any("panic", r), zap.ByteString("stack", stack))
+				err = fmt.Errorf("event: handler panic on %q: %v\n%s", e.Name(), r, stack)
 			}
 		}()
 		return h(ctx, e)

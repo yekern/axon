@@ -1,0 +1,17 @@
+package app
+
+import (
+	apptasks "{{.Module}}/internal/tasks"
+
+	"github.com/yekern/axon"
+)
+
+// CronServiceProvider registers generated cron tasks on the scheduler.
+type CronServiceProvider struct{}
+
+// Register applies the internal/tasks registry to app.Cron(). The scheduler is
+// started by the serve command; cross-instance leadership is enforced by the
+// framework cron lock when cron.lock_ttl > 0 with a shared cache backend.
+func (CronServiceProvider) Register(app *axon.Application) error {
+	return apptasks.Apply(app.Cron())
+}

@@ -75,7 +75,7 @@ app.Validator().Register("mobile_cn", func(fl validator.FieldLevel) bool {
 ## 4. 示例与验证
 
 - 生成项目:`internal/requests/echo.go` + `internal/handlers/ping.go`(`POST /api/echo`);`examples/validation.go` 展示 tag 写法。
-- 验证:
+- 验证(先启动 `go run . serve`):
   ```bash
   curl -s -X POST http://127.0.0.1:8080/api/echo -H 'Content-Type: application/json' -d '{}'
   # 422 {"code":10001, ..., "data":{"message":"必填字段不能为空"}}

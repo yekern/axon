@@ -43,7 +43,7 @@ func TestHello(t *testing.T) {
 }
 ```
 
-`Request` harness 支持 `GET/POST/PUT/DELETE`、header、JSON body、query、cookie;`WithAuth` 可注入 `support.Identity` 模拟已登录用户;响应断言 `AssertStatus`、`AssertCode`、`AssertData`、`JSON` 等。
+`Request` harness 支持 `GET/POST/PUT/DELETE`、`WithHeader`、`WithJSON`、`WithAuth`(注入 `support.Identity` 模拟已登录用户);query 直接写在路径中(如 `/x?page=2`)。响应断言为 `AssertStatus`、`AssertCode`、`JSON`(没有 `AssertData`;需要取字段时用 `JSON` 解码)。
 
 ## 3. 数据库测试
 
@@ -69,8 +69,9 @@ func TestUserRepository(t *testing.T) {
 ```bash
 go test ./...
 go test -race ./router ./cookie ./cache ./queue ./session ./websocket
-go test ./handler_pkg -run TestHello -v
+go test ./bootstrap -run TestBootstrapCookie -v   # 单个测试示例(框架仓库内)
 ```
+生成项目内测试示例：`go test ./internal/handlers -run TestUser -v`（先执行 `axon make handler User && axon make test User`）。
 
 - 生成项目示例:`scripts` 无;按需为 handler/service 补 `_test.go`;框架自身测试可作为参照:
   - `testutil/testutil_test.go`(App/Request/WithAuth/Assert/TestDB)
@@ -79,5 +80,6 @@ go test ./handler_pkg -run TestHello -v
 ## 5. 注意
 
 - `testutil` 的 `NewApp` 不运行生产静态/中间件完整链;需要端到端中间件行为时用 `bootstrap.Bootstrap` + `miniredis`/temp sqlite(参考 `bootstrap/bootstrap_test.go`)。
+- 框架当前 `go test ./...` 与 `go test -race ./...` 均通过;新增用例覆盖限流失败回退、通知丢头重投去重、Redis 延迟原子迁移、WebSocket 入站回调、`SetCache` 传播与 `-race` 回归。
 - 测试中若调用 `bootstrap.Bootstrap`,务必 `defer bootstrap.RunCloseHooks()` 清理 hooks/probes。
-- 并发测试注意全局 `time.Local`/全局 tracing/logger 的隔离(框架新增 bootstrap 用例单独 `-race` 验证时注意已知 `applyEnv` 全局时区写入问题)。
+- 并发测试注意全局 `time.Local`/全局 tracing/logger 的隔离;`bootstrap.Bootstrap` 仅在时区变化时写 `time.Local`,且会等待 websocket bus 订阅 goroutine 退出,`go test -race ./bootstrap ./router` 已通过。

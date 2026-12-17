@@ -25,10 +25,12 @@ type Dispatcher struct {
 func NewDispatcher(opts ...Option) *Dispatcher
 func (d *Dispatcher) On(name string, h Handler)                // 注册
 func (d *Dispatcher) Emit(ctx context.Context, e Event) error  // 同步：顺序执行，返回首个 error
-func (d *Dispatcher) EmitAsync(ctx context.Context, e Event)   // 异步：投 worker pool，失败记日志
+func (d *Dispatcher) EmitAsync(ctx context.Context, e Event)   // 异步：投 worker pool，失败记日志；剥离取消但保留 context value
 ```
 
-- **panic 恢复**：每个 handler 外包 recovery 中间件，panic 记入统一日志，不击穿进程。
+- **panic 恢复**：每个 handler 外包 recovery 中间件，panic 记入统一日志，不击穿进程；worker pool 对任意异步 job 的 panic 也做兜底 recover；`Emit(nil)` 返回错误而不是 panic。
+- **错误语义**：`Emit` 顺序执行并在首个 error 返回；`EmitAsync` 无返回值，错误经 `onError` 记录（`WithErrorHandler(nil)` 安全忽略）；`EmitAsync` 对调用方 ctx 做 `context.WithoutCancel`，避免 HTTP 请求结束后任务拿到已取消上下文。
+- **覆盖重绑**：Provider 覆盖 `app.SetQueue` 后，bootstrap 会把默认 dispatcher 的队列桥接到最终 queue；`Dispatcher.SetQueue` 也可在启动期手动替换。
 - **有界并发**：异步走 worker pool（`pool size` 可配），替代裸 `go func()`。
 - **队列桥接**：`EmitQueue(ctx, e)` 把事件序列化后 `queue.Publish` 到约定 topic，消费端 `Consume` 回来再 `Emit`——复用 [queue.md](queue.md) 的重试/死信。
 - **序列化契约**：事件注册表 `Register(name string, ctor func() Event)` 建立「事件名 ↔ 类型」映射；`EmitQueue` 编码为 JSON（消息体含 `type` 字段 + payload），消费端按 `type` 反序列化还原具体 `Event` 再 `Emit`。未知 `type` 记日志并进死信，不丢不崩。

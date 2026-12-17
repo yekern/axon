@@ -1,0 +1,163 @@
+package bootstrap_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap"
+	"github.com/yekern/axon/cache"
+	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/support"
+)
+
+func TestBootstrapRejectsDuplicateRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/dup", func(c *router.Context) { c.Success("1") }).Name("first")
+			a.Router().GET("/dup", func(c *router.Context) { c.Success("2") }).Name("second")
+			return nil
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "duplicate route") {
+		t.Fatalf("Bootstrap error = %v, want duplicate route error", err)
+	}
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapUserRateLimitCoversAuthFailures(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.RateLimit = config.RateLimitConfig{
+				Enabled: true, Driver: "memory", Requests: 1, Window: "1m", KeyBy: "user",
+			}
+			return nil
+		},
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/me", func(c *router.Context) {
+				c.Success(c.Identity().UserID)
+			}).Auth()
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	h := app.Router().Handler()
+
+	// Missing token on a protected route: first failure 401, second 429 via
+	// the IP fallback bucket shared with anonymous traffic.
+	for i, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/me", nil))
+		if w.Code != want {
+			t.Fatalf("anonymous request %d = %d, want %d (body=%s)", i, w.Code, want, w.Body.String())
+		}
+	}
+
+	// Authenticated requests use the user bucket, not the IP fallback bucket.
+	access, _, err := app.JWT().Default().Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	for i, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		req := httptest.NewRequest(http.MethodGet, "/me", nil)
+		req.Header.Set("Authorization", "Bearer "+access)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("authenticated request %d = %d, want %d (body=%s)", i, w.Code, want, w.Body.String())
+		}
+	}
+}
+
+type countingCache struct {
+	cache.CacheInterface
+	mu   sync.Mutex
+	sets int
+}
+
+func (c *countingCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	c.mu.Lock()
+	c.sets++
+	c.mu.Unlock()
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func (c *countingCache) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sets
+}
+
+func TestBootstrapSetCachePropagatesToBuiltComponents(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	wrapped, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	rec := &countingCache{CacheInterface: wrapped}
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.SetCache(rec)
+			a.Router().GET("/sess", func(c *router.Context) {
+				c.Session().Set("k", "v")
+				c.Success("ok")
+			})
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	ctx := context.Background()
+	// captcha writes challenges through the overridden cache.
+	before := rec.count()
+	if _, _, err := app.Captcha().Generate(ctx); err != nil {
+		t.Fatalf("Captcha.Generate: %v", err)
+	}
+	if rec.count() <= before {
+		t.Fatal("captcha did not write to overridden cache")
+	}
+	// JWT Sign persists the refresh token through the overridden cache.
+	before = rec.count()
+	if _, _, err := app.JWT().Default().Sign(&support.Identity{UserID: "u1"}); err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	if rec.count() <= before {
+		t.Fatal("JWT refresh token did not write to overridden cache")
+	}
+	// The global session middleware resolves app.Session(), which was rebound.
+	before = rec.count()
+	w := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sess", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /sess = %d %s", w.Code, w.Body.String())
+	}
+	if rec.count() <= before {
+		t.Fatal("session did not write to overridden cache")
+	}
+}

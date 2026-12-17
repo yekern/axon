@@ -1,8 +1,13 @@
 package event
 
 import (
+	"runtime/debug"
 	"sync"
 	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/yekern/axon/logger"
 )
 
 // submitWait bounds how long Submit blocks when the buffer is full. Bounded
@@ -34,16 +39,25 @@ func newWorkerPool(size int) *WorkerPool {
 
 func (p *WorkerPool) run() {
 	defer p.wg.Done()
+	exec := func(fn func()) {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error("event: worker pool job panic",
+					zap.Any("panic", r), zap.ByteString("stack", debug.Stack()))
+			}
+		}()
+		fn()
+	}
 	for {
 		select {
 		case fn := <-p.jobs:
-			fn()
+			exec(fn)
 		case <-p.done:
 			// Drain jobs buffered before Close, then exit.
 			for {
 				select {
 				case fn := <-p.jobs:
-					fn()
+					exec(fn)
 				default:
 					return
 				}

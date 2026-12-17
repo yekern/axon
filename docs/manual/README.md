@@ -5,7 +5,17 @@
 > 契约:[framework-overview.md](../architecture/framework-overview.md)、`docs/architecture/*.md`
 > 取代:无|被取代:无
 
-本目录按**能力/功能**拆分使用说明(索引 1 篇 + 能力文档 27 篇,共 28 篇),每篇包含配置键、接入方式、使用步骤、示例代码、生成项目对应文件和注意事项。设计契约、边界与决策仍以 `docs/architecture/` 为准。
+本目录包含**全局入门**与**按能力/功能**拆分的使用说明(索引 1 篇 + 全局入门 3 篇 + 能力文档 27 篇,共 31 篇)。第一次使用请先读下面「全局入门」;每篇能力文档包含配置键、接入方式、使用步骤、示例代码、生成项目对应文件和注意事项。设计契约、边界与决策仍以 `docs/architecture/` 为准。
+
+## 全局入门(先读这些)
+
+| 文档 | 回答什么问题 |
+|---|---|
+| [getting-started.md](getting-started.md) | 如何安装/构建 CLI、创建第一个项目、启动并验证、常见排错 |
+| [project-structure.md](project-structure.md) | 生成项目的目录结构、启动与请求链路、ServiceProvider 与扩展位置 |
+| [configuration.md](configuration.md) | 配置如何加载/覆盖、全部配置段与默认值、环境变量、生产校验、多实例清单 |
+
+仓库根目录 [README.md](../../README.md) 是统一总入口(项目介绍、安装、5 分钟快速开始、目录与配置速览、文档地图)。
 
 ## 文档索引
 
@@ -49,7 +59,7 @@
 ### 生成项目如何运行
 
 ```bash
-cd <project>
+cd demo   # 进入 axon new example.com/demo 生成的项目目录
 go mod tidy
 go run . migrate            # 执行 starter post 表迁移
 go run . seed               # 运行 starter PostSeeder(写入 2 条 post)
@@ -62,16 +72,15 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 
 ### 配置总则
 
-- 加载顺序(低→高):代码默认值(`config/defaults.go`)→ `config.toml` → `AXON_*` 环境变量(`.` 替换为 `_`,如 `AXON_QUEUE_DRIVER`)。
+- 完整全局配置说明见 [configuration.md](configuration.md)(加载优先级、环境变量映射、全部配置段、production 安全校验、多实例清单)。
 - 密钥类配置推荐放 `.env`(已 gitignore),模板用 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用。
-- `app.env` 为 `local | dev | production`;production 自动启用 JSON→文件日志 preset、禁用 AutoMigrate、拒绝 sms/mail `log` 驱动、对单实例 cache 告警/限制 cron 锁。
-- 完整配置键见 [framework-overview.md](../architecture/framework-overview.md) §6;各能力文档给出常用键。
+- 逐键总契约见 [framework-overview.md](../architecture/framework-overview.md) §6;各能力文档给出常用键。
 
 ### 生成项目示例文件对照
 
 - Web/视图/i18n/session/cookie/CSRF:`views/home.html`、`views/prefs.html`、`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/requests/echo.go`、`app/routes/{routes,web,api,ws}.go`
-- 鉴权:`GET /api/me`(`internal/handlers/auth.go`, `.Auth()`)、`app/console/token.go`(`token:issue` 演示 JWT,production 需 `--force`)、`internal/policies` + `make policy`
-- 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/providers.go` 的 `databaseProvider` 注入 `seeders.DB = app.DB()`
+- 鉴权:`GET /api/me`(`internal/handlers/auth.go`, `.Auth()`)、`app/console/token.go`(`token:issue` 演示 JWT,production 需 `--force`)、`internal/policies` + `axon make policy`
+- 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
 - 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/events/user_registered.go`、`internal/listeners/user_registered.go`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
 - 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation,database,mail_sms,i18n}.go`(随 `go build ./...` 编译,不注册路由)
 - CLI:`app/console/{hello,token,worker}.go`;业务 Provider 接线:`app/providers.go`

@@ -48,7 +48,8 @@ func newLocalAt(d config.StorageDisk, baseURL, dir string) *local {
 }
 
 // resolve cleans the key and verifies it stays within baseDir, rejecting
-// absolute paths and ".." traversal (storage.md §2).
+// absolute paths, ".." traversal, and symlinks that escape the root
+// (storage.md §2).
 func (l *local) resolve(key string) (string, error) {
 	if key == "" {
 		return "", errors.New("storage: empty key")
@@ -58,7 +59,56 @@ func (l *local) resolve(key string) (string, error) {
 		clean == ".."+string(filepath.Separator) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("storage: path traversal in key %q", key)
 	}
-	return filepath.Join(l.dir, clean), nil
+	root, err := filepath.Abs(l.dir)
+	if err != nil {
+		return "", err
+	}
+	if realRoot, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = realRoot
+	}
+	cur := root
+	parts := strings.Split(clean, string(filepath.Separator))
+	for i, part := range parts {
+		next := filepath.Join(cur, part)
+		info, lerr := os.Lstat(next)
+		if os.IsNotExist(lerr) {
+			// Nothing below this point exists yet, so no further symlink can
+			// redirect the path; join the remaining lexical segments.
+			rest := append([]string{next}, parts[i+1:]...)
+			full := filepath.Join(rest...)
+			if !withinRoot(root, full) {
+				return "", fmt.Errorf("storage: path traversal in key %q", key)
+			}
+			return full, nil
+		}
+		if lerr != nil {
+			return "", lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			resolved, rerr := filepath.EvalSymlinks(next)
+			if rerr != nil {
+				return "", fmt.Errorf("storage: symlink %q cannot be resolved", key)
+			}
+			if !withinRoot(root, resolved) {
+				return "", fmt.Errorf("storage: path escapes root via symlink %q", key)
+			}
+			cur = resolved
+			continue
+		}
+		cur = next
+	}
+	if !withinRoot(root, cur) {
+		return "", fmt.Errorf("storage: path escapes root %q", key)
+	}
+	return cur, nil
+}
+
+func withinRoot(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
 }
 
 func (l *local) Put(_ context.Context, key string, r io.Reader, _ int64, opts ...PutOption) error {

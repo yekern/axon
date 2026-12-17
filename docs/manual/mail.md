@@ -44,15 +44,10 @@ msg := mail.Message{
     Text:    "纯文本正文",
     HTML:    "<h1>订单已发货</h1>",
     ReplyTo: "support@example.com",
-    Attachments: []mail.Attachment{{
-        Filename: "invoice.pdf",
-        Content:  pdfBytes,
-    }},
-    Inline: []mail.Attachment{{
-        Filename: "logo.png",
-        Content:  pngBytes,
-        CID:      "logo",
-    }},
+    Attachments: []mail.Attachment{
+        {Filename: "invoice.pdf", Data: pdfBytes},
+        {Filename: "logo.png", Data: pngBytes, Inline: true}, // Content-ID = Filename
+    },
 }
 err := app.Mailer().Send(ctx, msg)
 ```
@@ -72,6 +67,7 @@ err := app.Mailer().Send(ctx, msg)
 
 - `From` 为空会回退驱动默认配置;生产建议显式配置。
 - 邮件发送失败直接返回 error;调用方决定重试(队列 job / notification)。
+- `Message` 的地址/主题/自定义 Header/附件文件名会拒绝 CR/LF,自定义 Header 名必须是合法 RFC 头字段名,防止 SMTP 头注入。
 
 ## 4. 示例与验证
 

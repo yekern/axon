@@ -367,8 +367,9 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 			c.Set(string(support.NoCSRFKey), true)
 		})
 	}
-	chain = append(chain, r.wrapMW(r.global...)...)
 	if r.maxBodyBytes > 0 {
+		// Reject known-oversized bodies before any global middleware can read
+		// them (Handler skips MaxBytesReader wrapping for those requests).
 		maxBody := r.maxBodyBytes
 		chain = append(chain, r.wrap(func(c *Context) {
 			if c.Request.ContentLength > maxBody {
@@ -379,6 +380,7 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 			c.Next()
 		}))
 	}
+	chain = append(chain, r.wrapMW(r.global...)...)
 	chain = append(chain, r.wrapMW(route.middleware...)...)
 	if route.auth != AuthNone && r.authFactory != nil {
 		chain = append(chain, r.wrap(r.authFactory(route.auth, route.guard)))

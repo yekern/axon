@@ -39,11 +39,11 @@ func init() {
 ```go
 d := app.EventDispatcher()
 
-// 同步:按注册顺序内联执行监听器,任一错误聚合返回
+// 同步:按注册顺序内联执行监听器,遇到首个错误即返回
 err := d.Emit(ctx, &events.UserRegistered{UserID: "u1"})
 
-// 异步:在 dispatcher 的 worker pool 执行监听器(不阻塞当前请求)
-_ = d.EmitAsync(ctx, &events.UserRegistered{UserID: "u1"})
+// 异步:在 dispatcher 的 worker pool 执行监听器(不阻塞当前请求,无返回值)
+d.EmitAsync(ctx, &events.UserRegistered{UserID: "u1"})
 
 // 队列桥:发布到 <app>.events,由 worker 进程消费
 _ = d.EmitQueue(ctx, &events.UserRegistered{UserID: "u1"})
@@ -65,7 +65,7 @@ func init() {
     Handle("user_registered", HandleUserRegistered)
 }
 func HandleUserRegistered(ctx context.Context, e event.Event) error {
-    // 业务处理,返回 error 会让 Emit/EmitAsync 返回聚合错误
+    // 业务处理;Emit 返回首个 error,EmitAsync 记录到 onError
     return nil
 }
 ```
@@ -97,4 +97,4 @@ axon make listener OrderPaid
 
 - `EmitQueue` 依赖队列驱动不是 `sync`,且需要 worker 进程运行;否则事件会停留在队列中。
 - 队列桥反序列化依赖 `internal/events` 的构造器注册;手工新增事件类型务必在 `init` 中调用 `Register`。
-- `EmitAsync` 的 worker pool 有界,队列满时短暂等待后可能丢弃并上报 onError;强可靠场景用 `EmitQueue`。
+- `EmitAsync` 的 worker pool 有界,队列满时短暂等待后可能丢弃并上报 onError;调用方 ctx 的取消会被剥离(保留 trace 等 value),避免请求结束后异步任务拿到已取消上下文;强可靠场景用 `EmitQueue`。

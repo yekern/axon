@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,8 @@ func TestLangMiddleware(t *testing.T) {
 		want   string
 	}{
 		{"query lang", "?lang=en", "", "Hello"},
+		{"query base", "?lang=en-US", "", "Hello"},
+		{"invalid query falls back", "?lang=!!!not-a-tag", "", "你好"},
 		{"accept-language", "", "en-US,en;q=0.9", "Hello"},
 		{"default", "", "", "你好"},
 	}
@@ -61,5 +64,20 @@ func TestLangMiddleware(t *testing.T) {
 				t.Fatalf("body = %q, want %q", w.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+func TestLangOversizedInputFallsBack(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := router.NewRouter("")
+	r.SetI18n(testI18nManager(t))
+	r.Use(middleware.Lang("zh"))
+	r.GET("/hello", func(c *router.Context) { c.String(200, c.T("hello")) })
+
+	req := httptest.NewRequest("GET", "/hello?lang="+strings.Repeat("x", 5000), nil)
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, req)
+	if w.Body.String() != "你好" {
+		t.Fatalf("oversized lang body = %q, want default 你好", w.Body.String())
 	}
 }

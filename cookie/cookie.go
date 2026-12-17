@@ -175,6 +175,9 @@ func (m *Manager) Delete(gc *gin.Context, name string, opts ...Option) error {
 	if err != nil {
 		return err
 	}
+	if err := ck.Valid(); err != nil {
+		return fmt.Errorf("cookie: %w", err)
+	}
 	m.write(gc, ck)
 	return nil
 }
@@ -282,6 +285,10 @@ func (m *Manager) buildCookie(name, value string, deleting bool, opts ...Option)
 			return nil, err
 		}
 		sameSite = ss
+	}
+	// SameSite=None cookies are rejected by browsers unless Secure is set.
+	if sameSite == nethttp.SameSiteNoneMode && !secure {
+		return nil, errors.New("cookie: SameSite=None requires Secure")
 	}
 	ck := &nethttp.Cookie{
 		Name:     name,

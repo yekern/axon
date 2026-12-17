@@ -21,7 +21,7 @@ default_sign = ""
 ```
 
 - 本地默认 `log` 驱动,只写日志不发送;`app.env=production` 启动校验拒绝 `log` 驱动。
-- 签名优先级:`SendRequest.SignName` → 厂商 `sign_name` → `sms.default_sign`。
+- 签名优先级:`SendRequest.Sign` → `sms.default_sign` → 厂商 `sign_name`(配置了 `default_sign` 时覆盖厂商段)。
 
 ## 2. 发送短信
 
@@ -40,7 +40,7 @@ _ = res // *sms.SendResult:Success 数量、BizID、厂商原始信息等
 ```
 
 - `Params` 与 `ParamsMap` **不能同时提供**(驱动统一拒绝,`validateParams`);阿里云模板变量是命名的,必须用 `ParamsMap`,其它厂商二者均可(二选一)。
-- 手机号为空返回 `sms: no phone numbers`;多个手机号一次请求由各驱动批量发送。
+- 手机号为空返回 `sms: no recipient phones`;多个手机号一次请求由各驱动批量发送。
 - 自定义厂商通过 `bootstrap.Options.SmsDrivers` 注入(实现 `sms.Driver`: `Name() string` + `Open(cfg *config.SmsConfig) (Sender, error)`)。
 
 ## 3. 示例与验证

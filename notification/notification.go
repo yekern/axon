@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
@@ -48,7 +51,15 @@ type Notifier struct {
 	sms    sms.Sender
 	ws     wsSender
 	queue  queue.Queue
+
+	dedup    cache.CacheInterface
+	dedupTTL time.Duration
 }
+
+// defaultDedupTTL bounds how long per-channel delivery markers are kept when
+// async notifications are delivered through drivers that do not preserve
+// updated message headers on broker redelivery (NSQ/RocketMQ).
+const defaultDedupTTL = 24 * time.Hour
 
 // New wires the notifier with the framework abilities. Any dependency may be
 // nil; requesting its channel then fails that channel only.
@@ -58,6 +69,38 @@ func New(mailer mail.Mailer, smsSender sms.Sender, ws *websocket.Manager, q queu
 		n.ws = ws
 	}
 	return n
+}
+
+// SetDedupStore enables cache-backed per-channel delivery dedup for async
+// notifications. Drivers that do not persist updated msg.Headers on broker
+// redelivery (NSQ/RocketMQ) then still skip channels already delivered on an
+// earlier attempt. ttl <= 0 uses 24h. Call during bootstrap before serving.
+func (n *Notifier) SetDedupStore(store cache.CacheInterface, ttl time.Duration) {
+	if n == nil {
+		return
+	}
+	if ttl <= 0 {
+		ttl = defaultDedupTTL
+	}
+	n.dedup = store
+	n.dedupTTL = ttl
+}
+
+// Rebind replaces the dependencies with the application's final instances.
+// Bootstrap calls it after business providers ran so provider overrides
+// (SetMailer/SetSMS/SetWebSocket/SetQueue) are honored by the default notifier.
+func (n *Notifier) Rebind(mailer mail.Mailer, smsSender sms.Sender, ws *websocket.Manager, q queue.Queue) {
+	if n == nil {
+		return
+	}
+	n.mailer = mailer
+	n.sms = smsSender
+	if ws != nil {
+		n.ws = ws
+	} else {
+		n.ws = nil
+	}
+	n.queue = q
 }
 
 // Send delivers ntf to every requested channel. A failing channel is logged
@@ -168,6 +211,7 @@ func (n *Notifier) sendWS(ctx context.Context, ntf Notification) error {
 // queuedNotification is the serialized wire form stored by SendAsync and
 // decoded by Handle.
 type queuedNotification struct {
+	ID          string           `json:"id,omitempty"`
 	ChannelList []string         `json:"channels"`
 	MailMsg     *mail.Message    `json:"mail,omitempty"`
 	SmsReq      *sms.SendRequest `json:"sms,omitempty"`
@@ -200,7 +244,8 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 		ctx = context.Background()
 	}
 	channels := uniqueChannels(ntf.Channels())
-	env := &queuedNotification{ChannelList: channels}
+	id := uuid.NewString()
+	env := &queuedNotification{ID: id, ChannelList: channels}
 	for _, raw := range channels {
 		switch normalizeChannel(raw) {
 		case "mail":
@@ -235,6 +280,7 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 		return fmt.Errorf("notification: marshal: %w", err)
 	}
 	msg := &queue.Message{
+		ID:      id,
 		Body:    body,
 		Headers: map[string]string{"type": "notification"},
 	}
@@ -247,8 +293,10 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 // Handle decodes one queued notification message and delivers it (a queue
 // Handler). It can be registered manually or used through Consume. Channels
 // already delivered on a previous attempt are recorded in msg.Headers
-// ("axon:notified") so a retry only resends the failed channels when the queue
-// driver persists the mutated headers.
+// ("axon:notified") and, when a dedup store is configured, in the cache under
+// the notification body ID. The cache marker makes retries safe even for
+// drivers that redeliver the original broker message without mutated headers
+// (NSQ/RocketMQ): only failed channels are resent.
 func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 	if msg == nil {
 		return errors.New("notification: nil queue message")
@@ -268,6 +316,15 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 			}
 		}
 	}
+	dedupKey := func(ch string) string { return "axon:notification:delivered:" + env.ID + ":" + ch }
+	if n.dedup != nil && env.ID != "" {
+		for _, raw := range uniqueChannels(env.ChannelList) {
+			ch := normalizeChannel(raw)
+			if !notified[ch] && n.dedup.Has(ctx, dedupKey(ch)) {
+				notified[ch] = true
+			}
+		}
+	}
 	var errs []error
 	var done []string
 	for _, raw := range uniqueChannels(env.ChannelList) {
@@ -281,6 +338,12 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 		}
 		notified[ch] = true
 		done = append(done, ch)
+		if n.dedup != nil && env.ID != "" {
+			if err := n.dedup.Set(ctx, dedupKey(ch), "1", n.dedupTTL); err != nil {
+				logger.WithContext(ctx).Warn("notification: dedup marker write failed",
+					zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(err))
+			}
+		}
 	}
 	if len(done) > 0 {
 		if msg.Headers == nil {

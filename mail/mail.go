@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	stdmail "net/mail"
+	"regexp"
 	"strings"
 
 	"github.com/yekern/axon/config"
 )
+
+var headerNameRe = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
 
 // Mailer sends one email message synchronously. Batch/marketing sending is
 // meant to go through the queue; the interface itself does not embed a queue.
@@ -117,13 +120,38 @@ func canonicalDriverName(s string) string {
 }
 
 // validateMessage checks the driver-agnostic requirements: at least one
-// recipient and a text or HTML body.
+// recipient and a text or HTML body, and rejects CR/LF in address, subject,
+// attachment filename, and custom header fields so SMTP/vendor paths cannot
+// be used for header injection.
 func validateMessage(msg Message) error {
 	if len(msg.To) == 0 && len(msg.Cc) == 0 && len(msg.Bcc) == 0 {
 		return errors.New("mail: at least one recipient is required")
 	}
 	if msg.Text == "" && msg.HTML == "" {
 		return errors.New("mail: text or html body is required")
+	}
+	fields := make([]string, 0, 4+len(msg.To)+len(msg.Cc)+len(msg.Bcc))
+	fields = append(fields, msg.From, msg.Subject, msg.ReplyTo)
+	fields = append(fields, msg.To...)
+	fields = append(fields, msg.Cc...)
+	fields = append(fields, msg.Bcc...)
+	for _, v := range fields {
+		if strings.ContainsAny(v, "\r\n") {
+			return errors.New("mail: header field contains CR/LF")
+		}
+	}
+	for k, v := range msg.Headers {
+		if !headerNameRe.MatchString(k) {
+			return fmt.Errorf("mail: invalid header name %q", k)
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return fmt.Errorf("mail: header %q contains CR/LF", k)
+		}
+	}
+	for _, a := range msg.Attachments {
+		if strings.ContainsAny(a.Filename, "\r\n") {
+			return errors.New("mail: attachment filename contains CR/LF")
+		}
 	}
 	return nil
 }

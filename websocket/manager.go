@@ -135,8 +135,12 @@ func (m *Manager) selectAuthSubprotocol(r *http.Request) string {
 // Run starts the connection's read/write pumps and blocks until it closes.
 func (m *Manager) Run(c *Connection) { c.run() }
 
-// Join adds c to room.
+// Join adds c to room. Empty room names are ignored (an empty Room on a bus
+// message is the broadcast sentinel).
 func (m *Manager) Join(c *Connection, room string) {
+	if c == nil || room == "" {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.conns[c]; !ok {
@@ -168,8 +172,12 @@ func (m *Manager) Broadcast(data []byte) {
 	m.deliver(Message{Data: data})
 }
 
-// SendToRoom sends data to every connection joined to room.
+// SendToRoom sends data to every connection joined to room. An empty room
+// name is ignored (it is the broadcast sentinel in route/bus messages).
 func (m *Manager) SendToRoom(room string, data []byte) {
+	if room == "" {
+		return
+	}
 	m.deliver(Message{Room: room, Data: data})
 }
 

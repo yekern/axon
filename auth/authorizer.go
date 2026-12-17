@@ -39,6 +39,14 @@ func NewRBACAuthorizer(c cache.CacheInterface, provider PermissionProvider, vers
 	return &RBACAuthorizer{cache: c, provider: provider, version: version, ttl: ttl}
 }
 
+// SetCache replaces the permission cache backend.
+func (a *RBACAuthorizer) SetCache(c cache.CacheInterface) {
+	if a == nil {
+		return
+	}
+	a.cache = c
+}
+
 // Check evaluates required (all-of, with "|" any-of inside a code).
 func (a *RBACAuthorizer) Check(id *support.Identity, required []string) bool {
 	if id == nil || a.provider == nil {

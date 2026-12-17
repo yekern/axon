@@ -72,6 +72,6 @@ func Logout(c *router.Context) {
 
 ## 5. 注意
 
-- Session 值需能被 cache 后端序列化;redis/database 使用 gob,自定义结构体类型需提前 `gob.Register`。
+- Session 值以 JSON 编码后存入 cache(整体 map 序列化);读回时嵌套结构变为 `map[string]any`、数字变为 `float64`,需要具体类型请在业务侧转换或用 `crypt`/显式序列化。redis/database 缓存后端对该 JSON 字符串再做 gob 存储,不需要为 session 值单独 `gob.Register`。
 - `SameSite=None` 必须同时 `secure=true`(启动校验),生产环境 HTTPS 下设置 `secure=true`。
 - 并发请求对同一 session 的修改通过 per-session 锁合并;不要依赖读取后长期持有旧 `Session` 对象做跨请求写入。

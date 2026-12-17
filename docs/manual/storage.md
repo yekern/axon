@@ -13,8 +13,8 @@ default = "local"
 
 [storage.disks.local]
 driver = "local"
-path = "./storage"            # 本地磁盘根目录;URL 前缀为 app.url/storage
-domain = ""                   # 配置后 URL 使用 domain(可带 scheme)
+path = "/storage"             # URL 前缀(app.url + path + key);文件固定存放在 ./storage
+domain = ""                   # local 驱动忽略 domain
 
 # 云盘示例(凭据为空时自动退化为 memory mock,方便测试)
 # [storage.disks.oss]
@@ -24,16 +24,19 @@ domain = ""                   # 配置后 URL 使用 domain(可带 scheme)
 # access_key = "..." ; secret_key = "..."
 # domain = "cdn.example.com"
 # [storage.disks.s3]
-# driver = "s3" ; endpoint = "https://s3.amazonaws.com" ; region = "us-east-1"
+# driver = "s3" ; endpoint = "s3.amazonaws.com" ; region = "us-east-1"
 # bucket = "..." ; access_key = "..." ; secret_key = "..." ; use_ssl = true
+# (S3 不支持 acl 选项;使用 bucket policy 控制访问)
 # [storage.disks.cos] driver = "cos" ; endpoint/region/bucket/secret_id/secret_key/domain
 # [storage.disks.obs] driver = "obs" ; endpoint/bucket/access_key/secret_key/domain
 # [storage.disks.kodo] driver = "kodo" ; bucket/access_key/secret_key/domain
 ```
 
 - 支持驱动:`local`、`s3`、`oss`、`cos`、`obs`、`kodo`;自定义驱动实现 `filesystem.Driver`(`Name() string`, `Open(cfg config.StorageDisk, baseURL string) (Storage, error)`)并通过 `bootstrap.Options.FilesystemDrivers` 注入。
-- OSS/OBS/Kodo 强制 HTTPS(Kodo 签名使用 `MakePrivateURLv2`,key 自动转义);本地 `path` 限制在根目录内,防止 `..` 逃逸。
+- OSS/OBS/Kodo 强制 HTTPS(Kodo 签名使用 `MakePrivateURLv2`,key 自动转义);本地驱动固定根目录 `./storage`,`path` 是 URL 前缀。
 - `Options.Configure` 可在启动时动态追加磁盘(TOML map key 限制场景)。
+- 本地驱动按 key 校验根目录并解析符号链接,拒绝 `..`、绝对路径与指向根外的 symlink 逃逸。
+- `domain` 可带 scheme;各云驱动统一去除已有 `http(s)://` 后拼接,避免出现双 scheme。
 
 ## 2. 选择磁盘与基本操作
 
@@ -50,7 +53,7 @@ err = disk.Put(ctx, "uploads/avatar.png", bytes.NewReader(data), int64(len(data)
     filesystem.WithContentType("image/png"),
 )
 err = disk.Put(ctx, "private/secret.txt", strings.NewReader("hello"), 5,
-    filesystem.WithACL("private"), // 驱动支持时使用
+    filesystem.WithACL("private"), // OSS/COS/OBS 支持;S3 驱动显式返回不支持错误
 )
 
 // 读取/删除/存在/信息
@@ -89,5 +92,7 @@ upload, err := disk.UploadURL(ctx, "uploads/new.png", 10*time.Minute)
 ## 5. 注意
 
 - `size` 参数对部分云盘/本地校验重要;未知长度流式上传按驱动实现处理,可能触发分片/错误。
+- S3 驱动不支持逐对象 ACL(`disk.acl` 或 `WithACL` 非空会返回错误),请使用 bucket policy 或其它驱动。
 - `URL` 只在有公开 endpoint/domain 时有意义;私有文件用 `SignedURL`。
-- 云盘凭据为空时构造为 `memory` mock(便于本地/测试),不要把 mock 误用于生产。
+- OSS/COS/OBS/Kodo 凭据为空时在本地构造为 `memory` mock(便于本地/测试),不要把 mock 误用于生产;S3 不退化 mock,需要 endpoint/bucket,生产环境要求凭据(access_key/secret_key)。
+- 云盘客户端 transport 设置 dial/TLS/响应头超时与连接池上限(不设整体超时以支持流式传输);`public/` 静态文件 wrapper 会解析符号链接并拒绝指向根目录外的文件。

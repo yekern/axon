@@ -24,7 +24,7 @@ type Storage interface {
     Move(ctx context.Context, src, dst string) error
     URL(ctx context.Context, key string) string                                         // 公开访问 URL
     SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error)       // 私有临时签名 URL
-    UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error)       // 直传签名（可选能力，本地/S3 无则返回 ErrUnsupported）
+    UploadURL(ctx context.Context, key string, ttl time.Duration) (string, error)       // 直传签名（可选能力；local 返回 ErrUnsupported，S3 支持 PresignedPutObject）
 }
 
 type FileInfo struct {
@@ -56,10 +56,11 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 要点：
 
 - **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`app.SetFilesystem`；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
-- **路径安全**：`local` 驱动 `Put/Get` 前对 key 做 `path.Clean` 并校验结果仍落在固定目录 `./storage` 内，拒绝 `..` 越界与绝对路径逃逸。
-- **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；本地/S3 无法直传时返回 `ErrUnsupported`，由调用方降级为「服务端中转上传」。
-- **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。OSS/OBS/Kodo 端点与域名统一归一化后强制 HTTPS（endpoint 带不带 scheme 都可，URL 不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
-- **后端差异收敛**：各云 SDK 的 PutOption（ACL、ContentType、分片阈值、CDN 域名）统一成 `PutOption` 函数式选项，未知选项按驱动忽略或报错。
+- **路径安全**：`local` 驱动固定根目录 `./storage`，对 key 做 `path.Clean` 校验并逐段解析现有符号链接，拒绝 `..`、绝对路径与指向根外的 symlink 逃逸（读写/删除/复制/移动共用同一解析）。
+- **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；local 的 `SignedURL/UploadURL` 返回 `ErrUnsupported`，S3 支持 `PresignedPutObject`，其它不支持的驱动返回 `ErrUnsupported` 由调用方降级为「服务端中转上传」。
+- **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6；`path` 是 URL 前缀而非磁盘目录，`domain` 被忽略）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。所有云盘域名（s3/oss/cos/obs/kodo/memory mock）统一去除已有 scheme 后拼接强制 HTTPS（不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
+- **后端差异收敛**：各云 SDK 的 PutOption（ACL、ContentType、分片阈值、CDN 域名）统一成 `PutOption` 函数式选项；S3 驱动不支持逐对象 ACL，非空 `acl`/`WithACL` 返回明确错误，其它驱动按支持情况处理。
+- **云盘 HTTP 边界**：OSS/COS/OBS/Kodo 的 HTTP transport 统一配置 dial/TLS/响应头超时与连接池上限（不设置整体 Client.Timeout，避免中断流式上传/下载）；生产环境 `CheckProduction` 要求所有云盘（含 s3）具备 access_key/secret_key。
 
 ## 3. 配置
 
@@ -80,7 +81,7 @@ type StorageDisk struct {
     SecretID  string `mapstructure:"secret_id"`  // cos
     Domain    string `mapstructure:"domain"`     // 自定义绑定域名/CDN（可选，s3/oss/cos/obs/kodo 通用）
     UseSSL    bool   `mapstructure:"use_ssl"`    // s3/兼容 S3 用 HTTPS；oss/cos/obs/kodo 恒 HTTPS（忽略此字段）
-    ACL       string `mapstructure:"acl"`        // 默认私有/公开读（s3/oss/cos/obs/kodo）
+    ACL       string `mapstructure:"acl"`        // 默认私有/公开读（oss/cos/obs；s3 不支持逐对象 ACL）
 }
 ```
 
@@ -100,8 +101,8 @@ bucket = "my-bucket"
 access_key = "AKIA..."
 secret_key = "..."
 use_ssl = true                  # AWS/公网 HTTPS；本地 MinIO 可设 false
-acl = "private"                 # private | public-read
 domain = ""                     # 可选：自定义绑定域名/CDN
+# S3 不支持逐对象 acl；需要公开读请配置 bucket policy
 ```
 
 ## 4. 决策

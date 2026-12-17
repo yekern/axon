@@ -6,7 +6,7 @@ import (
 	"github.com/yekern/axon/database"
 )
 
-// SecretRecord shows database.Encrypted: plaintext in Go, ciphertext in DB.
+// SecretRecord shows crypt.Encrypted: plaintext in Go, ciphertext in DB.
 // The cipher is installed by bootstrap via crypt.SetDefault(app.Cipher()).
 type SecretRecord struct {
 	database.Model

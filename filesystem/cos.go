@@ -44,6 +44,7 @@ func newCOS(d config.StorageDisk) (Storage, error) {
 		Transport: &cos.AuthorizationTransport{
 			SecretID:  ak,
 			SecretKey: sk,
+			Transport: newCloudTransport(),
 		},
 	})
 	return &cosStorage{client: client, bucketURL: host, ak: ak, sk: sk, domain: d.Domain, acl: d.ACL}, nil
@@ -157,7 +158,7 @@ func (c *cosStorage) Move(ctx context.Context, src, dst string) error {
 
 func (c *cosStorage) URL(_ context.Context, key string) string {
 	if c.domain != "" {
-		return "https://" + strings.TrimSuffix(c.domain, "/") + "/" + escapeKey(key)
+		return "https://" + normalizeDomain(c.domain) + "/" + escapeKey(key)
 	}
 	return "https://" + c.bucketURL + "/" + escapeKey(key)
 }

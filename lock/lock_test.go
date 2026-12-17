@@ -275,7 +275,7 @@ func TestDo(t *testing.T) {
 	}()
 	<-started
 	mr.FastForward(200 * time.Millisecond)
-	key := "axon:cache:do-heartbeat"
+	key := "axon:cache:axon:lock:do-heartbeat"
 	deadline := time.Now().Add(3 * time.Second)
 	for mr.TTL(key) <= 250*time.Millisecond {
 		if time.Now().After(deadline) {

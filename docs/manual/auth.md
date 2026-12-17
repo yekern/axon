@@ -26,7 +26,7 @@ issuer = "demo"
 # ttl = "8h"
 ```
 
-- 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret` 作为 default guard 密钥(`key:generate` 输出兼容)。
+- 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret`(`AXON_JWT_SECRET`)作为 `jwt.default` 指向的 guard 密钥;`key:generate` 输出 `.env` 兼容的 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`。
 - Refresh token 存在共享 cache 中(按 `axon:refresh:<guard>:<user>` 命名空间);多实例需共享 cache。
 
 ## 2. 身份与 token 流程
@@ -118,7 +118,7 @@ func authProvider(app *axon.Application) error {
 Policy 叠加在 RBAC 之上:先按资源 Go 类型名(小写)找已注册 Policy,命中则用 Policy 决策,否则回退 RBAC。
 
 ```go
-// internal/policies/post.go(或 make policy Post 生成)
+// internal/policies/post.go(或 axon make policy Post 生成)
 type PostPolicy struct{}
 
 func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any) bool {
@@ -145,9 +145,9 @@ Handler 内:`c.Can("update", post)`,或直接 `auth.Can(id, app.Authorizer(), "u
 生成项目已带:
 - `GET /api/me`(`app/routes/api.go` + `internal/handlers/auth.go`):`.Auth()` 保护,返回 `c.Identity()` JSON;无 token 401。
 - `app/console/token.go`:`token:issue <user-id> [--tenant t1] [--roles admin,user]` 为 default guard 签发 access/refresh token;production 默认拒绝(需 `--force`)。
-- `examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies`(`make policy Post` 自动注册)。
+- `examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies`(`axon make policy Post` 自动注册)。
 
-本地验证:
+本地验证(先在另一终端启动 `go run . serve`,且 Redis 可达):
 ```bash
 TOKEN=$(go run . token:issue u1 --roles admin 2>/dev/null | sed -n 's/^access_token=//p')
 curl -i http://127.0.0.1:8080/api/me                         # 401

@@ -3,6 +3,7 @@ package cron
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,6 +70,41 @@ func TestAdd(t *testing.T) {
 	}
 }
 
+func TestStopCancelsJobContext(t *testing.T) {
+	store, _ := newRedisCache(t)
+	s := New(config.CronConfig{Enabled: true}, zap.NewNop(), store)
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	var once sync.Once
+	if err := s.Add("* * * * * *", "waiter", func(ctx context.Context) error {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	s.Start()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		s.Stop()
+		t.Fatal("job did not start")
+	}
+	done := make(chan struct{})
+	go func() { s.Stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop blocked despite cooperative job context cancellation")
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("job context was not cancelled by Stop")
+	}
+}
+
 func TestDisabled(t *testing.T) {
 	store, _ := newRedisCache(t)
 	s := New(config.CronConfig{Enabled: false}, zap.NewNop(), store)
@@ -96,6 +132,8 @@ func TestLock(t *testing.T) {
 	cfg := config.CronConfig{Enabled: true, LockTTL: 5}
 	s1 := New(cfg, zap.NewNop(), store)
 	s2 := New(cfg, zap.NewNop(), store)
+	defer s1.Stop()
+	defer s2.Stop()
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -122,13 +160,24 @@ func TestLock(t *testing.T) {
 	close(release)
 	<-done
 
-	// After the first scheduler releases, the second can run.
+	// Leader lease is held across runs: after the first short job finishes, a
+	// skewed second scheduler must still not run the same scheduled job.
+	s2.run("job", func(context.Context) error {
+		secondRuns.Add(1)
+		return nil
+	}, jobOptions{})
+	if secondRuns.Load() != 0 {
+		t.Fatalf("second scheduler ran the same job after leader finished: %d", secondRuns.Load())
+	}
+
+	// Releasing the leader (graceful Stop) lets the second instance take over.
+	s1.Stop()
 	s2.run("job", func(context.Context) error {
 		secondRuns.Add(1)
 		return nil
 	}, jobOptions{})
 	if secondRuns.Load() != 1 {
-		t.Fatalf("second scheduler did not run after release: %d", secondRuns.Load())
+		t.Fatalf("second scheduler did not run after leader stop: %d", secondRuns.Load())
 	}
 }
 
@@ -168,6 +217,8 @@ func TestRenew(t *testing.T) {
 	// the real-time renewer keeps extending.
 	s1 := New(config.CronConfig{Enabled: true, LockTTL: 1}, zap.NewNop(), store)
 	s2 := New(config.CronConfig{Enabled: true, LockTTL: 1}, zap.NewNop(), store)
+	defer s1.Stop()
+	defer s2.Stop()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan struct{})
@@ -184,7 +235,7 @@ func TestRenew(t *testing.T) {
 	// Wait (bounded) for the real-time renewer to refresh the TTL; miniredis's
 	// virtual clock only advances via FastForward.
 	// The redis cache namespaces keys with "axon:cache:" (cache.redisKeyPrefix).
-	key := "axon:cache:" + lockKeyPrefix + "long"
+	key := "axon:cache:axon:lock:" + lockKeyPrefix + "long"
 	deadline := time.Now().Add(3 * time.Second)
 	for mr.TTL(key) <= 500*time.Millisecond {
 		if time.Now().After(deadline) {
@@ -226,14 +277,26 @@ func TestRelease(t *testing.T) {
 		t.Fatal("owner release failed")
 	}
 
-	// Scheduler releases after success and after a panic.
+	// The leader lease stays held across runs (preventing skewed duplicate
+	// ticks) and is released on graceful Stop, including after a panic.
 	s.run("release-ok", func(context.Context) error { return nil }, jobOptions{})
-	if acquired, _ := ls.SetNX(ctx, lockKeyPrefix+"release-ok", "probe", time.Second); !acquired {
-		t.Fatal("lock not released after a successful run")
+	s2 := New(cfg, zap.NewNop(), store)
+	defer s2.Stop()
+	var ran atomic.Int32
+	s2.run("release-ok", func(context.Context) error { ran.Add(1); return nil }, jobOptions{})
+	if ran.Load() != 0 {
+		t.Fatal("second scheduler acquired leader lease before first stopped")
+	}
+	s.Stop()
+	s2.run("release-ok", func(context.Context) error { ran.Add(1); return nil }, jobOptions{})
+	if ran.Load() != 1 {
+		t.Fatalf("leader lease not released by Stop: ran=%d", ran.Load())
 	}
 	s.run("release-panic", func(context.Context) error { panic("boom") }, jobOptions{})
-	if acquired, _ := ls.SetNX(ctx, lockKeyPrefix+"release-panic", "probe", time.Second); !acquired {
-		t.Fatal("lock not released after a panicking run")
+	s.Stop()
+	s2.run("release-panic", func(context.Context) error { ran.Add(1); return nil }, jobOptions{})
+	if ran.Load() != 2 {
+		t.Fatalf("leader lease stuck after panicking job: ran=%d", ran.Load())
 	}
 }
 
@@ -247,6 +310,7 @@ func TestPanicRecover(t *testing.T) {
 	// Scheduler run must recover the panic and continue serving later runs.
 	store, _ := newRedisCache(t)
 	s := New(config.CronConfig{Enabled: true, LockTTL: 5}, zap.NewNop(), store)
+	defer s.Stop()
 	s.run("panic-job", func(context.Context) error { panic("boom") }, jobOptions{})
 
 	var ran atomic.Int32

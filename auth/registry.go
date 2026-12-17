@@ -21,17 +21,17 @@ type GuardRegistry struct {
 // NewGuardRegistry builds a JWTManager for every configured guard and
 // validates that the default guard exists.
 func NewGuardRegistry(cfg config.JWTConfig, c cache.CacheInterface) (*GuardRegistry, error) {
-	if len(cfg.Guards) == 0 && cfg.Secret != "" {
-		// Compatibility shorthand: a top-level jwt.secret configures the
-		// default guard (matches key:generate output).
-		cfg.Guards = map[string]config.JWTGuardConfig{"default": {Secret: cfg.Secret}}
-	}
-	if len(cfg.Guards) == 0 {
-		return nil, errors.New("auth: at least one jwt guard must be configured")
-	}
 	def := cfg.Default
 	if def == "" {
 		def = "default"
+	}
+	if len(cfg.Guards) == 0 && cfg.Secret != "" {
+		// Compatibility shorthand: a top-level jwt.secret configures the
+		// configured default guard (defaults to "default").
+		cfg.Guards = map[string]config.JWTGuardConfig{def: {Secret: cfg.Secret}}
+	}
+	if len(cfg.Guards) == 0 {
+		return nil, errors.New("auth: at least one jwt guard must be configured")
 	}
 	if _, ok := cfg.Guards[def]; !ok {
 		return nil, fmt.Errorf("auth: default guard %q not configured", def)
@@ -62,6 +62,16 @@ func (g *GuardRegistry) Get(name string) *JWTManager {
 
 // Default returns the default guard's manager.
 func (g *GuardRegistry) Default() *JWTManager { return g.Get("") }
+
+// SetCache replaces the cache backend for every guard manager.
+func (g *GuardRegistry) SetCache(c cache.CacheInterface) {
+	if g == nil {
+		return
+	}
+	for _, m := range g.guards {
+		m.SetCache(c)
+	}
+}
 
 // Names returns all configured guard names, sorted.
 func (g *GuardRegistry) Names() []string {

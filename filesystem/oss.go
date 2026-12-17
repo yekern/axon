@@ -34,7 +34,7 @@ func newOSS(d config.StorageDisk) (Storage, error) {
 	// Normalize to a bare host and force HTTPS (storage.md: OSS is HTTPS-only;
 	// use_ssl is ignored).
 	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(d.Endpoint), "https://"), "http://"), "/")
-	client, err := oss.New("https://"+host, d.AccessKey, d.SecretKey)
+	client, err := oss.New("https://"+host, d.AccessKey, d.SecretKey, oss.HTTPClient(newCloudHTTPClient()))
 	if err != nil {
 		return nil, fmt.Errorf("oss: %w", err)
 	}

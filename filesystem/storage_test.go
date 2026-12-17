@@ -273,4 +273,3 @@ func TestS3(t *testing.T) {
 		t.Fatal("List against dead endpoint succeeded, want error")
 	}
 }
-

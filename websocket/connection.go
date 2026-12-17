@@ -5,7 +5,9 @@ import (
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
+	"go.uber.org/zap"
 
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/support"
 )
 
@@ -20,6 +22,9 @@ type Connection struct {
 
 	mu    sync.Mutex
 	rooms map[string]struct{}
+
+	msgMu     sync.RWMutex
+	onMessage func(*Connection, []byte)
 
 	once sync.Once
 	done chan struct{}
@@ -38,6 +43,33 @@ func newConnection(ws *gorilla.Conn, m *Manager, id *support.Identity) *Connecti
 
 // Identity returns the authenticated identity bound to this connection.
 func (c *Connection) Identity() *support.Identity { return c.id }
+
+// OnMessage registers a callback for inbound text/binary frames. The handler
+// runs on the connection's read pump goroutine, so blocking it also stops
+// reading and pong processing; dispatch long work to another goroutine. Call
+// before Run (normally inside the Router.Upgrade onConnect callback); passing
+// nil clears the handler. Handler panics are recovered and logged.
+func (c *Connection) OnMessage(fn func(*Connection, []byte)) {
+	c.msgMu.Lock()
+	c.onMessage = fn
+	c.msgMu.Unlock()
+}
+
+func (c *Connection) dispatchInbound(data []byte) {
+	c.msgMu.RLock()
+	fn := c.onMessage
+	c.msgMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			logger.Error("websocket: inbound message handler panic",
+				zap.Any("panic", p), zap.Stack("stack"))
+		}
+	}()
+	fn(c, data)
+}
 
 // Send enqueues data for the write pump (non-blocking; drops when the buffer
 // is full).
@@ -89,9 +121,11 @@ func (c *Connection) readPump() {
 		return c.ws.SetReadDeadline(time.Now().Add(pongWait))
 	})
 	for {
-		if _, _, err := c.ws.ReadMessage(); err != nil {
+		_, data, err := c.ws.ReadMessage()
+		if err != nil {
 			return
 		}
+		c.dispatchInbound(data)
 	}
 }
 

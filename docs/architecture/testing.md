@@ -18,7 +18,7 @@
 | 测试数据 | [factory.md](factory.md) 的 factory/faker |
 | 竞态 | 收尾统一跑 `go test -race ./...`（框架自身与业务都建议） |
 
-框架自身测试（各任务的验收线 `go test ./x -run '...'`）与业务测试用**同一套** testutil——dogfooding。
+框架自身测试（各任务的验收线，例如 `go test ./captcha -run 'TestImage|TestVerify'`）与业务测试用**同一套** testutil——dogfooding。
 
 ## 3. testutil（框架提供）
 

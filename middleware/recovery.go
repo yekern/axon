@@ -15,21 +15,21 @@ import (
 // never leaked to the client (core-architecture §5).
 func Recovery() router.MiddlewareFunc {
 	return func(c *router.Context) {
-			defer func() {
-				if r := recover(); r != nil {
-					logger.WithContext(c.Request.Context()).Error("panic recovered",
-						zap.Any("panic", r),
-						zap.Stack("stack"),
-					)
-					c.Abort()
-					// If the handler already committed a response, the status is
-					// fixed and appending the envelope would corrupt the body —
-					// log only in that case.
-					if !c.Writer.Written() {
-						c.JSON(nethttp.StatusInternalServerError, http.ErrorEnvelope(http.ErrInternal, c.RequestID(), nil))
-					}
+		defer func() {
+			if r := recover(); r != nil {
+				logger.WithContext(c.Request.Context()).Error("panic recovered",
+					zap.Any("panic", r),
+					zap.Stack("stack"),
+				)
+				c.Abort()
+				// If the handler already committed a response, the status is
+				// fixed and appending the envelope would corrupt the body —
+				// log only in that case.
+				if !c.Writer.Written() {
+					c.JSON(nethttp.StatusInternalServerError, http.ErrorEnvelope(http.ErrInternal, c.RequestID(), nil))
 				}
-			}()
+			}
+		}()
 		c.Next()
 	}
 }

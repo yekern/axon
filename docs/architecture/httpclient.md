@@ -33,7 +33,7 @@ func (c *Client) R(ctx context.Context) *resty.Request  // 逃逸口：复杂请
 - **日志**：`logger` 注入——请求/响应在 debug 记一条（URL/method/status/耗时），响应体与敏感头（Authorization）不打（对齐 [logger.md](logger.md) 脱敏）。
 - **JSON 便捷**：`Get/Post/Put/Delete` 自动 `Content-Type: application/json` + 序列化/反序列化；非 2xx 返回错误（含 status + body 摘要）。
 - **TLS**：`skip_verify`（仅测试/联调用）；客户端证书首版不做。
-- **逃逸口**：`R(ctx)` 返回预配置（超时/重试/日志/request-id）的 `*resty.Request`，复杂场景（multipart、自定义头、原始 body）直接链式，不锁死。
+- **逃逸口**：`R(ctx)` 返回预配置（超时/重试/日志/request-id）的 `*resty.Request`，复杂场景（multipart、自定义头、原始 body）直接链式，不锁死。`retry>0` 时首次请求会把 `io.Reader` body 缓冲到内存以支持重放；`retry=0` 时不缓冲，保留流式上传行为。
 
 ## 3. 配置
 

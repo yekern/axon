@@ -143,6 +143,14 @@ func newBehavior(cfg config.CaptchaConfig, c cache.CacheInterface) (*behaviorCap
 	return b, nil
 }
 
+// SetCache replaces the cache backing generated behavior challenges.
+func (c *behaviorCaptcha) SetCache(store cache.CacheInterface) {
+	if c == nil {
+		return
+	}
+	c.cache = store
+}
+
 func (c *behaviorCaptcha) Generate(ctx context.Context) (string, Payload, error) {
 	id, err := newCaptchaID()
 	if err != nil {

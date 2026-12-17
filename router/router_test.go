@@ -73,23 +73,32 @@ func TestBuildChain(t *testing.T) {
 
 func TestContextShare(t *testing.T) {
 	r := newTestRouter(t)
-	seen := map[*Context]bool{}
+	var current *Context
 	var handlerSame bool
+	var leakedScope bool
 	r.Use(func(c *Context) {
-		seen[c] = true
+		current = c
+		if c.HasScope("leak") {
+			leakedScope = true
+		}
+		c.AddScope("leak")
 		c.Next()
 	})
 	r.GET("/x", func(c *Context) {
-		handlerSame = seen[c]
+		handlerSame = c == current
+		c.Status(http.StatusNoContent)
 	})
 
+	// Within a request, middleware and handler share the same *Context.
+	// Across requests sync.Pool may discard entries at any GC, so reuse is not
+	// guaranteed; what matters is that pooled state (scopes) is reset.
 	doRequest(t, r, "GET", "/x")
 	if !handlerSame {
 		t.Fatal("handler context differs from middleware context")
 	}
 	doRequest(t, r, "GET", "/x")
-	if len(seen) != 1 {
-		t.Fatalf("sync.Pool did not reuse the Context: %d distinct instances", len(seen))
+	if leakedScope {
+		t.Fatal("context scopes leaked across requests")
 	}
 }
 

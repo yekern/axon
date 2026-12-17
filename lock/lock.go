@@ -24,6 +24,10 @@ var ErrLost = errors.New("lock: ownership lost before release")
 
 const ownerBytes = 16
 
+// lockKeyPrefix namespaces lock keys inside the shared cache keyspace so an
+// ordinary cache key with the same name cannot overwrite or clear a held lock.
+const lockKeyPrefix = "axon:lock:"
+
 // Lock is a named mutual-exclusion primitive with a TTL and a random owner
 // token. Renew and Release verify the owner token, so a holder whose lock
 // expired and was taken over can neither extend nor delete the new owner's lock.
@@ -98,7 +102,7 @@ func (l *Lock) Acquire(ctx context.Context) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.store.SetNX(ctx, l.name, l.owner, l.ttl)
+	return l.store.SetNX(ctx, lockKeyPrefix+l.name, l.owner, l.ttl)
 }
 
 // Renew extends the lock TTL only when the stored owner token still matches
@@ -110,7 +114,7 @@ func (l *Lock) Renew(ctx context.Context) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.store.CompareAndRenew(ctx, l.name, l.owner, l.ttl)
+	return l.store.CompareAndRenew(ctx, lockKeyPrefix+l.name, l.owner, l.ttl)
 }
 
 // Release deletes the lock only when the stored owner token still matches this
@@ -122,7 +126,7 @@ func (l *Lock) Release(ctx context.Context) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.store.CompareAndDelete(ctx, l.name, l.owner)
+	return l.store.CompareAndDelete(ctx, lockKeyPrefix+l.name, l.owner)
 }
 
 // Do acquires the lock, runs fn while a background heartbeat renews the lock,

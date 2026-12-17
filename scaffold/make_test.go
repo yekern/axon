@@ -326,7 +326,9 @@ func TestMakeProvider(t *testing.T) {
 	got := string(b)
 	for _, want := range []string{
 		"package app",
-		"func NewUser(app *axon.Application) error",
+		"type UserServiceProvider struct{}",
+		"func (UserServiceProvider) Register(app *axon.Application) error",
+		"providerList(",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("provider file missing %q:\n%s", want, got)

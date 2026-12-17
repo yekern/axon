@@ -75,11 +75,20 @@ func (j *SendMailJob) Handle(ctx context.Context, msg *queue.Message) error {
 ## 5. 验证
 
 ```bash
-# 启动并检查 jobs 列表
-go run . worker
-# 另开终端发送 SIGTERM
-kill -TERM <pid>
-# 退出码应为 0,无 panic;日志包含 worker started: jobs=[demo send_mail]
+# 构建并在后台启动 worker(生成项目根目录;需 Redis 可达)
+go build -o /tmp/axon-worker .
+/tmp/axon-worker worker >/tmp/axon-worker.log 2>&1 &
+pid=$!
+# 等待启动完成(看到 worker started 日志)后再优雅停止
+for i in $(seq 1 50); do
+  grep -q 'worker started' /tmp/axon-worker.log && break
+  sleep 0.1
+done
+kill -TERM "$pid"
+wait "$pid"
+echo "exit=$?"
+grep 'worker started' /tmp/axon-worker.log
 ```
+预期：退出码 `0`、无 panic；日志包含 `worker started: jobs=[demo send_mail]`（先执行 `axon make job SendMail` 时）。
 
 生成项目已在 `routes:list`/`go build` 中校验 worker 模板编译;框架测试 `go test ./queue ./event ./notification ./scaffold` 覆盖各消费者基础行为。

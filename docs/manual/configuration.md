@@ -1,0 +1,380 @@
+# 配置说明
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`config/`、`bootstrap/`、`app/configure.go`、`config.toml`
+> 契约:[framework-overview.md](../architecture/framework-overview.md) §6、[core-architecture.md](../architecture/core-architecture.md)
+> 取代:无|被取代:无
+
+本文是框架的**全局配置入口**：配置文件从哪来、如何覆盖、每个配置段负责什么、production 有哪些硬校验、多实例需要改哪些键。逐能力用法与 API 示例见 [README.md](README.md) 的能力手册；逐键完整契约见 [framework-overview.md](../architecture/framework-overview.md) §6。
+
+## 1. 配置来源与优先级
+
+生成项目的配置由三层数据合并（低 → 高）：
+
+1. **代码默认值**（`config/defaults.go`，所有 leaf key 都有默认值，保证 `AXON_*` 环境变量可被发现）
+2. **`config.toml`**（固定 TOML 格式；默认路径 `./config.toml`，可用 `--config <path>` 指定；显式指定的文件不存在会启动报错，默认路径不存在时仅使用默认值/环境变量）
+3. **`.env` / 进程环境变量 `AXON_*`**（启动时自动 `godotenv.Load()` 当前目录 `.env`，不覆盖已存在的进程环境变量；然后 viper `AutomaticEnv` 读取）
+
+**代码级覆盖**：`bootstrap.Options.Configure func(*config.Config) error` 在文件/环境加载之后执行，适合动态 `storage.disks` / `database.connections` / 环境逻辑；`app/configure.go` 即生成项目的 Configure 入口。production 的日志 preset 会在 Configure 之后基于最终 `app.env` 重新应用（显式设置过 `log.format`/`log.output` 的字段不会被覆盖）。
+
+### 环境变量映射
+
+- 前缀 `AXON_`，配置路径大写并把 `.` 替换为 `_`：`app.env` → `AXON_APP_ENV`，`server.port` → `AXON_SERVER_PORT`，`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`。
+- 环境变量值按目标字段类型解析（bool/int/float/string/duration/list）；**复杂嵌套 map（如 `database.connections.*`、`storage.disks.*`）建议写在 TOML 或 `Options.Configure`**，环境变量主要覆盖标量。
+- `config.toml` 字符串值支持 `${VAR}` 占位符（仅明确 `${NAME}` 语法；普通 `$` 或 `$VAR` 原样保留），生成项目默认：
+  ```toml
+  [app]
+  key = "${AXON_APP_KEY}"
+  [jwt.guards.default]
+  secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"
+  ```
+- `.env` 不提交（生成项目 `.gitignore` 已忽略）；`.env.example` 可提交。
+- `go run . key:generate` 输出可直接粘贴到 `.env` 的两行：`AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`。
+
+> 配置不是热加载；修改后重启进程。
+
+## 2. 最小可运行配置
+
+`axon new` 会生成完整注释版 `config.toml` 和随机密钥 `.env`。关键最小项：
+
+```toml
+[app]
+name = "demo"
+env = "local"                       # local | dev | production
+key = "${AXON_APP_KEY}"             # base64(32 bytes)，来自 .env
+timezone = "UTC"
+id_strategy = "snowflake"           # snowflake | auto
+snowflake_node = 1                  # 0..1023；多实例必须不同
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[database.connections.main]
+driver = "sqlite"
+database = "storage/app.db"
+
+[redis]
+addr = "127.0.0.1:6379"             # 当前 bootstrap 启动会 Ping 校验
+```
+
+## 3. 配置段总览
+
+### 3.1 `[app]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `name` | `axon` | 应用名；日志/worker group/默认 tracer service_name 等使用 |
+| `env` | `local` | `local` / `dev` / `production`；production 触发日志 preset 与安全校验 |
+| `url` | `""` | 对外 base URL（URL 生成器、绝对 URL、签名 URL）；建议生产显式设置 |
+| `key` | `""` | 加密主密钥，`base64:` + 32 字节；生成项目从 `${AXON_APP_KEY}` 注入；生产必填 |
+| `timezone` | `UTC` | 进程时区（启动时应用）；`cron.timezone` 为空时 cron 跟随它 |
+| `id_strategy` | `snowflake` | `snowflake`（`database.Model` 雪花 ID）或 `auto`（数据库自增） |
+| `snowflake_node` | `1` | 0..1023；**多实例必须唯一**（同一毫秒/节点会碰撞） |
+
+### 3.2 `[server]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `host` / `port` | `0.0.0.0` / `8080` | HTTP 监听地址；port 0..65535 |
+| `read_timeout` / `write_timeout` | `10` / `10` 秒 | `http.Server` 读写超时 |
+| `read_header_timeout` | `5` 秒 | 读请求头超时 |
+| `idle_timeout` | `60` 秒 | keep-alive 空闲超时 |
+| `shutdown_timeout` | `10` 秒 | 优雅关闭等待时间；超时后强制关闭剩余连接 |
+| `max_body_bytes` | `8388608` (8 MiB) | 请求体上限；已知 Content-Length 直接 413，未知长度用 `MaxBytesReader` 限读；`0` 关闭限制，负数启动报错 |
+| `trusted_proxies` | 内网三段 CIDR | Gin 可信代理解析（`ClientIP`、`ratelimit.trust_proxy=true` 使用） |
+
+### 3.3 `[database]` / `[database.connections.<name>]`
+
+| 键 | 默认/取值 | 说明 |
+|---|---|---|
+| `database.default` | `main` | 默认连接名；必须存在于 `connections` |
+| `driver` | `sqlite` / `mysql` / `postgres` | 每连接驱动 |
+| `database` | — | sqlite 为文件路径（自动建父目录）；MySQL/PG 为库名 |
+| `host` / `port` | 驱动默认端口 | MySQL/PG 连接地址（框架拼接 DSN，不手写 DSN） |
+| `username` / `password` | `""` | 数据库凭据 |
+| `params` | map | 驱动额外参数（覆盖默认参数） |
+| `max_open_conns` / `max_idle_conns` / `conn_max_lifetime` | 内置默认 | 连接池参数，按需调整（`conn_max_lifetime` 为秒） |
+| `log_level` | 空（继承 `log.gorm_level`） | 单连接 GORM 日志级别 |
+
+- bootstrap 启动时会做连通性校验（10s 超时）；失败即启动失败。
+- `app.env=production` 禁用 `AutoMigrate`，表结构必须走 `go run . migrate`（`migrations/*.sql`）。
+- 业务 CRUD 用 `database.Repository[T]`；复杂查询走 `repo.DB()`（见 [database.md](database.md)）。
+
+### 3.4 `[redis]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `addr` | `127.0.0.1:6379` | Redis 地址；**当前 bootstrap 启动会 Ping 校验连通性** |
+| `password` | `""` | Redis 密码 |
+| `db` | `0` | DB 编号 |
+| `pool_size` | `100` | go-redis 连接池大小 |
+
+Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、限流（redis 驱动）、分布式锁、WebSocket 跨实例 bus 复用。
+
+### 3.5 `[cache]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `driver` | `memory` | `memory` / `redis` / `ristretto` / `database` |
+| `default_ttl` | `5m` | 未显式传 TTL 时的默认过期时间 |
+| `database.table` | `cache_entries` | database cache 表名（启动/迁移时校验表名与建表） |
+
+- 多实例部署：`session`、`captcha`、JWT refresh/revoke、RBAC 权限缓存、分布式锁、cron leader 租约要求共享后端（`redis` 或 `database`）。
+- `memory`/`ristretto` 仅单实例；production 下某些共享能力会告警/报错（cron 启用锁会直接启动失败）。
+- `database` cache 非生产自动建表，生产需 `go run . migrate`。
+- 能力细节见 [cache-redis-lock.md](cache-redis-lock.md)。
+
+### 3.6 `[jwt]` / `[jwt.guards.<name>]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `jwt.default` | `default` | 未显式 `.Guard()` 时使用的守卫名 |
+| `jwt.secret` | `""` | 简写：仅配置默认守卫时的密钥（与 `guards` 二选一；`guards` 非空时以 guards 为准） |
+| `guards.<name>.secret` | — | 必填，≥32 字节 |
+| `guards.<name>.algo` | `HS256` | `HS256` / `HS384` / `HS512` 白名单 |
+| `guards.<name>.issuer` / `audience` | `axon` / `axon-app` | 签发/校验 issuer 与 audience |
+| `guards.<name>.ttl` | `2h` | access token 有效期 |
+| `guards.<name>.refresh_ttl` | `720h` | refresh token 有效期（存 cache） |
+
+路由 `.Auth()` / `.AuthOptional()` / `.Guard("api")` 在 bootstrap 的 `validateRoutes` 阶段校验守卫名存在。详见 [auth.md](auth.md)。
+
+### 3.7 `[log]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `level` | `info` | `debug`/`info`/`warn`/`error` |
+| `format` | `console` | `console` / `json`；production 未显式设置时自动 `json` |
+| `output` | `stdout` | `stdout` / `file` / `both`；production 未显式设置时自动 `file` |
+| `gorm_level` | `warn` | GORM 日志级别 |
+| `slow_sql` | `200` | 慢 SQL 阈值（毫秒） |
+| `file.path` | `./storage/logs/app.log` | 日志文件（`output=file/both` 时） |
+| `file.max_size` / `max_age` / `max_backups` | `100` / `30` / `30` | 轮转：单文件 MB、保留天数、保留份数 |
+| `file.daily` / `local_time` / `compress` | `true`/`true`/`true` | 按天轮转、使用本地时间、gzip 压缩 |
+
+日志脱敏（密码/token/手机号/SQL 参数）与 GORM 桥接见 [logger-tracing.md](logger-tracing.md)。
+
+### 3.8 `[http_client]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `timeout` | `10` 秒 | 单次请求整体超时 |
+| `connect_timeout` | `3` 秒 | 建连超时 |
+| `retry` | `2` | 重试次数（幂等方法默认重试；`retry=0` 时 `R(ctx)` 的 `io.Reader` 不整体缓冲，保留流式上传） |
+| `retry_wait` / `retry_max_wait` | `200ms` / `2s` | 指数退避起始/上限 |
+| `max_idle_conns` / `max_idle_conns_per_host` | `100` / `10` | 连接池 |
+| `skip_verify` | `false` | **仅测试用**；生产不要开启 TLS 校验跳过 |
+
+详见 [httpclient.md](httpclient.md)。
+
+### 3.9 `[queue]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `driver` | `redis` | `redis` / `database` / `sync` / `rocketmq` / `rabbitmq` / `nsq`；production 拒绝 `sync` 与缺少地址的 broker |
+| `concurrency` | `10` | 每消费者并发度 |
+| `retry_max` | `3` | 最大重试尝试（超过进 `<topic>.dlq`） |
+| `redis.stream` / `redis.group` | `events` / `app-consumer` | Redis Streams 默认流与消费组 |
+| `database.table` | `queue_jobs` | database 队列表名（生产需 migrate） |
+| `database.poll_interval` | `100ms` | database 队列表轮询间隔（单 poller + worker pool） |
+| `rocketmq.endpoint` / `access_key` / `secret_key` / `producer_group` / `consumer_group` | `""` | RocketMQ 配置 |
+| `rabbitmq.url` / `exchange` | `""` | RabbitMQ AMQP URL 与可选 exchange |
+| `nsq.nsqd` / `nsq.lookupd` | `[]` | NSQ 直连 nsqd 地址与 lookupd（lookupd 仅 consumer 发现） |
+
+- `WithDelay` 支持：redis/database/rocketmq/rabbitmq；NSQ/sync 返回 `ErrUnsupported`。
+- 消费为 at-least-once，业务 handler 必须幂等。
+- 详见 [queue.md](queue.md) 与 [worker.md](worker.md)。
+
+### 3.10 `[cron]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 关闭后调度器不执行任何任务 |
+| `timezone` | `""` | 空跟随 `app.timezone`；IANA 时区，非法启动报错 |
+| `lock_ttl` | `60` 秒 | >0 启用跨周期 **leader 租约**；只有 leader 执行；租约每 TTL/3 续期，崩溃后最多 TTL 过期被其它实例接管；`Stop()` 释放 |
+
+多实例防重条件：`app.env=production`、`cron.enabled=true`、`lock_ttl>0`、共享 `[cache] driver=redis` 或 `database`（同一后端地址/库/表）；`memory`/`ristretto` 生产启动直接报错。详见 [cron.md](cron.md)。
+
+### 3.11 `[storage]` / `[storage.disks.<name>]`
+
+| 键 | 默认/取值 | 说明 |
+|---|---|---|
+| `storage.default` | `local` | 默认磁盘名；必须出现在 `disks`（内置自动补 `local`） |
+| `disks.<name>.driver` | `local` | `local` / `s3` / `oss` / `cos` / `obs` / `kodo` |
+| `path` | `/storage` | local 磁盘的 URL 前缀（文件固定存 `./storage` 目录） |
+| `endpoint` / `region` / `bucket` | `""` | 云盘连接参数（s3 必填 endpoint/bucket） |
+| `access_key` / `secret_key` | `""` | 云盘凭据（cos 兼容 `secret_id`）；**production 云盘必须有凭据** |
+| `domain` | `""` | 自定义 CDN/绑定域名（统一去 scheme 后按 HTTPS 拼接） |
+| `use_ssl` | `bool` | s3 用 HTTP/HTTPS；其它云盘恒 HTTPS |
+| `acl` | `""` | oss/cos/obs 支持；s3 非空会返回不支持错误 |
+
+- 本地/测试：oss/cos/obs/kodo 无凭据时退化为 memory mock；**s3 不退化 mock**，仍要求 endpoint/bucket，production 同样要求凭据。
+- 详见 [storage.md](storage.md)。
+
+### 3.12 `[session]` / `[cookie]`
+
+| 段 | 键 | 默认 | 说明 |
+|---|---|---|---|
+| session | `cookie_name` | `axon_session` | 会话 cookie 名 |
+| session | `ttl` | `7200` 秒 | 服务端会话 TTL（滑动续期） |
+| session | `http_only` / `secure` / `same_site` | `true` / `false` / `lax` | Cookie 属性；`same_site=none` 必须 `secure=true` |
+| session | `domain` / `path` | `""` / `/` | Cookie 域/路径 |
+| cookie | `path` / `domain` | `/` / `""` | 业务 Cookie 默认属性 |
+| cookie | `secure` / `http_only` / `same_site` | `false` / `true` / `lax` | 同上；`none` 必须 `secure=true` |
+| cookie | `max_age` | `0` | 秒；0=会话 Cookie；负数启动报错 |
+
+HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameSite=None` 时强制）。详见 [session.md](session.md)、[cookie.md](cookie.md)。
+
+### 3.13 `[csrf]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 关闭后不做 CSRF 校验（不推荐生产关闭） |
+| `header_name` | `X-CSRF-Token` | 非表单请求读取的 header |
+| `field_name` | `_csrf` | 表单字段名（query/form/multipart） |
+| `safe_methods` | `GET`,`HEAD`,`OPTIONS`,`TRACE` | 安全方法跳过校验；Bearer 请求按设计豁免 |
+
+详见 [csrf.md](csrf.md)。
+
+### 3.14 `[cors]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `allowed_origins` | `[]` | 精确 origin 白名单；`*` 不能与 `allow_credentials=true` 并用（启动报错） |
+| `allowed_methods` | `GET,POST,PUT,PATCH,DELETE,OPTIONS` | 预检允许方法 |
+| `allowed_headers` | `Authorization,Content-Type` | 预检允许请求头 |
+| `exposed_headers` | `[]` | 暴露给浏览器的响应头 |
+| `allow_credentials` | `false` | 是否允许携带 Cookie/凭据 |
+| `max_age` | `3600` 秒 | 预检缓存时间 |
+
+### 3.15 `[ratelimit]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 开关 |
+| `driver` | `memory` | `memory` / `redis`；多实例必须 `redis`（或由业务接受单机桶） |
+| `requests` / `window` | `100` / `1m` | 固定窗口请求数与窗口（如 `30s`、`1m`）；非法值启动报错 |
+| `key_by` | `ip` | `ip` / `user` / `ip+user` |
+| `trust_proxy` | `false` | true 时用 Gin `ClientIP()`（受 `server.trusted_proxies` 约束）；false 只用 TCP RemoteAddr |
+
+- `ip` 维度在 Session/CSRF 之前执行；`user`/`ip+user` 在鉴权后按身份计数，鉴权失败路径以 IP 回退桶计数（返回 401 前，连续失败 429）。
+- 超过限制返回 429 + `Retry-After`；后端故障 fail-open。
+
+### 3.16 `[i18n]` / `[view]` / `[vite]`
+
+| 段 | 键 | 默认 | 说明 |
+|---|---|---|---|
+| i18n | `default` | `zh` | 默认语言 |
+| i18n | `languages` | `["zh","en"]` | 加载 `<dir>/<lang>.toml`；缺文件/格式错启动失败 |
+| i18n | `dir` | `./locales` | 语言包目录 |
+| view | `dir` | `./views` | html/template 根目录；不存在时 view 能力为 nil |
+| vite | `enabled` | `false` | 是否启用 Vite 资源标签 |
+| vite | `public_dir` / `build_dir` / `hot_file` | `./public` / `build` / `hot` | 公共目录、构建产物子目录、开发 hot 文件 |
+
+详见 [i18n.md](i18n.md)、[view-vite.md](view-vite.md)。
+
+### 3.17 `[ws]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `path` | `/ws` | 文档/默认路径；实际以 `r.Upgrade(path)` 为准 |
+| `handshake_timeout` | `10` 秒 | Upgrade 握手超时 |
+| `heartbeat` | `30` 秒 | 服务端 ping 间隔 |
+| `bus_enabled` | `true` | 使用 Redis pub/sub 做多实例广播；单实例可关；多实例需要共享 `[redis]` |
+| `allowed_origins` | `[]` | 跨域 Origin 白名单；空=不限制（同源/无 Origin 始终允许） |
+
+详见 [websocket.md](websocket.md)。
+
+### 3.18 `[captcha]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `mode` | `image` | `image` / `behavior` |
+| `type` | `digit` | image 类型：`digit`/`char`/`math`/`audio` |
+| `length` / `width` / `height` | `4` / `120` / `40` | 图片验证码尺寸/长度 |
+| `behavior_type` | `slide` | 行为验证码：`slide`/`drag`/`click`/`rotate` |
+| `tolerance` | `5` | 行为验证容差 |
+| `ttl` | `120` 秒 | 验证码有效期 |
+
+验证码存储跟随 `[cache]`；多实例必须共享 cache。详见 [captcha.md](captcha.md)。
+
+### 3.19 `[sms]` / `[mail]`
+
+| 段 | 键 | 默认 | 说明 |
+|---|---|---|---|
+| sms | `driver` | `log` | `log` / `aliyun` / `tencent` / `huawei`；production 拒绝 `log` |
+| sms | `default_sign` | `""` | 默认签名；请求/厂商配置可覆盖 |
+| sms.aliyun | `access_key_id`, `access_secret`, `endpoint`, `sign_name` | — | 阿里云短信 |
+| sms.tencent | `secret_id`, `secret_key`, `region`, `sdk_app_id`, `sign_name` | — | 腾讯云短信 |
+| sms.huawei | `access_key`, `secret_key`, `region`, `endpoint`, `sign_id`, `sender` | — | 华为云短信 |
+| mail | `driver` | `log` | `log` / `smtp` / `aliyun` / `tencent` / `sendcloud`；production 拒绝 `log` |
+| mail | `from` | `""` | 默认发件人（请求未指定时） |
+| mail.smtp | `host`, `port`(0 自动: ssl→465, 否则 587), `username`, `password`, `ssl` | — | SMTP（465 隐式 TLS / 587 STARTTLS） |
+| mail.aliyun | `access_key_id`, `access_secret`, `endpoint`, `account_name` | — | 阿里云 DirectMail（不支持 Cc/内联附件） |
+| mail.tencent | `secret_id`, `secret_key`, `region`, `from_email` | — | 腾讯云 SES |
+| mail.sendcloud | `api_user`, `api_key`, `from` | — | SendCloud HTTP API |
+
+- 本地默认 `log` 驱动只写日志；production 启动会被拒绝。
+- 邮件 Subject/地址/自定义 Header/附件文件名含 CR/LF 会被 `validateMessage` 拒绝（防头注入）。详见 [mail.md](mail.md)、[sms.md](sms.md)。
+
+### 3.20 `[tracing]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 启用 OpenTelemetry OTLP gRPC tracing |
+| `endpoint` | `localhost:4317` | OTLP collector 地址 |
+| `service_name` | `""` | 空则用 `app.name` |
+| `sample_ratio` | `0.1` | 采样率 0..1 |
+
+详见 [logger-tracing.md](logger-tracing.md)。
+
+## 4. 生产安全校验清单
+
+`app.env=production` 时框架启动期执行以下检查/行为（失败即拒绝启动）：
+
+| 项 | 行为 |
+|---|---|
+| 日志 preset | 未显式设置 `log.format`/`log.output` 时自动 `json` + `file`（文件轮转） |
+| `app.key` | 必填且为有效 32 字节 base64 密钥（`crypt.NewCipher` 校验） |
+| 数据库迁移 | 禁用 `AutoMigrate`；表结构必须走版本化 `migrate` |
+| `sms.driver` / `mail.driver` | 禁止 `log` |
+| `session.same_site=none` / `cookie.same_site=none` | 必须 `secure=true` |
+| CORS | `allowed_origins=["*"]` 与 `allow_credentials=true` 不能同时出现 |
+| cron 锁 | `cron.enabled=true && lock_ttl>0` 要求 cache 实现 `cache.DistributedLockStore`（`redis` 或 `database`），`memory`/`ristretto` 启动失败 |
+| queue | `driver=sync` 拒绝；`rocketmq` 需 endpoint；`rabbitmq` 需 url；`nsq` 需 nsqd |
+| storage | `oss/cos/obs/kodo/s3` 磁盘必须有 `access_key` + `secret_key`（cos 可用 `secret_id`） |
+| 其他配置校验 | `app.env` 合法值、`snowflake_node` 0..1023、`server.port` 0..65535、`max_body_bytes>=0`、`cookie.max_age>=0`、`cron.timezone` 合法等 |
+
+建议但不强制（生产部署基线）：
+
+- HTTPS 下设置 `session.secure=true`、`cookie.secure=true`，并配置正确的 `app.url` 与 `server.trusted_proxies`。
+- `http_client.skip_verify` 保持 `false`。
+- 不要把 `.env` 提交到仓库；定期轮换密钥时使用 `AXON_APP_PREVIOUS_KEY` 保留旧密钥解密历史密文。
+- 数据库迁移、cloud 凭据、日志输出路径由部署配置注入（环境变量/secret manager）。
+
+## 5. 多实例部署配置清单
+
+两台及以上机器部署同一应用时：
+
+1. **共享缓存**：`[cache] driver="redis"`（同一 Redis `addr`/`db`）或 `"database"`（同一数据库/表）；`memory`/`ristretto` 每进程独立。
+2. **限流**：`[ratelimit] driver="redis"`（需要全局配额时）。
+3. **队列**：共享 `redis` / `database` / 真实 broker；每个实例 `go run . worker` 竞争消费同一 group；业务 handler 幂等。
+4. **cron**：`enabled=true`、`lock_ttl>0`（默认 60 秒）配合共享 cache，任务按 `cron:lock:<name>` leader 租约只由一个实例执行；`Stop()` 释放、崩溃最多 `lock_ttl` 后接管。
+5. **WebSocket 广播**：`[ws] bus_enabled=true` 复用共享 `[redis]`。
+6. **ID**：`app.snowflake_node` 每实例唯一（0..1023）；或使用 `id_strategy="auto"`。
+7. **文件**：local 磁盘只存在本机；多实例共享上传请用 s3/oss/cos/obs/kodo 或共享 NFS。
+8. **静态文件**：各实例 public/ 内容一致；Vite 构建产物需随发布同步。
+9. **配置**：每实例注入同一套配置与密钥，除 `snowflake_node` 外保持一致；`app.url` 指向负载均衡外网地址。
+
+## 6. 常见配置问题
+
+| 问题 | 处理 |
+|---|---|
+| 改了 `.env` 不生效 | 进程环境变量优先于 `.env`；检查是否已有同名 `AXON_*`；重启进程 |
+| `AXON_JWT_SECRET` 不生效 | 简写 `jwt.secret` 仅在未配置 `guards` 时使用；默认守卫名由 `jwt.default` 决定（默认 `default`），生成项目用 `AXON_JWT_GUARDS_DEFAULT_SECRET` |
+| `database.connections` 的 map 环境变量不生效 | 嵌套 map 用 `config.toml`/`Options.Configure`；环境变量优先覆盖标量 |
+| Redis 连不上导致启动失败 | 当前 bootstrap 启动会 Ping Redis；先启动 Redis 或修正 `[redis] addr` |
+| production 启动报 cron distributed lock | `[cache]` 改为 `redis` 或 `database`（共享后端），不要用 `memory` |
+| 需要不同环境配置 | 维护环境变量/secret 或 `--config config.prod.toml`；默认值 + TOML + env 三层合并 |
+
+逐键完整契约与所有字段见 [framework-overview.md](../architecture/framework-overview.md) §6 与 [bootstrap-config.md](bootstrap-config.md)；能力使用方式见 [README.md](README.md)。

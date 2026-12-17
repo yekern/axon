@@ -20,6 +20,7 @@ var (
 	snowMu     sync.Mutex
 	snowNode   *snowflake.Node
 	snowNodeOf int64
+	lastSnowID uint64
 )
 
 func init() { snowNodeID.Store(1) }
@@ -58,8 +59,16 @@ func nextSnowflake() uint64 {
 		}
 		snowNode = node
 		snowNodeOf = id
+		lastSnowID = 0
 	}
-	return uint64(snowNode.Generate().Int64())
+	// Guard against wall-clock rollback: snowflake's generator has no rollback
+	// protection and would otherwise repeat IDs or emit non-monotonic IDs.
+	next := uint64(snowNode.Generate().Int64())
+	if next <= lastSnowID {
+		next = lastSnowID + 1
+	}
+	lastSnowID = next
+	return next
 }
 
 // Model is the base class for business models: uint64 primary key, created/

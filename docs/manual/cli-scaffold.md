@@ -5,19 +5,15 @@
 > 契约:[core-architecture.md](../architecture/core-architecture.md) §6、[scaffold.md](../architecture/scaffold.md)
 > 取代:无|被取代:无
 
-## 1. 框架 CLI(axon)
+## 1. 框架 CLI(axon)与项目命令的归属
 
-构建框架命令:`go build -o axon ./cmd`。内置命令:
+构建框架命令:`go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
 
-| 命令 | 说明 |
+| 框架 CLI 命令 | 说明 |
 |---|---|
-| `axon serve` | 启动 HTTP/静态/cron,优雅关闭 |
-| `axon migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh` | goose 迁移管理 |
-| `axon routes:list` | 打印路由/权限清单 |
-| `axon key:generate` | 生成 `app.key`(base64 32B)与 `jwt.secret` |
-| `axon seed [--only a,b] [--force]` | 运行注册 seeder;production 无 `--force` 拒绝 |
-| `axon new <module> [--template default]` | 生成业务项目骨架;无参列出模板 |
+| `axon new <module>` | 生成业务项目骨架;无参列出模板;拒绝覆盖非空目录 |
 | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
+| `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
 
 - `--config <path>` 全局 flag 指定配置文件(默认 `./config.toml`);命令惰性 boot,`key:generate`/`help` 不需要加载配置/DB。
 
@@ -25,7 +21,7 @@
 
 生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure})`:
 
-- 框架内置命令:serve/migrate*/routes:list/key:generate/seed;
+- 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`key:generate`、`seed [--only a,b] [--force]`;
 - 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。
 
 自定义业务命令实现 `axon.CommandProvider`:
@@ -59,6 +55,8 @@ func (c *ReportCommand) Register(root *cobra.Command, boot func() (*axon.Applica
 
 ## 3. 生成项目模板与注册约定
 
+以下命令假设 `axon` CLI 已构建并在 `PATH` 中（见上文 `go build -o axon ./cmd`）；生成项目内命令需要 Redis 可达（bootstrap 启动校验 `[redis]`）。
+
 ```bash
 axon new example.com/demo
 cd demo
@@ -68,42 +66,55 @@ go build ./...
 
 目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。
 
+下表命令均在生成项目根目录通过 `axon` CLI 执行(`make ...` 即 `axon make ...`;`<Name>` 为占位符):
+
 | 生成器 | 输出 | 接线方式 |
 |---|---|---|
-| `make model <Name> --fields "name:string"` | `internal/models/<name>.go` | gorm 模型(支持 `time.Time`) |
-| `make repository <Name>` | `internal/repositories/<name>.go` | `database.Repository[models.<Name>]` 仓储骨架(先生成 model) |
-| `make handler <Name>` | `internal/handlers/<name>.go` | 构造 + Index;路由注册后使用 |
-| `make test <Name>` | `internal/handlers/<name>_test.go` | `testutil.NewApp` handler 测试骨架(先生成 handler) |
-| `make service <Name>` | `internal/services/<name>.go` | 构造注入;handler/路由引用 |
-| `make request <Name> --fields ...` | `internal/requests/<name>.go` | `Bind(c)` 包装 `c.BindAndValidate` |
-| `make provider <Name>` | `app/provider_<name>.go` | `package app`,append 到 `Providers` |
-| `make command <Name>` | `app/console/<name>.go` | append 到 `Commands` |
-| `make middleware <Name>` | `app/middleware_<name>.go` | `package app`,append `<Name>Middleware()` 到 `Middleware()` |
-| `make event <Name> --fields ...` | `internal/events/<name>.go` | `init` 注册事件构造器 + `Name()` |
-| `make listener <Name>` | `internal/listeners/<name>.go` | `init` 注册监听器 |
-| `make job <Name>` | `internal/jobs/<name>.go` | `init` 注册 topic;`worker` 消费 |
-| `make notification <Name>` | `internal/notifications/<name>.go` | 实现 `Notification`;直接 Send/SendAsync |
-| `make policy <Name>` | `internal/policies/<name>.go` | `init` 调用 `auth.RegisterPolicy` |
-| `make task <Name>` | `internal/tasks/<name>.go` | `init` 注册 cron 任务;provider Apply |
-| `make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down |
-| `make factory <Name>` | `database/factories/<name>.go` | `init` 注册工厂 |
-| `make seeder <Name>` | `database/seeders/<name>.go` | `init` 注册 seeder |
+| `axon make model <Name> --fields "name:string"` | `internal/models/<name>.go` | gorm 模型(支持 `time.Time`) |
+| `axon make repository <Name>` | `internal/repositories/<name>.go` | `database.Repository[models.<Name>]` 仓储骨架(先生成 model) |
+| `axon make handler <Name>` | `internal/handlers/<name>.go` | 构造 + Index;路由注册后使用 |
+| `axon make test <Name>` | `internal/handlers/<name>_test.go` | `testutil.NewApp` handler 测试骨架(先生成 handler) |
+| `axon make service <Name>` | `internal/services/<name>.go` | 构造注入;handler/路由引用 |
+| `axon make request <Name> --fields ...` | `internal/requests/<name>.go` | `Bind(c)` 包装 `c.BindAndValidate` |
+| `axon make provider <Name>` | `app/provider_<name>.go` | `package app`,`ServiceProvider` 骨架(实现 `Register`),加入 `app/providers.go` 的 `providerList(...)` |
+| `axon make command <Name>` | `app/console/<name>.go` | append 到 `Commands` |
+| `axon make middleware <Name>` | `app/middleware_<name>.go` | `package app`,append `<Name>Middleware()` 到 `Middleware()` |
+| `axon make event <Name> --fields ...` | `internal/events/<name>.go` | `init` 注册事件构造器 + `Name()` |
+| `axon make listener <Name>` | `internal/listeners/<name>.go` | `init` 注册监听器 |
+| `axon make job <Name>` | `internal/jobs/<name>.go` | `init` 注册 topic;`worker` 消费 |
+| `axon make notification <Name>` | `internal/notifications/<name>.go` | 实现 `Notification`;直接 Send/SendAsync |
+| `axon make policy <Name>` | `internal/policies/<name>.go` | `init` 调用 `auth.RegisterPolicy` |
+| `axon make task <Name>` | `internal/tasks/<name>.go` | `init` 注册 cron 任务;provider Apply |
+| `axon make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down |
+| `axon make factory <Name>` | `database/factories/<name>.go` | `init` 注册工厂 |
+| `axon make seeder <Name>` | `database/seeders/<name>.go` | `init` 注册 seeder |
 
-- 注册表自动接线:`internal/events`/`internal/listeners`/`internal/tasks` 由 `app/providers.go` 绑定;`policies`/`factories`/`seeders` 通过 blank import + `init`;`internal/jobs` 由 `worker` 命令导入。
-- 需要手动 append 的:`provider`、`command`、`middleware`(各自 slice),以及 `notification` 在调用处使用。
-- `make` 共 18 类;`make repository` 需先生成对应 model,`make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
+- 注册表自动接线:`internal/events`/`internal/listeners`/`internal/tasks` 由对应的 `EventServiceProvider`/`CronServiceProvider` 绑定;`policies`/`factories`/`seeders` 通过 blank import + `init`;`internal/jobs` 由 `worker` 命令导入。
+- 业务装配:`app/providers.go` 定义 `ServiceProvider` 接口并用 `providerList(...)` 聚合 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`;框架内置能力仍由 `bootstrap`(kernel)装配,不在模板里再建容器或两阶段。
+- 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
+- `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
+- 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
 - 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n),随 `go build ./...` 编译校验,可按需复制到业务。
 
 ## 4. 示例与验证
 
+以下示例假设在**框架仓库**构建 CLI（或将构建出的 `axon` 加入 `PATH`；已安装 CLI 可跳过前两行）;生成项目内命令需要 Redis 可达（bootstrap 启动校验 `[redis]`）：
+
 ```bash
 go build -o axon ./cmd
+export PATH="$PWD:$PATH"
+
 axon new example.com/demo
-cd demo && go mod tidy && go build ./...
+cd demo
+# 本地框架源码开发（未发布 module proxy）先执行：
+# go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
+go mod tidy && go build ./...
 go run . routes:list
 go run . hello World
 go run . token:issue u1 --roles admin
-go run . worker
+# 长驻命令在单独终端运行，Ctrl+C / SIGTERM 退出：
+# go run . serve
+# go run . worker
 axon make model Tag --fields "name:string"
 axon make repository Tag
 axon make handler Backup
@@ -125,4 +136,4 @@ go build ./...
 
 - `make` 是一次性文件生成,不自动修改路由/Provider 切片(除 init 注册表约定的类别外),生成后按上表接线。
 - 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖;本地开发需在生成项目加 `replace github.com/yekern/axon => <框架目录>` 后 `go mod tidy`。
-- `make factory` 生成依赖 gofakeit 的代码;若此前 tidy 移除了 gofakeit,需再次 `go mod tidy`。
+- `axon make factory` 生成依赖 gofakeit 的代码;若此前 tidy 移除了 gofakeit,需再次 `go mod tidy`。

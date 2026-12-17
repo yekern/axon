@@ -82,6 +82,9 @@ func serve(app *axon.Application) error {
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Error("graceful shutdown", zap.Error(err))
+			// Shutdown timed out: force-close remaining connections so close
+			// hooks do not tear down shared resources under live handlers.
+			_ = srv.Close()
 		}
 		cleanupOnce.Do(cleanup)
 	}()

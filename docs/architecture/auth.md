@@ -38,27 +38,27 @@ type JWTManager struct {
 }
 
 func (m *JWTManager) Sign(identity *Identity) (access, refresh string, err error)
-func (m *JWTManager) Parse(token string) (*Identity, error)  // 校验签名/exp/iss/aud
-func (m *JWTManager) Refresh(refreshToken string) (access string, err error)
+func (m *JWTManager) Parse(token string) (*Identity, error)  // 校验签名/exp/iss/aud/typ
+func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, err error) // 消费旧 refresh 并轮换
 func (m *JWTManager) Revoke(refreshToken string) error        // 登出/撤销
 func (m *JWTManager) RevokeAll(userID string) error           // 强制下线
 ```
 
 - **身份放 JWT**（用户 ID、租户、可选角色）；权限码不在 JWT 里，请求时经 Authorizer 解析（§5）。
 - **算法白名单**：`algo` 只允许 HS256/HS384/HS512；禁止 `none`，解析时固定用配置算法、不信任 header 的 `alg`（防 HS/RS 混淆）。
-- **校验**：签名 → `exp` → `iss`/`aud` → 租户/账号状态；任一失败返回 401。
-- **密钥来源**：多 guard 配置在 `[jwt.guards.<name>] secret`（HS，32+ 字节）；`key:generate` 生成 `app.key`（[crypt.md](crypt.md)）与 `jwt.secret` 两个独立密钥，不混用；未配置 `guards` 时顶层 `jwt.secret` 作为 default guard 的兼容简写。首版仅 HS256/HS384/HS512，不支持 RS。
+- **校验**：签名 → `exp` → `iss`/`aud` → token 类型（access/refresh 分离）；租户/账号状态（封号、禁用）不由 `Parse` 查询，业务需在鉴权后/Authorizer 中校验。任一失败返回 401。
+- **密钥来源**：多 guard 配置在 `[jwt.guards.<name>] secret`（HS，32+ 字节）；`key:generate` 生成 `.env` 兼容的 `AXON_APP_KEY`（[crypt.md](crypt.md)）与 `AXON_JWT_GUARDS_DEFAULT_SECRET` 两个独立密钥，不混用；未配置 `guards` 时顶层 `jwt.secret`（`AXON_JWT_SECRET`）作为 `jwt.default` 指向 guard 的兼容简写。首版仅 HS256/HS384/HS512，不支持 RS。
 
 ## 4. refresh token 与撤销 / 登出
 
-- access token 短 TTL（`jwt.ttl`，如 2h）；refresh token 长 TTL（`jwt.refresh_ttl`，如 30 天），存 gocache（`refresh:<jti>` → 用户/租户，TTL=refresh_ttl）。
-- **刷新**：`Refresh` 校验签名且缓存中存在 → 签发新 access；refresh 支持滑动续期。
-- **登出**：`Revoke` 从缓存删对应 `jti`；access 到 `exp` 自然失效（不维护服务端黑名单）。
-- **强制下线**：`RevokeAll(userID)` 删该用户全部 refresh——改密/封号场景。
+- access token 短 TTL（`jwt.ttl`，如 2h）；refresh token 长 TTL（`jwt.refresh_ttl`，如 30 天），存共享 cache（key `axon:refresh:<guard>:<encoded-user>:<jti>`，TTL=refresh_ttl）。
+- **刷新**：`Refresh` 校验签名且缓存中存在 → 原子消费旧 refresh 并签发新 access + 新 refresh（轮换，旧 refresh 失效）；`Refresh` 与 `RevokeAll` 按用户串行化。
+- **登出**：`Revoke` 从缓存删对应 refresh；access 到 `exp` 自然失效（不维护服务端黑名单）。
+- **强制下线**：`RevokeAll(userID)` 删该用户全部 guard 的 refresh——改密/封号场景；`InvalidateUser` 失效权限缓存并返回错误。
 
 ## 5. Authorizer / RBAC（权限）
 
-权限码在请求时经 `Authorizer` 解析，结果用 gocache 缓存。理由：权限内嵌 JWT 会导致 token 膨胀、无法即时吊销、改权限要重签；缓存查询则两者兼得。
+权限码在请求时经 `Authorizer` 解析，结果缓存在框架 `cache` 后端。理由：权限内嵌 JWT 会导致 token 膨胀、无法即时吊销、改权限要重签；缓存查询则两者兼得。
 
 ```go
 // auth/authorizer.go
@@ -69,8 +69,8 @@ type Authorizer interface {
 
 - **多权限码语义固定为 all-of**：`Route.Permissions` 多个码须全部满足；单码内部的 `any-of` 用 `|` 分隔（如 `user:read|user:write`）。
 - 内置 `RBACAuthorizer`：角色 → 权限码，查 DB（或缓存），支持超级管理员短路。
-- **多租户范围**：`Authorizer.Check` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含租户（`perm:<tenantID>:v<N>:<userID>`）。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
-- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限；`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误。
+- **多租户范围**：`Authorizer.Check` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
+- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误。
 - **refresh 并发**：`Refresh` 的消费旧 token + 签发新 token 与 `RevokeAll` 按用户串行化（`AtomicLockStore` 跨实例锁，缺失时进程内锁），避免强制下线与刷新竞争留下有效 refresh token。
 - **单请求去重**：`Check` 结果经 `Context.HasScope/AddScope`（[core-architecture.md](core-architecture.md) §4.1）缓存，同一请求重复校验直接命中（由 `middleware.Require` 维护）。
 

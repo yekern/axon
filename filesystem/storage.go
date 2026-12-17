@@ -62,8 +62,9 @@ func WithContentType(ct string) PutOption {
 	return func(o *PutOptions) { o.ContentType = ct }
 }
 
-// WithACL sets the object's access-control (driver-specific: s3 "private"|
-// "public-read", …).
+// WithACL sets the object's access-control (driver-specific; OSS/COS/OBS
+// support it, the s3 driver rejects non-empty ACLs with an error — use a
+// bucket policy instead).
 func WithACL(acl string) PutOption {
 	return func(o *PutOptions) { o.ACL = acl }
 }

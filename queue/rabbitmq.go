@@ -45,6 +45,9 @@ func (rabbitmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, er
 }
 
 func (q *rabbitMQQueue) publish(ctx context.Context, ch *amqp.Channel, exchange, routingKey string, msg *Message, expiration string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	headers := amqp.Table{}
 	for k, v := range msg.Headers {
 		headers[k] = v
@@ -52,7 +55,7 @@ func (q *rabbitMQQueue) publish(ctx context.Context, ch *amqp.Channel, exchange,
 	if msg.Attempts > 0 {
 		headers["x-attempts"] = strconv.Itoa(msg.Attempts)
 	}
-	return ch.Publish(exchange, routingKey, false, false, amqp.Publishing{
+	return ch.PublishWithContext(ctx, exchange, routingKey, false, false, amqp.Publishing{
 		ContentType:  "application/octet-stream",
 		Body:         msg.Body,
 		Headers:      headers,
@@ -116,6 +119,9 @@ func (q *rabbitMQQueue) declareTopology(ch *amqp.Channel, topic string) error {
 }
 
 func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	if msg == nil {
+		return errors.New("queue: rabbitmq publish with nil message")
+	}
 	o := resolvePublishOptions(opts)
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()

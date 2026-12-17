@@ -140,8 +140,9 @@ func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	}
 
 	db, err := gorm.Open(dialector, &gorm.Config{
-		Logger:         gormLogger,
-		NamingStrategy: schema.NamingStrategy{SingularTable: true},
+		Logger:               gormLogger,
+		NamingStrategy:       schema.NamingStrategy{SingularTable: true},
+		DisableAutomaticPing: true, // connectivity is validated via Manager.Validate(ctx)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("database: open %s: %w", conn.Driver, err)
@@ -162,4 +163,3 @@ func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	}
 	return db, nil
 }
-

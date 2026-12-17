@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 
 	"github.com/spf13/cobra"
 )
@@ -21,8 +22,12 @@ func newKeygenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cmd.Printf("app.key = %s\n", appKey)
-			cmd.Printf("jwt.secret = %s\n", secret)
+			// Print .env-compatible assignments: generated projects load a
+			// gitignored .env automatically (config.toml references these via
+			// ${AXON_APP_KEY} and ${AXON_JWT_GUARDS_DEFAULT_SECRET}).
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "AXON_APP_KEY=%s\n", appKey)
+			fmt.Fprintf(out, "AXON_JWT_GUARDS_DEFAULT_SECRET=%s\n", secret)
 			return nil
 		},
 	}
