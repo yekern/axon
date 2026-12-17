@@ -1,4 +1,4 @@
-package config
+package types
 
 // WSConfig holds the WebSocket settings.
 type WSConfig struct {

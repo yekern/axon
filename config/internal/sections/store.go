@@ -1,4 +1,4 @@
-package config
+package sections
 
 import (
 	"errors"
@@ -10,16 +10,23 @@ import (
 	"time"
 )
 
+const (
+	SourceConfig  = "config"
+	SourceRuntime = "runtime"
+	SourceTemp    = "temp"
+)
+
 type sectionTemp struct {
 	value     any
 	expiresAt time.Time
 }
 
-type sectionValue struct {
-	value     any
-	source    SectionSource
-	expiresAt time.Time
-	hasExpiry bool
+// Value is an untyped effective section value plus source/expiry metadata.
+type Value struct {
+	Value     any
+	Source    string
+	ExpiresAt time.Time
+	HasExpiry bool
 }
 
 type sectionSnapshot struct {
@@ -29,28 +36,30 @@ type sectionSnapshot struct {
 	temp    map[string]sectionTemp
 }
 
-type sectionChange struct {
-	section      string
-	old          any
-	new          any
-	oldSource    SectionSource
-	newSource    SectionSource
-	newExpiresAt time.Time
-	version      uint64
-	at           time.Time
+// Change is delivered asynchronously to section watchers.
+type Change struct {
+	Section      string
+	Old          any
+	New          any
+	OldSource    string
+	NewSource    string
+	NewExpiresAt time.Time
+	Version      uint64
+	At           time.Time
 }
 
 type sectionWatcher struct {
-	fn     func(sectionChange)
+	fn     func(Change)
 	active atomic.Bool
 }
 
 type queuedSectionChange struct {
-	change   sectionChange
+	change   Change
 	watchers []*sectionWatcher
 }
 
-type sectionStore struct {
+// Store holds merged config section values and runtime/temporary overrides.
+type Store struct {
 	mu       sync.Mutex
 	state    atomic.Pointer[sectionSnapshot]
 	version  uint64
@@ -67,12 +76,13 @@ type sectionStore struct {
 	now      func() time.Time
 }
 
-func newSectionStore(base map[string]any) *sectionStore {
+// NewStore initializes a section store with merged config base values.
+func NewStore(base map[string]any) *Store {
 	baseCopy := make(map[string]any, len(base))
 	for k, v := range base {
 		baseCopy[k] = v
 	}
-	s := &sectionStore{
+	s := &Store{
 		base:     baseCopy,
 		runtime:  map[string]any{},
 		temp:     map[string]sectionTemp{},
@@ -88,29 +98,31 @@ func newSectionStore(base map[string]any) *sectionStore {
 	return s
 }
 
-func (s *sectionStore) lookup(name string) (sectionValue, bool) {
+// Lookup returns the current effective value for name.
+func (s *Store) Lookup(name string) (Value, bool) {
 	if s == nil {
-		return sectionValue{}, false
+		return Value{}, false
 	}
 	st := s.state.Load()
 	if st == nil {
-		return sectionValue{}, false
+		return Value{}, false
 	}
 	if tv, ok := st.temp[name]; ok {
 		if s.now().Before(tv.expiresAt) {
-			return sectionValue{value: tv.value, source: SectionSourceTemp, expiresAt: tv.expiresAt, hasExpiry: true}, true
+			return Value{Value: tv.value, Source: SourceTemp, ExpiresAt: tv.expiresAt, HasExpiry: true}, true
 		}
 	}
 	if v, ok := st.runtime[name]; ok {
-		return sectionValue{value: v, source: SectionSourceRuntime}, true
+		return Value{Value: v, Source: SourceRuntime}, true
 	}
 	if v, ok := st.base[name]; ok {
-		return sectionValue{value: v, source: SectionSourceConfig}, true
+		return Value{Value: v, Source: SourceConfig}, true
 	}
-	return sectionValue{}, false
+	return Value{}, false
 }
 
-func (s *sectionStore) set(name string, value any, temporary bool, ttl time.Duration) error {
+// Set installs a persistent or temporary override for name.
+func (s *Store) Set(name string, value any, temporary bool, ttl time.Duration) error {
 	if s == nil {
 		return errors.New("config: section store is not initialized")
 	}
@@ -129,9 +141,6 @@ func (s *sectionStore) set(name string, value any, temporary bool, ttl time.Dura
 		newTemp[name] = sectionTemp{value: value, expiresAt: now.Add(ttl)}
 		s.temp = newTemp
 	} else {
-		// Drop an already-expired temp entry for this section before publishing
-		// the persistent override; otherwise a late timer callback would emit a
-		// duplicate temp -> runtime change after the override is already active.
 		if tv, ok := s.temp[name]; ok && !now.Before(tv.expiresAt) {
 			newTemp := cloneSectionTempMap(s.temp)
 			delete(newTemp, name)
@@ -148,7 +157,8 @@ func (s *sectionStore) set(name string, value any, temporary bool, ttl time.Dura
 	return nil
 }
 
-func (s *sectionStore) reset(name string) error {
+// Reset removes persistent and temporary overrides for name.
+func (s *Store) Reset(name string) error {
 	if s == nil {
 		return errors.New("config: section store is not initialized")
 	}
@@ -184,7 +194,8 @@ func (s *sectionStore) reset(name string) error {
 	return nil
 }
 
-func (s *sectionStore) watch(name string, fn func(sectionChange)) (func(), error) {
+// Watch subscribes to section changes; cancel is idempotent.
+func (s *Store) Watch(name string, fn func(Change)) (func(), error) {
 	if s == nil {
 		return nil, errors.New("config: section store is not initialized")
 	}
@@ -226,7 +237,8 @@ func (s *sectionStore) watch(name string, fn func(sectionChange)) (func(), error
 	return cancel, nil
 }
 
-func (s *sectionStore) close() {
+// Close stops timers and watchers; it is idempotent.
+func (s *Store) Close() {
 	if s == nil {
 		return
 	}
@@ -249,7 +261,7 @@ func (s *sectionStore) close() {
 	s.cond.Broadcast()
 }
 
-func (s *sectionStore) notifyLoop() {
+func (s *Store) notifyLoop() {
 	for {
 		s.mu.Lock()
 		for len(s.pending) == 0 && !s.closed {
@@ -274,12 +286,12 @@ func (s *sectionStore) notifyLoop() {
 	}
 }
 
-func invokeSectionWatcher(fn func(sectionChange), ch sectionChange) {
+func invokeSectionWatcher(fn func(Change), ch Change) {
 	defer func() { _ = recover() }()
 	fn(ch)
 }
 
-func (s *sectionStore) emitLocked(name string, oldVal sectionValue, hasOld bool, newVal sectionValue, hasNew bool, now time.Time) {
+func (s *Store) emitLocked(name string, oldVal Value, hasOld bool, newVal Value, hasNew bool, now time.Time) {
 	if !sectionChanged(oldVal, hasOld, newVal, hasNew) {
 		return
 	}
@@ -287,17 +299,17 @@ func (s *sectionStore) emitLocked(name string, oldVal sectionValue, hasOld bool,
 	if len(watchers) == 0 {
 		return
 	}
-	ch := sectionChange{
-		section:      name,
-		old:          oldVal.value,
-		new:          newVal.value,
-		oldSource:    oldVal.source,
-		newSource:    newVal.source,
-		newExpiresAt: newVal.expiresAt,
-		at:           now,
+	ch := Change{
+		Section:      name,
+		Old:          oldVal.Value,
+		New:          newVal.Value,
+		OldSource:    oldVal.Source,
+		NewSource:    newVal.Source,
+		NewExpiresAt: newVal.ExpiresAt,
+		At:           now,
 	}
 	if st := s.state.Load(); st != nil {
-		ch.version = st.version
+		ch.Version = st.version
 	}
 	target := make([]*sectionWatcher, 0, len(watchers))
 	for _, w := range watchers {
@@ -307,29 +319,29 @@ func (s *sectionStore) emitLocked(name string, oldVal sectionValue, hasOld bool,
 	s.cond.Signal()
 }
 
-func (s *sectionStore) lookupLocked(name string, now time.Time) (sectionValue, bool) {
+func (s *Store) lookupLocked(name string, now time.Time) (Value, bool) {
 	return lookupSectionState(s.state.Load(), name, now)
 }
 
-func lookupSectionState(st *sectionSnapshot, name string, now time.Time) (sectionValue, bool) {
+func lookupSectionState(st *sectionSnapshot, name string, now time.Time) (Value, bool) {
 	if st == nil {
-		return sectionValue{}, false
+		return Value{}, false
 	}
 	if tv, ok := st.temp[name]; ok {
 		if now.Before(tv.expiresAt) {
-			return sectionValue{value: tv.value, source: SectionSourceTemp, expiresAt: tv.expiresAt, hasExpiry: true}, true
+			return Value{Value: tv.value, Source: SourceTemp, ExpiresAt: tv.expiresAt, HasExpiry: true}, true
 		}
 	}
 	if v, ok := st.runtime[name]; ok {
-		return sectionValue{value: v, source: SectionSourceRuntime}, true
+		return Value{Value: v, Source: SourceRuntime}, true
 	}
 	if v, ok := st.base[name]; ok {
-		return sectionValue{value: v, source: SectionSourceConfig}, true
+		return Value{Value: v, Source: SourceConfig}, true
 	}
-	return sectionValue{}, false
+	return Value{}, false
 }
 
-func (s *sectionStore) commitLocked() *sectionSnapshot {
+func (s *Store) commitLocked() *sectionSnapshot {
 	s.version++
 	st := &sectionSnapshot{
 		version: s.version,
@@ -341,7 +353,7 @@ func (s *sectionStore) commitLocked() *sectionSnapshot {
 	return st
 }
 
-func (s *sectionStore) armTimerLocked(now time.Time) {
+func (s *Store) armTimerLocked(now time.Time) {
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -364,7 +376,7 @@ func (s *sectionStore) armTimerLocked(now time.Time) {
 	s.timer = time.AfterFunc(delay, s.onTimer)
 }
 
-func (s *sectionStore) onTimer() {
+func (s *Store) onTimer() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -382,11 +394,11 @@ func (s *sectionStore) onTimer() {
 		return
 	}
 	sort.Strings(due)
-	oldVals := make(map[string]sectionValue, len(due))
+	oldVals := make(map[string]Value, len(due))
 	oldHas := make(map[string]bool, len(due))
 	for _, name := range due {
 		tv := s.temp[name]
-		oldVals[name] = sectionValue{value: tv.value, source: SectionSourceTemp, expiresAt: tv.expiresAt, hasExpiry: true}
+		oldVals[name] = Value{Value: tv.value, Source: SourceTemp, ExpiresAt: tv.expiresAt, HasExpiry: true}
 		oldHas[name] = true
 	}
 	newTemp := cloneSectionTempMap(s.temp)
@@ -402,20 +414,20 @@ func (s *sectionStore) onTimer() {
 	}
 }
 
-func sectionChanged(oldVal sectionValue, hasOld bool, newVal sectionValue, hasNew bool) bool {
+func sectionChanged(oldVal Value, hasOld bool, newVal Value, hasNew bool) bool {
 	if hasOld != hasNew {
 		return true
 	}
 	if !hasOld {
 		return false
 	}
-	if oldVal.source != newVal.source {
+	if oldVal.Source != newVal.Source {
 		return true
 	}
-	if oldVal.hasExpiry != newVal.hasExpiry || !oldVal.expiresAt.Equal(newVal.expiresAt) {
+	if oldVal.HasExpiry != newVal.HasExpiry || !oldVal.ExpiresAt.Equal(newVal.ExpiresAt) {
 		return true
 	}
-	return !reflect.DeepEqual(oldVal.value, newVal.value)
+	return !reflect.DeepEqual(oldVal.Value, newVal.Value)
 }
 
 func cloneSectionAnyMap(m map[string]any) map[string]any {

@@ -1,4 +1,4 @@
-package config
+package types
 
 // I18nConfig holds the localization settings.
 type I18nConfig struct {

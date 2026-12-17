@@ -1,7 +1,7 @@
 # 配置系统(类型化配置段 + 多源合并)
 
 > 状态:已确认|日期:2026-12-17
-> 关联代码:`config/{config.go,section.go,section_loader.go,section_store.go}`、`bootstrap/{options.go,bootstrap.go}`、`scaffold/templates/config/`、`app.go`
+> 关联代码:`config/{config.go,section.go,section_loader.go,aliases.go}`、`config/types/*`、`config/internal/{defaults,load,sections}/*`、`bootstrap/{options.go,bootstrap.go}`、`scaffold/templates/config/`、`app.go`
 > 契约:[framework-overview.md](framework-overview.md) §6、[core-architecture.md](core-architecture.md)、[configuration.md](../manual/configuration.md)
 > 取代:无|被取代:无
 
@@ -61,7 +61,7 @@ func init() { Register(PaymentSection) }
 
 ### 2.3 运行时覆盖与 atomic snapshot
 
-- `Config` 内部持有一个 `sectionStore`，保存：
+- `Config` 内部持有一个 `internal/sections.Store`，保存：
   - `base`：加载期合并出的强类型段值(每个已注册段一份)
   - `runtime`：`Section.Set` 持久覆盖
   - `temp`：`Section.SetTemp` TTL 覆盖(到期自动回退到 runtime/base)
@@ -89,7 +89,8 @@ Viper 自身支持 `WatchConfig`/`OnConfigChange`，但框架**不启用整树�
 
 ## 4. 任务与验收
 
-- 实现:`config/section.go`(类型/解码/校验)、`config/section_loader.go`(多文件/环境合并)、`config/section_store.go`(atomic snapshot/TTL/watch)、`bootstrap.Options.ConfigSections`、生成项目 `config/{config.go,payment.go}` 与 `main.go` 接线。
+- 实现:`config/section.go`(类型/解码/校验)、`config/section_loader.go`(多文件/环境合并)、`config/internal/sections/`(atomic snapshot/TTL/watch/clone)、`config/internal/load/`(snapshot/merge/expand/.env/decode)、`config/internal/defaults/`(按域 defaults)、`config/types/`(分段配置值类型)、`bootstrap.Options.ConfigSections`、生成项目 `config/{config.go,payment.go}` 与 `main.go` 接线。
+- T109 包边界:T109 将分段值类型移至 `config/types` 并用类型别名兼容，defaults 拆分到 `config/internal/defaults`，原始 snapshot/load 机制放入 `config/internal/load`，section store/clone 放入 `config/internal/sections`；`config.Config` 根(含未导出状态/方法)和泛型 `Section[T]` 保留 public facade。
 - 验收:
   - `go test ./config -run 'TestSection'`:类型化默认/`config.toml`/`payment.toml`/环境覆盖优先级、嵌套合并、严格未知 key、validator、未知/保留/重复段报错、运行时 Set/SetTemp TTL/Watch/Reset/Close。
   - `go test ./bootstrap ./scaffold`:配置段注册/模板生成/编译通过。

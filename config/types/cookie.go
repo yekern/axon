@@ -1,4 +1,4 @@
-package config
+package types
 
 // CookieConfig holds the default attributes for business cookies written via
 // the cookie package (cookie.md). Session cookies keep their own session.*

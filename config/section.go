@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/mitchellh/mapstructure"
+
+	configsections "github.com/yekern/axon/config/internal/sections"
 )
 
 // SectionSource identifies where a section's current effective value came from.
@@ -64,7 +66,7 @@ func NewSection[T any](name string, defaults T) *Section[T] {
 	return &Section[T]{
 		name:       strings.ToLower(strings.TrimSpace(name)),
 		defaults:   defaults,
-		needsClone: typeNeedsClone(reflect.TypeOf((*T)(nil)).Elem()),
+		needsClone: configsections.TypeNeedsClone(reflect.TypeOf((*T)(nil)).Elem()),
 	}
 }
 
@@ -105,7 +107,7 @@ func (s *Section[T]) Defaults() T {
 		return zero
 	}
 	if s.needsClone {
-		return cloneValue(s.defaults).(T)
+		return configsections.CloneValue(s.defaults).(T)
 	}
 	return s.defaults
 }
@@ -141,7 +143,7 @@ func (s *Section[T]) Get(cfg *Config) (T, error) {
 		return zero, fmt.Errorf("config: section %q has unexpected type %T (want %T)", s.name, raw, zero)
 	}
 	if s.needsClone {
-		return cloneValue(v).(T), nil
+		return configsections.CloneValue(v).(T), nil
 	}
 	return v, nil
 }
@@ -175,7 +177,7 @@ func (s *Section[T]) Set(cfg *Config, value T) error {
 		return err
 	}
 	if s.needsClone {
-		value = cloneValue(value).(T)
+		value = configsections.CloneValue(value).(T)
 	}
 	if err := validateSectionValue(s, value); err != nil {
 		return err
@@ -193,7 +195,7 @@ func (s *Section[T]) SetTemp(cfg *Config, value T, ttl time.Duration) error {
 		return fmt.Errorf("config: section %q ttl must be positive", s.name)
 	}
 	if s.needsClone {
-		value = cloneValue(value).(T)
+		value = configsections.CloneValue(value).(T)
 	}
 	if err := validateSectionValue(s, value); err != nil {
 		return err
@@ -219,22 +221,22 @@ func (s *Section[T]) Watch(cfg *Config, fn func(SectionChange[T])) (func(), erro
 	if err := s.ensureLoaded(cfg); err != nil {
 		return nil, err
 	}
-	return cfg.watchSection(s.name, func(ch sectionChange) {
-		oldVal, _ := ch.old.(T)
-		newVal, _ := ch.new.(T)
+	return cfg.watchSection(s.name, func(ch configsections.Change) {
+		oldVal, _ := ch.Old.(T)
+		newVal, _ := ch.New.(T)
 		if s.needsClone {
-			oldVal = cloneValue(oldVal).(T)
-			newVal = cloneValue(newVal).(T)
+			oldVal = configsections.CloneValue(oldVal).(T)
+			newVal = configsections.CloneValue(newVal).(T)
 		}
 		fn(SectionChange[T]{
 			Section:      s.name,
 			Old:          oldVal,
 			New:          newVal,
-			OldSource:    ch.oldSource,
-			NewSource:    ch.newSource,
-			NewExpiresAt: ch.newExpiresAt,
-			Version:      ch.version,
-			At:           ch.at,
+			OldSource:    SectionSource(ch.OldSource),
+			NewSource:    SectionSource(ch.NewSource),
+			NewExpiresAt: ch.NewExpiresAt,
+			Version:      ch.Version,
+			At:           ch.At,
 		})
 	})
 }

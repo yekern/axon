@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
+	configload "github.com/yekern/axon/config/internal/load"
+	configsections "github.com/yekern/axon/config/internal/sections"
 )
 
 // LoadOption configures config.Load.
@@ -33,32 +33,32 @@ func (c *Config) lookupSection(name string) (any, SectionSource, bool, error) {
 	if c == nil || c.sections == nil {
 		return nil, "", false, nil
 	}
-	v, ok := c.sections.lookup(name)
+	v, ok := c.sections.Lookup(name)
 	if !ok {
 		return nil, "", false, nil
 	}
-	return v.value, v.source, true, nil
+	return v.Value, SectionSource(v.Source), true, nil
 }
 
 func (c *Config) setSectionOverride(name string, value any, temporary bool, ttl time.Duration) error {
 	if c == nil || c.sections == nil {
 		return errors.New("config: section store is not initialized")
 	}
-	return c.sections.set(name, value, temporary, ttl)
+	return c.sections.Set(name, value, temporary, ttl)
 }
 
 func (c *Config) resetSection(name string) error {
 	if c == nil || c.sections == nil {
 		return errors.New("config: section store is not initialized")
 	}
-	return c.sections.reset(name)
+	return c.sections.Reset(name)
 }
 
-func (c *Config) watchSection(name string, fn func(sectionChange)) (func(), error) {
+func (c *Config) watchSection(name string, fn func(configsections.Change)) (func(), error) {
 	if c == nil || c.sections == nil {
 		return nil, errors.New("config: section store is not initialized")
 	}
-	return c.sections.watch(name, fn)
+	return c.sections.Watch(name, fn)
 }
 
 // Close stops section TTL timers and watchers; registered by bootstrap as a
@@ -67,7 +67,7 @@ func (c *Config) Close() {
 	if c == nil || c.sections == nil {
 		return
 	}
-	c.sections.close()
+	c.sections.Close()
 }
 
 // loadSections re-reads a file and delegates to loadSectionsFromSnapshot; kept
@@ -75,23 +75,23 @@ func (c *Config) Close() {
 // already-built shared snapshot so built-in and Section configuration share
 // one source read, expansion and validation pass.
 func loadSections(path string, specs []SectionSpec) (map[string]any, error) {
-	snapshot, err := loadConfigSnapshot(path)
+	snapshot, err := configload.ReadSnapshot(path)
 	if err != nil {
 		return nil, err
 	}
 	return loadSectionsFromSnapshot(snapshot, specs)
 }
 
-func loadSectionsFromSnapshot(snapshot *configSnapshot, specs []SectionSpec) (map[string]any, error) {
+func loadSectionsFromSnapshot(snapshot *configload.Snapshot, specs []SectionSpec) (map[string]any, error) {
 	if snapshot == nil {
 		return nil, errors.New("config: nil configuration snapshot")
 	}
-	path := snapshot.path
+	path := snapshot.Path
 	builtins := builtinSectionNames()
 	registered := make(map[string]bool, len(specs))
 	// Top-level TOML section names are matched case-insensitively; nested
 	// values (especially map fields) retain their original key casing.
-	mainSections := snapshot.mainSections
+	mainSections := snapshot.MainSections
 	for _, spec := range specs {
 		if spec == nil {
 			return nil, errors.New("config: nil SectionSpec")
@@ -146,20 +146,20 @@ func loadSectionsFromSnapshot(snapshot *configSnapshot, specs []SectionSpec) (ma
 		name := spec.SectionName()
 		defaults := defaultsBySection[name]
 		merged := map[string]any{}
-		deepMergeMap(merged, defaults)
+		configload.DeepMergeMap(merged, defaults)
 
 		if v, ok := mainSections[name]; ok {
 			m, ok := v.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("config: [%s] in %s must be a table", name, path)
 			}
-			deepMergeMap(merged, m)
+			configload.DeepMergeMap(merged, m)
 		}
 
 		// Optional per-section TOML file: <configDir>/<section>.toml, then
 		// <configDir>/config/<section>.toml as a fallback. Both may contain
 		// top-level keys or a single [<section>] table.
-		extra, found, err := snapshot.sectionFile(name)
+		extra, found, err := snapshot.SectionFile(name)
 		if err != nil {
 			return nil, err
 		}
@@ -181,12 +181,12 @@ func loadSectionsFromSnapshot(snapshot *configSnapshot, specs []SectionSpec) (ma
 				}
 				extra = m
 			}
-			deepMergeMap(merged, extra)
+			configload.DeepMergeMap(merged, extra)
 		}
 
 		// Expand ${VAR} in values coming from Go defaults / files, then overlay
 		// AXON_<SECTION>_<FIELD> environment variables literally.
-		merged = expandRawStrings(merged).(map[string]any)
+		merged = configload.ExpandRawStrings(merged).(map[string]any)
 		applySectionEnv(name, envPathsBySection[name], merged)
 
 		value, err := spec.decodeSection(merged)
@@ -196,105 +196,6 @@ func loadSectionsFromSnapshot(snapshot *configSnapshot, specs []SectionSpec) (ma
 		loaded[name] = value
 	}
 	return loaded, nil
-}
-
-func readSectionFile(dir, name string) (map[string]any, bool, error) {
-	candidates := []string{
-		filepath.Join(dir, name+".toml"),
-		filepath.Join(dir, "config", name+".toml"),
-	}
-	for _, path := range candidates {
-		m, ok, err := readTOMLIfExists(path)
-		if err != nil {
-			return nil, false, err
-		}
-		if ok {
-			return m, true, nil
-		}
-	}
-	return nil, false, nil
-}
-
-func readTOMLIfExists(path string) (map[string]any, bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return map[string]any{}, false, nil
-		}
-		return nil, false, fmt.Errorf("config: read %s: %w", path, err)
-	}
-	defer f.Close()
-	var raw map[string]any
-	if _, err := toml.NewDecoder(f).Decode(&raw); err != nil {
-		return nil, false, fmt.Errorf("config: read %s: %w", path, err)
-	}
-	normalized, _ := normalizeRawValue(raw).(map[string]any)
-	if normalized == nil {
-		normalized = map[string]any{}
-	}
-	return normalized, true, nil
-}
-
-func normalizeRawValue(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			out[k] = normalizeRawValue(val)
-		}
-		return out
-	case []map[string]any:
-		out := make([]any, len(x))
-		for i, val := range x {
-			out[i] = normalizeRawValue(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, val := range x {
-			out[i] = normalizeRawValue(val)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func deepMergeMap(dst, src map[string]any) {
-	for k, v := range src {
-		if sm, ok := v.(map[string]any); ok {
-			if dm, ok := dst[k].(map[string]any); ok {
-				deepMergeMap(dm, sm)
-				continue
-			}
-			cm := map[string]any{}
-			deepMergeMap(cm, sm)
-			dst[k] = cm
-			continue
-		}
-		dst[k] = v
-	}
-}
-
-func expandRawStrings(v any) any {
-	switch x := v.(type) {
-	case string:
-		return expandEnvString(x)
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			out[k] = expandRawStrings(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, val := range x {
-			out[i] = expandRawStrings(val)
-		}
-		return out
-	default:
-		return v
-	}
 }
 
 type sectionEnvPathsSpec interface {

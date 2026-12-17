@@ -1,4 +1,4 @@
-package config
+package types
 
 // StorageConfig holds the default disk name and the named disks.
 type StorageConfig struct {

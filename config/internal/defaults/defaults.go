@@ -1,12 +1,44 @@
-package config
+// Package defaults registers the framework's built-in Viper defaults by config
+// domain. It must not import the public config facade.
+package defaults
 
-import "github.com/spf13/viper"
+import (
+	"github.com/spf13/viper"
 
-// defaults registers the built-in default for every leaf key via viper's
-// SetDefault. Every leaf is registered (even empty ones) so that AXON_* env
-// overrides are discoverable by Unmarshal.
-func defaults(v *viper.Viper) {
-	// app
+	"github.com/yekern/axon/config/types"
+)
+
+// Register registers every built-in leaf default. Every leaf is registered
+// (even empty ones) so AXON_* env overrides are discoverable by Unmarshal.
+func Register(v *viper.Viper) {
+	registerApp(v)
+	registerServer(v)
+	registerDatabase(v)
+	registerRedis(v)
+	registerHTTPClient(v)
+	registerCache(v)
+	registerJWT(v)
+	registerLog(v)
+	registerWebSocket(v)
+	registerStorage(v)
+	registerQueue(v)
+	registerI18N(v)
+	registerCron(v)
+	registerCaptcha(v)
+	registerSMS(v)
+	registerMail(v)
+	registerView(v)
+	registerVite(v)
+	registerTracing(v)
+	registerSession(v)
+	registerCookie(v)
+	registerCSRF(v)
+	registerCORS(v)
+	registerRateLimit(v)
+	registerAPIDocs(v)
+}
+
+func registerApp(v *viper.Viper) {
 	v.SetDefault("app.name", "axon")
 	v.SetDefault("app.env", "local")
 	v.SetDefault("app.url", "")
@@ -16,8 +48,9 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("app.timezone", "UTC")
 	v.SetDefault("app.id_strategy", "snowflake")
 	v.SetDefault("app.snowflake_node", 1)
+}
 
-	// server
+func registerServer(v *viper.Viper) {
 	v.SetDefault("server.host", "0.0.0.0")
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.read_timeout", 10)
@@ -27,18 +60,22 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("server.shutdown_timeout", 10)
 	v.SetDefault("server.max_body_bytes", 8388608)
 	v.SetDefault("server.trusted_proxies", []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"})
+}
 
-	// database (per-connection defaults are applied by the database provider)
+func registerDatabase(v *viper.Viper) {
+	// per-connection defaults are applied by the database provider
 	v.SetDefault("database.default", "main")
+}
 
-	// redis
+func registerRedis(v *viper.Viper) {
 	v.SetDefault("redis.enabled", true)
 	v.SetDefault("redis.addr", "127.0.0.1:6379")
 	v.SetDefault("redis.password", "")
 	v.SetDefault("redis.db", 0)
 	v.SetDefault("redis.pool_size", 100)
+}
 
-	// http_client
+func registerHTTPClient(v *viper.Viper) {
 	v.SetDefault("http_client.timeout", 10)
 	v.SetDefault("http_client.connect_timeout", 3)
 	v.SetDefault("http_client.retry", 2)
@@ -52,18 +89,21 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("http_client.allow_private_ips", false)
 	v.SetDefault("http_client.max_redirects", 10)
 	v.SetDefault("http_client.skip_verify", false)
+}
 
-	// cache
+func registerCache(v *viper.Viper) {
 	v.SetDefault("cache.driver", "memory")
 	v.SetDefault("cache.default_ttl", "5m")
 	v.SetDefault("cache.database.table", "cache_entries")
+}
 
-	// jwt (multi-guard; per-guard defaults applied by auth.NewJWTManager)
+func registerJWT(v *viper.Viper) {
 	v.SetDefault("jwt.enabled", true)
 	v.SetDefault("jwt.default", "default")
 	v.SetDefault("jwt.secret", "")
+}
 
-	// log
+func registerLog(v *viper.Viper) {
 	v.SetDefault("log.level", "info")
 	v.SetDefault("log.format", "console")
 	v.SetDefault("log.output", "stdout")
@@ -76,8 +116,9 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("log.file.daily", true)
 	v.SetDefault("log.file.local_time", true)
 	v.SetDefault("log.file.compress", true)
+}
 
-	// ws
+func registerWebSocket(v *viper.Viper) {
 	v.SetDefault("ws.enabled", true)
 	v.SetDefault("ws.path", "/ws")
 	v.SetDefault("ws.handshake_timeout", 10)
@@ -85,13 +126,15 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("ws.bus_enabled", true)
 	v.SetDefault("ws.bus_channel", "")
 	v.SetDefault("ws.allowed_origins", []string{})
+}
 
-	// storage
+func registerStorage(v *viper.Viper) {
 	v.SetDefault("storage.default", "local")
 	v.SetDefault("storage.disks.local.driver", "local")
 	v.SetDefault("storage.disks.local.path", "/storage")
+}
 
-	// queue
+func registerQueue(v *viper.Viper) {
 	v.SetDefault("queue.enabled", true)
 	v.SetDefault("queue.driver", "redis")
 	v.SetDefault("queue.concurrency", 10)
@@ -111,19 +154,22 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("queue.rabbitmq.exchange", "")
 	v.SetDefault("queue.nsq.nsqd", []string{})
 	v.SetDefault("queue.nsq.lookupd", []string{})
+}
 
-	// i18n
+func registerI18N(v *viper.Viper) {
 	v.SetDefault("i18n.enabled", true)
 	v.SetDefault("i18n.default", "zh")
 	v.SetDefault("i18n.languages", []string{"zh", "en"})
 	v.SetDefault("i18n.dir", "./locales")
+}
 
-	// cron
+func registerCron(v *viper.Viper) {
 	v.SetDefault("cron.enabled", true)
 	v.SetDefault("cron.timezone", "")
 	v.SetDefault("cron.lock_ttl", 60)
+}
 
-	// captcha
+func registerCaptcha(v *viper.Viper) {
 	v.SetDefault("captcha.mode", "image")
 	v.SetDefault("captcha.type", "digit")
 	v.SetDefault("captcha.length", 4)
@@ -132,8 +178,9 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("captcha.behavior_type", "slide")
 	v.SetDefault("captcha.tolerance", 5)
 	v.SetDefault("captcha.ttl", 120)
+}
 
-	// sms
+func registerSMS(v *viper.Viper) {
 	v.SetDefault("sms.driver", "log")
 	v.SetDefault("sms.default_sign", "")
 	v.SetDefault("sms.aliyun.access_key_id", "")
@@ -151,8 +198,9 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("sms.huawei.endpoint", "")
 	v.SetDefault("sms.huawei.sign_id", "")
 	v.SetDefault("sms.huawei.sender", "")
+}
 
-	// mail
+func registerMail(v *viper.Viper) {
 	v.SetDefault("mail.driver", "log")
 	v.SetDefault("mail.from", "")
 	v.SetDefault("mail.smtp.host", "")
@@ -171,23 +219,27 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("mail.sendcloud.api_user", "")
 	v.SetDefault("mail.sendcloud.api_key", "")
 	v.SetDefault("mail.sendcloud.from", "")
+}
 
-	// view
+func registerView(v *viper.Viper) {
 	v.SetDefault("view.dir", "./views")
+}
 
-	// vite
+func registerVite(v *viper.Viper) {
 	v.SetDefault("vite.enabled", false)
 	v.SetDefault("vite.public_dir", "./public")
 	v.SetDefault("vite.build_dir", "build")
 	v.SetDefault("vite.hot_file", "hot")
+}
 
-	// tracing
+func registerTracing(v *viper.Viper) {
 	v.SetDefault("tracing.enabled", false)
 	v.SetDefault("tracing.endpoint", "localhost:4317")
 	v.SetDefault("tracing.service_name", "")
 	v.SetDefault("tracing.sample_ratio", 0.1)
+}
 
-	// session
+func registerSession(v *viper.Viper) {
 	v.SetDefault("session.cookie_name", "axon_session")
 	v.SetDefault("session.ttl", 7200)
 	v.SetDefault("session.http_only", true)
@@ -195,43 +247,48 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("session.same_site", "lax")
 	v.SetDefault("session.domain", "")
 	v.SetDefault("session.path", "/")
+}
 
-	// cookie (business cookies; session.* stays separate)
+func registerCookie(v *viper.Viper) {
 	v.SetDefault("cookie.path", "/")
 	v.SetDefault("cookie.domain", "")
 	v.SetDefault("cookie.secure", false)
 	v.SetDefault("cookie.http_only", true)
 	v.SetDefault("cookie.same_site", "lax")
 	v.SetDefault("cookie.max_age", 0)
+}
 
-	// csrf
+func registerCSRF(v *viper.Viper) {
 	v.SetDefault("csrf.enabled", true)
 	v.SetDefault("csrf.header_name", "X-CSRF-Token")
 	v.SetDefault("csrf.field_name", "_csrf")
 	v.SetDefault("csrf.safe_methods", []string{"GET", "HEAD", "OPTIONS", "TRACE"})
+}
 
-	// cors
+func registerCORS(v *viper.Viper) {
 	v.SetDefault("cors.allowed_origins", []string{})
 	v.SetDefault("cors.allowed_methods", []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 	v.SetDefault("cors.allowed_headers", []string{"Authorization", "Content-Type"})
 	v.SetDefault("cors.exposed_headers", []string{})
 	v.SetDefault("cors.allow_credentials", false)
 	v.SetDefault("cors.max_age", 3600)
+}
 
-	// ratelimit
+func registerRateLimit(v *viper.Viper) {
 	v.SetDefault("ratelimit.enabled", true)
 	v.SetDefault("ratelimit.driver", "memory")
 	v.SetDefault("ratelimit.requests", 100)
 	v.SetDefault("ratelimit.window", "1m")
 	v.SetDefault("ratelimit.key_by", "ip")
 	v.SetDefault("ratelimit.trust_proxy", false)
+}
 
-	// api docs (OpenAPI + Scalar UI; disabled by default, scaffold enables local)
+func registerAPIDocs(v *viper.Viper) {
 	v.SetDefault("api_docs.enabled", false)
 	v.SetDefault("api_docs.path", "/docs")
 	v.SetDefault("api_docs.spec_path", "/openapi.json")
 	v.SetDefault("api_docs.ui", "scalar")
-	v.SetDefault("api_docs.scalar_js_url", DefaultScalarJSURL)
+	v.SetDefault("api_docs.scalar_js_url", types.DefaultScalarJSURL)
 	v.SetDefault("api_docs.title", "")
 	v.SetDefault("api_docs.description", "")
 }

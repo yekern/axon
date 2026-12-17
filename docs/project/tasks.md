@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108 已完成,T109-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T109 已完成,T110-T122 待实施。
 
 ### 任务分类总览
 
@@ -1309,7 +1309,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`config/{config.go,defaults.go,env.go,section*.go,*.go}`、`config/types/*`、`config/internal/{defaults,sections,load}/*`、`config/*_test.go`、`docs/architecture/config-system.md`
 - **依赖**：T108
 - **验收线**：`go test ./config ./... -count=1` 与 `go test -race ./config ./... -count=1` 全绿；外部 `config.Config{...}`/`config.Load`/段类型编译兼容；`defaults` 长函数拆分达到门禁；section 合并/环境变量/文件覆盖/默认值测试不回归。
-- **回归测试**：全配置段默认值、TOML/环境变量/`.env` 精确恢复、`ConfigSections` 合并顺序、section store 临时/持久覆盖、非法配置错误文本、公开类型别名编译；**状态**:未开始
+- **回归测试**：全配置段默认值、TOML/环境变量/`.env` 精确恢复、`ConfigSections` 合并顺序、section store 临时/持久覆盖、非法配置错误文本、公开类型别名编译；**状态**:已实现
 
 ### T110 `apidoc` schema/openapi 内部边界拆分（P2）
 - **来源**：`apidoc` 3 文件 1182 行，`schema.go` 650 行、`openapi.go` 483 行；reflection schema 与 OpenAPI 文档生成耦合在少量大文件中。

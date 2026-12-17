@@ -1,4 +1,4 @@
-package config
+package types
 
 // CaptchaConfig holds the captcha settings.
 type CaptchaConfig struct {

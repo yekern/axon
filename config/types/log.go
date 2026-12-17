@@ -1,4 +1,4 @@
-package config
+package types
 
 // LogConfig holds the logging settings.
 type LogConfig struct {

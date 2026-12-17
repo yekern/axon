@@ -1,4 +1,4 @@
-package config
+package types
 
 // SmsConfig holds the SMS driver settings.
 type SmsConfig struct {

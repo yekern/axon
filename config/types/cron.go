@@ -1,4 +1,4 @@
-package config
+package types
 
 // CronConfig holds the scheduler settings.
 type CronConfig struct {

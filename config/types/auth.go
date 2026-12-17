@@ -1,4 +1,4 @@
-package config
+package types
 
 // JWTConfig holds the named JWT guards (multi-guard). Independent account
 // systems (admin/api/…) are separate guards, each with its own

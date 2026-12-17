@@ -1,4 +1,4 @@
-package config
+package types
 
 // AppConfig holds app identity and run-mode settings.
 type AppConfig struct {

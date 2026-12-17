@@ -1,4 +1,4 @@
-package config
+package types
 
 // DefaultScalarJSURL is the pinned Scalar standalone bundle used by the
 // generated API docs page when api_docs.scalar_js_url is not overridden.

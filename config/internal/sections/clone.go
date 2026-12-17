@@ -1,4 +1,6 @@
-package config
+// Package sections owns typed config section cloning, runtime override state
+// and watcher dispatch. It must not import the public config facade.
+package sections
 
 import (
 	"reflect"
@@ -7,10 +9,8 @@ import (
 
 var cloneTypeCache sync.Map // reflect.Type -> bool
 
-// typeNeedsClone reports whether values of t may contain mutable references
-// (maps, slices, pointers or interfaces). Sections whose types are pure value
-// scalars skip cloning on the hot read path.
-func typeNeedsClone(t reflect.Type) bool {
+// TypeNeedsClone reports whether values of t may contain mutable references.
+func TypeNeedsClone(t reflect.Type) bool {
 	if t == nil {
 		return false
 	}
@@ -42,16 +42,13 @@ func typeNeedsCloneVisit(t reflect.Type, seen map[reflect.Type]bool) bool {
 	return false
 }
 
-// cloneValue deep-copies mutable reference graphs while preserving scalar
-// values. It is used at section Get/Set/SetTemp/Watch boundaries so callers
-// cannot mutate atomically published snapshots. Recursion is depth-bounded so
-// adversarial self-referential values cannot exhaust the stack.
-func cloneValue(v any) any {
+// CloneValue deep-copies mutable reference graphs while preserving scalars.
+func CloneValue(v any) any {
 	if v == nil {
 		return nil
 	}
 	rv := reflect.ValueOf(v)
-	if !typeNeedsClone(rv.Type()) {
+	if !TypeNeedsClone(rv.Type()) {
 		return v
 	}
 	return cloneReflect(rv, 0).Interface()
@@ -107,7 +104,7 @@ func cloneReflect(v reflect.Value, depth int) reflect.Value {
 		out.Set(v)
 		for i := 0; i < v.NumField(); i++ {
 			field := out.Field(i)
-			if field.CanSet() && typeNeedsClone(v.Type().Field(i).Type) {
+			if field.CanSet() && TypeNeedsClone(v.Type().Field(i).Type) {
 				field.Set(cloneReflect(v.Field(i), depth+1))
 			}
 		}

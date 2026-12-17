@@ -76,16 +76,15 @@
 ### 3.1 `config`
 
 ```text
-config/                         # 公共 facade: Load/Env/aliases/兼容方法
-config/types/                   # 纯配置类型与默认值结构(public leaf)
+config/                         # 公共 facade: Config(带方法/状态)+Load/Section/Env/aliases
+config/types/                   # 全部分段配置值类型 + IsEnabled/Validate + 默认常量(public leaf)
 config/internal/defaults/       # 按域注册 Viper defaults
-config/internal/sections/       # section snapshot/merge/store/loader
-config/internal/load/           # viper 加载、.env、override、校验流程
+config/internal/sections/       # 无类型 section snapshot/runtime/temp/watch store + CloneValue/TypeNeedsClone
+config/internal/load/           # TOML snapshot/merge/normalize/expand/.env/Viper decode hooks
 ```
 
-- `type Config = types.Config` 等 alias 保持 `config.Config{...}` 兼容。
-- `defaults.go` 230 行函数拆成按域 helper: app/server/db/redis/cache/queue/log/jwt/auth/sms/mail/i18n/cron/ws/httpclient/storage/tracing/ratelimit。
-- 依赖方向:`config` → `config/types`/`config/internal/*`;内部包只依赖 types/config 之外的标准库或 leaf，不能反向 import `config` facade。
+- T109 落地说明:`config/types` 承载全部纯配置值类型并通过别名保持 `config.AppConfig{...}` 等兼容;`config.Config` 根结构因带未导出显式日志标志、`sections` 状态指针和公开方法,以及泛型 `Section[T]` 是 public API,继续留在 public facade;`config/internal/load` 负责原始 TOML snapshot/合并/环境展开与 load 流程,`config/internal/sections` 负责 store/clone/watch;`defaults` 已拆为内部按域 helper。内部包只依赖 `config/types`/标准库/leaf,不能 import public `config` facade。
+- `loadSectionsFromSnapshot` 的 `SectionSpec` 编排/环境路径校验因依赖 public 泛型接口保留在 facade,但所有原始 IO/merge/expand/store 机制均已在 internal。
 
 ### 3.2 `apidoc`
 
