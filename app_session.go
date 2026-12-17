@@ -6,4 +6,6 @@ import "github.com/yekern/axon/session"
 func (a *Application) Session() *session.Manager { return a.session }
 
 // SetSession stores the assembled session manager.
-func (a *Application) SetSession(m *session.Manager) { a.session = m }
+func (a *Application) SetSession(m *session.Manager) error {
+	return a.setDependency("session", func() { a.session = m })
+}

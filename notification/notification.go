@@ -88,6 +88,21 @@ func (n *Notifier) SetDedupStore(store cache.CacheInterface, ttl time.Duration) 
 	n.dedupConfigured = true
 }
 
+// SetDefaultDedupStore applies the framework's default cache-backed dedup
+// store only when SetDedupStore was not called explicitly. Bootstrap and
+// Application.SetCache use it so a Provider's explicit dedup choice (including
+// SetDedupStore(nil, 0) to disable dedup) is never overwritten.
+func (n *Notifier) SetDefaultDedupStore(store cache.CacheInterface, ttl time.Duration) {
+	if n == nil || n.dedupConfigured {
+		return
+	}
+	if ttl <= 0 {
+		ttl = defaultDedupTTL
+	}
+	n.dedup = store
+	n.dedupTTL = ttl
+}
+
 // DedupConfigured reports whether SetDedupStore was called explicitly (used by
 // bootstrap to avoid overwriting provider configuration with defaults).
 func (n *Notifier) DedupConfigured() bool {

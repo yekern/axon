@@ -132,7 +132,7 @@ func assemble(app *Application, cfg *config.Config, opts Options) error {
 - **注入规则**：内置单例由 `assemble` 按顺序构造；业务 Provider（`func(app *Application) error`）经 `Options.Providers` 注入，在其后运行。
 - **内置单例始终构造**：DB/Redis/cache/JWT/queue/sms/mail/cron/websocket 等内置单例在 `assemble` 中总会构造并校验（连不上即启动失败）；仅 `view` 在目录不存在时保持 nil，`tracing` 未启用时为 no-op。
 - **驱动可扩展**：storage/cache 驱动用接口注入（`Driver` 接口 + `Options.FilesystemDrivers`/`Options.CacheDrivers`）；数据库驱动用 gorm dialector 开放接口。
-- **Provider 覆盖**：Provider 可经 `SetXxx` 覆盖默认能力；内置事件调度器/通知器/session 中间件/追踪包装会在 Provider 之后重新绑定到最终实例；`SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件，close hook 同时关闭内置实例与覆盖实例。`SetDatabase`/`SetRedis` 仅替换 app 字段与后续访问者，已构造的 cache/queue/限流器/bus 仍持有装配期实例（需要整体切换请在 Provider 中自行重建或使用配置项/Options）。
+- **Provider 覆盖与阶段冻结**：Provider 可经 `SetXxx` 覆盖默认能力；内置事件调度器/通知器/session 中间件/追踪包装会在 Provider 之后重新绑定到最终实例；`SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁，并仅在 Provider 未显式调用 `Notifier.SetDedupStore` 时注入默认通知去重 cache（显式配置不被覆盖），close hook 同时关闭内置实例与覆盖实例。`SetDatabase`/`SetRedis`/`SetCipher`/`SetLogger` 仅替换 app 字段与后续访问者，已构造的 cache/queue/限流器/bus/cookie/session 仍持有装配期实例（需要整体切换请在 Provider 中自行重建或使用配置项/Options）。Provider 完成并 finalize 后 Bootstrap 调用 `app.Seal()`，`serve` 启动时也会 Seal；之后所有依赖 setter 返回带组件名的明确错误并记录日志、不修改运行实例，避免运行期 split-brain。
 
 ## 3. Bootstrap 生命周期
 

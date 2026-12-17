@@ -35,6 +35,9 @@ func newServeCmd(boot func() (*axon.Application, error)) *cobra.Command {
 }
 
 func serve(app *axon.Application) error {
+	// Bootstrap already seals after providers; call again defensively for
+	// manually assembled Applications so runtime setters cannot race serving.
+	app.Seal()
 	cfg := app.Config()
 	// Start scheduled jobs with the server; Stop is a close hook registered in
 	// assemble and runs during cleanup below.

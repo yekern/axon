@@ -6,4 +6,6 @@ import "github.com/yekern/axon/cookie"
 func (a *Application) Cookie() *cookie.Manager { return a.cookie }
 
 // SetCookie stores the assembled cookie manager.
-func (a *Application) SetCookie(c *cookie.Manager) { a.cookie = c }
+func (a *Application) SetCookie(c *cookie.Manager) error {
+	return a.setDependency("cookie", func() { a.cookie = c })
+}

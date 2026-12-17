@@ -6,4 +6,6 @@ import "github.com/yekern/axon/httpclient"
 func (a *Application) HTTPClient() *httpclient.Client { return a.httpclient }
 
 // SetHTTPClient stores the assembled outbound HTTP client.
-func (a *Application) SetHTTPClient(c *httpclient.Client) { a.httpclient = c }
+func (a *Application) SetHTTPClient(c *httpclient.Client) error {
+	return a.setDependency("http client", func() { a.httpclient = c })
+}

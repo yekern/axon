@@ -6,4 +6,6 @@ import "github.com/yekern/axon/captcha"
 func (a *Application) Captcha() captcha.Captcha { return a.captcha }
 
 // SetCaptcha stores the assembled captcha service.
-func (a *Application) SetCaptcha(c captcha.Captcha) { a.captcha = c }
+func (a *Application) SetCaptcha(c captcha.Captcha) error {
+	return a.setDependency("captcha", func() { a.captcha = c })
+}

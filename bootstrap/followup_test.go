@@ -2,6 +2,7 @@ package bootstrap_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/support"
 )
@@ -142,6 +144,131 @@ func (c *countingCache) count() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sets
+}
+
+type captureQueue struct {
+	mu  sync.Mutex
+	msg *queue.Message
+}
+
+func (q *captureQueue) Publish(_ context.Context, _ string, msg *queue.Message, _ ...queue.PublishOption) error {
+	q.mu.Lock()
+	q.msg = msg
+	q.mu.Unlock()
+	return nil
+}
+
+func (q *captureQueue) Consume(context.Context, string, string, queue.Handler, ...queue.ConsumeOption) error {
+	return nil
+}
+
+func (q *captureQueue) Close() error { return nil }
+
+func (q *captureQueue) last() *queue.Message {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.msg
+}
+
+func TestBootstrapSetCachePreservesExplicitNotifierDedup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	customBase, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := &countingCache{CacheInterface: customBase}
+	replacementBase, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := &countingCache{CacheInterface: replacementBase}
+	rec := &recordingMailer{}
+	cq := &captureQueue{}
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			if err := a.SetMailer(rec); err != nil {
+				return fmt.Errorf("provider SetMailer: %w", err)
+			}
+			if err := a.SetQueue(cq); err != nil {
+				return fmt.Errorf("provider SetQueue: %w", err)
+			}
+			a.Notifier().SetDedupStore(custom, time.Hour)
+			if err := a.SetCache(replacement); err != nil {
+				return fmt.Errorf("provider SetCache: %w", err)
+			}
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	ctx := context.Background()
+	if err := app.Notifier().SendAsync(ctx, bootstrapTestNotification{}); err != nil {
+		t.Fatalf("SendAsync: %v", err)
+	}
+	msg := cq.last()
+	if msg == nil {
+		t.Fatal("SendAsync did not publish a message")
+	}
+	if err := app.Notifier().Handle(ctx, msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	key := cache.KeyPrefixNotification + "delivered:" + msg.ID + ":mail"
+	if !custom.Has(ctx, key) {
+		t.Fatal("explicit provider dedup cache was not used")
+	}
+	if replacement.Has(ctx, key) {
+		t.Fatal("SetCache overwrote explicit notifier dedup store")
+	}
+}
+
+func TestBootstrapSetCacheAppliesDefaultNotifierDedup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	defaultBase, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recCache := &countingCache{CacheInterface: defaultBase}
+	rec := &recordingMailer{}
+	cq := &captureQueue{}
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			if err := a.SetMailer(rec); err != nil {
+				return err
+			}
+			if err := a.SetQueue(cq); err != nil {
+				return err
+			}
+			return a.SetCache(recCache)
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	ctx := context.Background()
+	if err := app.Notifier().SendAsync(ctx, bootstrapTestNotification{}); err != nil {
+		t.Fatalf("SendAsync: %v", err)
+	}
+	msg := cq.last()
+	if msg == nil {
+		t.Fatal("SendAsync did not publish a message")
+	}
+	if err := app.Notifier().Handle(ctx, msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	key := cache.KeyPrefixNotification + "delivered:" + msg.ID + ":mail"
+	if !recCache.Has(ctx, key) {
+		t.Fatal("SetCache did not supply default notifier dedup cache")
+	}
 }
 
 func TestBootstrapSetCachePropagatesToBuiltComponents(t *testing.T) {

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T67 已完成；T68 待实施。
+> 当前进度：T44–T68 已完成。
 
 ### 任务分类总览
 
@@ -692,11 +692,11 @@
 
 - **来源**：F-05、P-6、D-5（运行期 setter 无 phase 约束；`SetCache` 覆盖显式 notifier dedup；`SetCipher/SetLogger/SetDatabase/SetRedis` 可能 split-brain）
 - **行为**：引入 bootstrap/serve 阶段标记，Provider 完成后禁止/拒绝运行期替换核心依赖（不改变 `Application` 公开字段的具体类型）；`SetCache` 只在未显式配置 dedup 时应用默认 cache，不覆盖 Provider 的 `SetDedupStore`；对无法安全传播的 `SetDatabase/SetRedis/SetCipher/SetLogger` 明确错误/文档约束，避免静默 split-brain；不进行全量依赖注入/不可变 Application 重构（留未来版本）。
-- **文件**：`app.go`、`app_cache.go`、`app_db.go`、`app_redis.go`、`app_crypt.go`、`app_logger.go`（新增或归并至 `app.go`）、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`docs/manual/project-structure.md`、`docs/manual/bootstrap-config.md`
+- **文件**：`app.go`、`app_auth.go`、`app_cache.go`、`app_captcha.go`、`app_cookie.go`、`app_cron.go`、`app_crypt.go`、`app_db.go`、`app_event.go`、`app_filesystem.go`、`app_httpclient.go`、`app_i18n.go`、`app_mail.go`、`app_notification.go`、`app_queue.go`、`app_redis.go`、`app_session.go`、`app_sms.go`、`app_validate.go`、`app_view.go`、`app_websocket.go`、`notification/notification.go`、`bootstrap/bootstrap.go`、`bootstrap/serve.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/project-structure.md`、`docs/manual/bootstrap-config.md`、`docs/README.md`
 - **依赖**：T48、T49
 - **验收线**：`go test ./bootstrap ./...` 全绿；Provider 显式设置 notifier dedup 后调用 `SetCache` 不被覆盖；serving 开始后调用禁止的 setter 返回/记录明确错误且不静默改变运行依赖；所有已有 Provider 覆盖测试保持通过。
 - **回归测试**：Provider 阶段 setter 允许、serve 后拒绝、SetCache 保留 dedup、SetDatabase/SetRedis 覆盖边界测试；并发 serve + setter 的 `-race` 测试（验证错误路径而非竞态）。
-- **状态**：未开始
+- **状态**：已实现
 
 ---
 

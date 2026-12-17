@@ -306,6 +306,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		if err := validateRoutes(app); err != nil {
 			return nil, err
 		}
+		app.Seal()
 		success = true
 		bootSucceeded = true
 		return app, nil
@@ -374,9 +375,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	}
 	if defaults.notifier != nil && app.Notifier() == defaults.notifier {
 		defaults.notifier.Rebind(app.Mailer(), app.SMS(), app.WebSocket(), app.Queue())
-		if !defaults.notifier.DedupConfigured() {
-			defaults.notifier.SetDedupStore(app.Cache(), 0)
-		}
+		defaults.notifier.SetDefaultDedupStore(app.Cache(), 0)
 	}
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
@@ -393,6 +392,9 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	if err := app.Router().Build(); err != nil {
 		return nil, fmt.Errorf("bootstrap: router: %w", err)
 	}
+	// Providers have finished and the final dependency graph is materialized;
+	// freeze runtime setters before returning the app for serving/commands.
+	app.Seal()
 
 	success = true
 	bootSucceeded = true

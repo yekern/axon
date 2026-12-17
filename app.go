@@ -2,6 +2,9 @@
 package axon
 
 import (
+	"fmt"
+	"sync"
+
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/httpclient"
 	"github.com/yekern/axon/i18n"
+	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/notification"
 	"github.com/yekern/axon/queue"
@@ -66,6 +70,61 @@ type Application struct {
 	view       *view.Renderer
 
 	lifecycle appLifecycle
+
+	phaseMu sync.Mutex
+	phase   appPhase
+}
+
+type appPhase uint32
+
+const (
+	phaseBoot appPhase = iota
+	phaseSealed
+)
+
+// Seal marks the provider/bootstrap phase complete and freezes dependency
+// setters. Bootstrap calls it after providers/finalization finish; serve calls
+// it defensively for manually assembled Applications. Repeated calls are safe.
+// After Seal, mutation setters return an explicit error and leave the running
+// dependency graph unchanged.
+func (a *Application) Seal() {
+	if a == nil {
+		return
+	}
+	a.phaseMu.Lock()
+	a.phase = phaseSealed
+	a.phaseMu.Unlock()
+}
+
+// setDependency runs apply while checking the sealed phase under one lock so a
+// concurrent Seal either wins (setter rejected without mutating) or loses
+// (mutation completes before serving reads begin). Rejections are logged as
+// well as returned because legacy callers often ignore the error value.
+func (a *Application) setDependency(component string, apply func()) error {
+	if a == nil {
+		return fmt.Errorf("axon: cannot set %s on nil application", component)
+	}
+	a.phaseMu.Lock()
+	if a.phase == phaseSealed {
+		a.phaseMu.Unlock()
+		err := fmt.Errorf("axon: cannot replace %s after providers completed (serving phase is sealed)", component)
+		a.logRejectedSetter(err)
+		return err
+	}
+	apply()
+	a.phaseMu.Unlock()
+	return nil
+}
+
+func (a *Application) logRejectedSetter(err error) {
+	if a == nil {
+		return
+	}
+	if a.logger != nil {
+		a.logger.Error("application: dependency setter rejected", zap.Error(err))
+		return
+	}
+	logger.L().Error("application: dependency setter rejected", zap.Error(err))
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability
@@ -84,25 +143,35 @@ func (a *Application) Version() string { return a.version }
 func (a *Application) Env() string { return a.env }
 
 // SetEnv stores the run mode (bootstrap derives it from app.env).
-func (a *Application) SetEnv(env string) { a.env = env }
+func (a *Application) SetEnv(env string) error {
+	return a.setDependency("env", func() { a.env = env })
+}
 
 // Config returns the strongly typed configuration, or nil before it is loaded.
 func (a *Application) Config() *config.Config { return a.cfg }
 
 // SetConfig stores the loaded configuration (bootstrap step 2).
-func (a *Application) SetConfig(cfg *config.Config) { a.cfg = cfg }
+func (a *Application) SetConfig(cfg *config.Config) error {
+	return a.setDependency("config", func() { a.cfg = cfg })
+}
 
 // Logger returns the global logger, or nil before Init.
 func (a *Application) Logger() *zap.Logger { return a.logger }
 
-// SetLogger stores the initialized logger (bootstrap step 3).
-func (a *Application) SetLogger(l *zap.Logger) { a.logger = l }
+// SetLogger stores the initialized logger (bootstrap step 3). Replacing the
+// logger after providers complete is rejected; startup logger selection belongs
+// in config/Options.
+func (a *Application) SetLogger(l *zap.Logger) error {
+	return a.setDependency("logger", func() { a.logger = l })
+}
 
 // Router returns the assembled router, or nil before bootstrap step 6.
 func (a *Application) Router() *router.Router { return a.router }
 
 // SetRouter stores the assembled router (bootstrap step 6).
-func (a *Application) SetRouter(r *router.Router) { a.router = r }
+func (a *Application) SetRouter(r *router.Router) error {
+	return a.setDependency("router", func() { a.router = r })
+}
 
 // Provider assembles one piece of the application during bootstrap. Business
 // providers mount routes, middleware, and override framework defaults here —

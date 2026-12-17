@@ -6,4 +6,6 @@ import "github.com/yekern/axon/notification"
 func (a *Application) Notifier() *notification.Notifier { return a.notifier }
 
 // SetNotifier stores the assembled notification orchestrator.
-func (a *Application) SetNotifier(n *notification.Notifier) { a.notifier = n }
+func (a *Application) SetNotifier(n *notification.Notifier) error {
+	return a.setDependency("notifier", func() { a.notifier = n })
+}

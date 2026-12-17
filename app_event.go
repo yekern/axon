@@ -7,4 +7,6 @@ import "github.com/yekern/axon/event"
 func (a *Application) EventDispatcher() *event.Dispatcher { return a.events }
 
 // SetEventDispatcher stores the assembled dispatcher.
-func (a *Application) SetEventDispatcher(d *event.Dispatcher) { a.events = d }
+func (a *Application) SetEventDispatcher(d *event.Dispatcher) error {
+	return a.setDependency("event dispatcher", func() { a.events = d })
+}

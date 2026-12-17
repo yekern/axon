@@ -6,4 +6,6 @@ import "github.com/yekern/axon/validate"
 func (a *Application) Validator() *validate.Validator { return a.validator }
 
 // SetValidator stores the assembled validator.
-func (a *Application) SetValidator(v *validate.Validator) { a.validator = v }
+func (a *Application) SetValidator(v *validate.Validator) error {
+	return a.setDependency("validator", func() { a.validator = v })
+}

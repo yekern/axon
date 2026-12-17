@@ -6,11 +6,15 @@ import "github.com/yekern/axon/auth"
 func (a *Application) JWT() *auth.GuardRegistry { return a.jwt }
 
 // SetJWT stores the assembled JWT registry.
-func (a *Application) SetJWT(j *auth.GuardRegistry) { a.jwt = j }
+func (a *Application) SetJWT(j *auth.GuardRegistry) error {
+	return a.setDependency("jwt", func() { a.jwt = j })
+}
 
 // Authorizer returns the permission checker, or nil before bootstrap.
 func (a *Application) Authorizer() auth.Authorizer { return a.authorizer }
 
 // SetAuthorizer overrides the authorizer (business providers may install a
 // DB-backed one after the default is constructed).
-func (a *Application) SetAuthorizer(z auth.Authorizer) { a.authorizer = z }
+func (a *Application) SetAuthorizer(z auth.Authorizer) error {
+	return a.setDependency("authorizer", func() { a.authorizer = z })
+}

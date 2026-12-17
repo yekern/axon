@@ -7,4 +7,6 @@ import "github.com/yekern/axon/view"
 func (a *Application) View() *view.Renderer { return a.view }
 
 // SetView stores the assembled view renderer.
-func (a *Application) SetView(v *view.Renderer) { a.view = v }
+func (a *Application) SetView(v *view.Renderer) error {
+	return a.setDependency("view", func() { a.view = v })
+}

@@ -2,19 +2,25 @@ package bootstrap_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	gorilla "github.com/gorilla/websocket"
+	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/websocket"
@@ -25,6 +31,129 @@ type recordingMailer struct{ calls int }
 func (m *recordingMailer) Send(context.Context, mail.Message) error {
 	m.calls++
 	return nil
+}
+
+func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	customDB, err := database.NewManager(config.DatabaseConfig{
+		Default: "main",
+		Connections: map[string]config.DatabaseConnection{
+			"main": {Driver: "sqlite", Database: filepath.Join(t.TempDir(), "override.db")},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatalf("custom database: %v", err)
+	}
+	customRedis := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			if err := a.SetDatabase(customDB); err != nil {
+				return fmt.Errorf("provider SetDatabase: %w", err)
+			}
+			if err := a.SetRedis(customRedis); err != nil {
+				return fmt.Errorf("provider SetRedis: %w", err)
+			}
+			if err := a.SetCipher(a.Cipher()); err != nil {
+				return fmt.Errorf("provider SetCipher: %w", err)
+			}
+			if err := a.SetLogger(a.Logger()); err != nil {
+				return fmt.Errorf("provider SetLogger: %w", err)
+			}
+			if err := a.SetCache(a.Cache()); err != nil {
+				return fmt.Errorf("provider SetCache: %w", err)
+			}
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	t.Cleanup(func() {
+		_ = customDB.Close()
+		_ = customRedis.Close()
+	})
+	if app.Database() != customDB || app.Redis() != customRedis {
+		t.Fatal("provider Database/Redis overrides were not applied")
+	}
+	origDB, origRedis := app.Database(), app.Redis()
+	origCipher, origLogger, origCache := app.Cipher(), app.Logger(), app.Cache()
+
+	cases := []struct {
+		name string
+		set  func() error
+	}{
+		{"database", func() error { return app.SetDatabase(nil) }},
+		{"redis", func() error { return app.SetRedis(nil) }},
+		{"cipher", func() error { return app.SetCipher(nil) }},
+		{"logger", func() error { return app.SetLogger(zap.NewNop()) }},
+		{"cache", func() error { return app.SetCache(nil) }},
+		{"mailer", func() error { return app.SetMailer(&recordingMailer{}) }},
+	}
+	for _, tc := range cases {
+		err := tc.set()
+		if err == nil || !strings.Contains(err.Error(), tc.name) || !strings.Contains(err.Error(), "sealed") {
+			t.Fatalf("%s setter error = %v, want explicit sealed error naming the dependency", tc.name, err)
+		}
+	}
+	if app.Database() != origDB || app.Redis() != origRedis || app.Cipher() != origCipher ||
+		app.Logger() != origLogger || app.Cache() != origCache {
+		t.Fatal("rejected runtime setter mutated a core dependency")
+	}
+}
+
+func TestConcurrentDependencySettersRejectedAfterSeal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	origDB, origRedis, origCipher := app.Database(), app.Redis(), app.Cipher()
+	origLogger, origCache := app.Logger(), app.Cache()
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 256)
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			checks := []struct {
+				name string
+				set  func() error
+			}{
+				{"database", func() error { return app.SetDatabase(nil) }},
+				{"redis", func() error { return app.SetRedis(nil) }},
+				{"cipher", func() error { return app.SetCipher(nil) }},
+				{"logger", func() error { return app.SetLogger(zap.NewNop()) }},
+				{"cache", func() error { return app.SetCache(nil) }},
+			}
+			for _, c := range checks {
+				if err := c.set(); err == nil || !strings.Contains(err.Error(), c.name) {
+					errCh <- fmt.Errorf("%s setter err = %v", c.name, err)
+				}
+				_ = app.Database()
+				_ = app.Redis()
+				_ = app.Cipher()
+				_ = app.Logger()
+				_ = app.Cache()
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
+	}
+	if app.Database() != origDB || app.Redis() != origRedis || app.Cipher() != origCipher ||
+		app.Logger() != origLogger || app.Cache() != origCache {
+		t.Fatal("concurrent rejected setters mutated application dependencies")
+	}
 }
 
 func TestBootstrapWebSocketBusIsolatedPerApplication(t *testing.T) {
