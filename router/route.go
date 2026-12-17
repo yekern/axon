@@ -32,7 +32,7 @@ type Route struct {
 	name        string
 	handler     HandlerFunc
 	auth        AuthMode
-	guard       string   // auth guard name ("" → default)
+	guard       string // auth guard name ("" → default)
 	permissions []string
 	noCSRF      bool
 	middleware  []MiddlewareFunc // route-level (group middleware is prepended)
