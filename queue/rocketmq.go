@@ -26,6 +26,8 @@ type rocketMQQueue struct {
 	accessKey     string
 	secretKey     string
 	retryMax      int
+	closeOnce     sync.Once
+	closeErr      error
 }
 
 func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
@@ -45,6 +47,7 @@ func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
 		return nil, fmt.Errorf("queue: rocketmq producer: %w", err)
 	}
 	if err := p.Start(); err != nil {
+		_ = p.Shutdown()
 		return nil, fmt.Errorf("queue: rocketmq producer start: %w", err)
 	}
 	return &rocketMQQueue{
@@ -192,7 +195,8 @@ func (q *rocketMQQueue) Close() error {
 	if q == nil || q.producer == nil {
 		return nil
 	}
-	return q.producer.Shutdown()
+	q.closeOnce.Do(func() { q.closeErr = q.producer.Shutdown() })
+	return q.closeErr
 }
 
 // Probe reports that RocketMQ broker health cannot be verified through this

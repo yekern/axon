@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T80 已完成;阶段 6 后续演进任务 T81-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T81 已完成;阶段 6 后续演进任务 T82-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -849,7 +849,7 @@
 - **候选文件**：`queue/{integration_test.go,nsq.go,rocketmq.go,rabbitmq.go,cloud_test.go}`、`bootstrap/bootstrap_test.go`、CI/环境脚本、`docs/manual/queue.md`、`docs/architecture/queue.md`
 - **依赖**：T13、T14、T58、T74
 - **验收线**：`go test ./queue ./bootstrap -count=1` 全绿（无 broker 时集成用例 skip 且原因可见）；提供 broker 时集成套件全绿；文档如实记录已验证/未验证边界与运行方式；不把 mock 结果写成真实 broker 往返。
-- **回归测试**：真实 broker 连接/重连/重试/DLQ/批量确认/NSQ failover/RocketMQ Probe/优雅关闭；无 broker CI skip 路径；**状态**：未开始
+- **回归测试**：真实 broker 连接/重连/重试/DLQ/批量确认/NSQ failover/RocketMQ Probe/优雅关闭；无 broker CI skip 路径；**状态**：已实现（本环境无真实 broker，已执行 skip 路径与编译/行为测试；真实 broker 套件通过 `scripts/broker-integration.sh` 在具备 broker 的环境执行）
 
 ### T82 多代密钥环与重加密工具（P2）
 

@@ -1,0 +1,63 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  nsqlookupd:
+    image: nsqio/nsq:v1.3.0
+    command: /nsq/nsqlookupd
+    ports:
+      - "4160:4160"
+      - "4161:4161"
+
+  nsqd1:
+    image: nsqio/nsq:v1.3.0
+    depends_on:
+      - nsqlookupd
+    command: >-
+      /nsq/nsqd
+      --lookupd-tcp-address=nsqlookupd:4160
+      --broadcast-address=127.0.0.1
+    ports:
+      - "4150:4150"
+      - "4151:4151"
+
+  nsqd2:
+    image: nsqio/nsq:v1.3.0
+    depends_on:
+      - nsqlookupd
+    command: >-
+      /nsq/nsqd
+      --lookupd-tcp-address=nsqlookupd:4160
+      --broadcast-address=127.0.0.1
+    ports:
+      - "4152:4150"
+      - "4153:4151"
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.2
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.2
+    depends_on:
+      - rocketmq-namesrv
+    environment:
+      JAVA_OPT_EXT: "-Xms512m -Xmx512m -Xmn256m"
+    command: >-
+      sh -c "printf 'brokerClusterName=DefaultCluster\nbrokerName=broker-a\nbrokerId=0\nnamesrvAddr=rocketmq-namesrv:9876\nbrokerIP1=127.0.0.1\nautoCreateTopicEnable=true\nautoCreateSubscriptionGroup=true\n' > /tmp/broker.conf && sh mqbroker -n rocketmq-namesrv:9876 -c /tmp/broker.conf"
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+      - "10912:10912"

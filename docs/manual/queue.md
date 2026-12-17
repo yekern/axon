@@ -111,7 +111,19 @@ go run . worker
 ```
 
 - 生成项目:`internal/jobs/{registry,demo}.go`、`app/console/worker.go`、`examples/queue_event.go`。
-- 框架测试:`go test ./queue` 覆盖 redis/database/sync/memory mock 的重试、死信、延迟、并发与毒消息,以及流程策略/边界;真实 broker/云 SDK 路径仅做构造与选项单测,生产前按所选 broker 做集成验证。
+- 框架测试:`go test ./queue` 覆盖 redis/database/sync/memory mock 的重试、死信、延迟、并发与毒消息,以及流程策略/边界;真实 broker/云 SDK 路径由 `TestBrokerIntegration*` 环境变量门控测试覆盖(无 broker 时自动 skip 并打印原因),生产前按所选 broker 执行 `scripts/broker-integration.sh` 或 `go test ./queue -run '^TestBrokerIntegration' -v`。
+- **真实 broker 集成测试(T81,默认 skip)**:
+```bash
+# 一键启动本地 compose(RabbitMQ + 2×nsqd + RocketMQ namesrv/broker)并运行:
+scripts/broker-integration.sh
+# 或指向已有 broker,无 broker 时测试逐项 SKIP 并说明原因:
+scripts/broker-integration.sh --no-compose
+AXON_TEST_RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672/ \
+AXON_TEST_NSQ_NSQD=127.0.0.1:4150,127.0.0.1:4152 \
+AXON_TEST_ROCKETMQ_ENDPOINT=127.0.0.1:9876 \
+go test ./queue -run '^TestBrokerIntegration' -count=1 -v
+```
+- 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ Probe 仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返;真实 broker 结果需在配置了 broker 的 CI 中记录。
 
 ## 6. 注意
 

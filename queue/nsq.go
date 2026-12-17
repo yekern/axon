@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsqio/go-nsq"
@@ -33,11 +35,16 @@ var errRetry = errors.New("queue: requeue")
 // nsqQueue drives NSQ (topic + channel, group = channel). NSQ has no native
 // delay in this client's contract, so WithDelay returns ErrUnsupported.
 type nsqQueue struct {
-	producer *nsq.Producer
-	cfg      *nsq.Config
-	nsqd     []string
-	lookupd  []string
-	retryMax int
+	// producers gives one lazy go-nsq producer per configured nsqd so a
+	// single nsqd failure does not strand publishing. Publish rotates through
+	// them and falls back to the next address on error.
+	producers     []*nsq.Producer
+	producerAddrs []string
+	producerNext  atomic.Uint64
+	cfg           *nsq.Config
+	nsqd          []string
+	lookupd       []string
+	retryMax      int
 }
 
 func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
@@ -49,19 +56,28 @@ func newNSQ(cfg config.QueueConfig) (*nsqQueue, error) {
 	// budget and dead-lettering. A broker-side cap would silently discard a
 	// message when dead-letter publishing fails after the retry budget.
 	nsqCfg.MaxAttempts = 0
-	// nsq.Producer is 1:1 with a destination nsqd (lazy connect); publish via
-	// the first address while the consumer connects to all of them.
-	p, err := nsq.NewProducer(cfg.NSQ.NSQD[0], nsqCfg)
-	if err != nil {
-		return nil, fmt.Errorf("queue: nsq producer: %w", err)
-	}
-	return &nsqQueue{
-		producer: p,
+	// Each producer is lazy-connected to one nsqd; the consumer connects to
+	// every configured nsqd/lookupd for failover.
+	q := &nsqQueue{
 		cfg:      nsqCfg,
 		nsqd:     cfg.NSQ.NSQD,
 		lookupd:  cfg.NSQ.Lookupd,
 		retryMax: cfg.RetryMax,
-	}, nil
+	}
+	for _, addr := range cfg.NSQ.NSQD {
+		cfgCopy := *nsqCfg
+		p, err := nsq.NewProducer(addr, &cfgCopy)
+		if err != nil {
+			q.Close()
+			return nil, fmt.Errorf("queue: nsq producer %s: %w", addr, err)
+		}
+		q.producers = append(q.producers, p)
+		q.producerAddrs = append(q.producerAddrs, addr)
+	}
+	if len(q.producers) == 0 {
+		return nil, errors.New("queue: nsq requires at least one nsqd address")
+	}
+	return q, nil
 }
 
 // nsqDriver registers the NSQ backend; without an nsqd it falls back to the
@@ -91,7 +107,7 @@ func (q *nsqQueue) Publish(ctx context.Context, topic string, msg *Message, opts
 }
 
 func (q *nsqQueue) publishMessage(topic string, msg *Message) error {
-	if q.producer == nil {
+	if len(q.producers) == 0 {
 		return errors.New("queue: nsq producer unavailable")
 	}
 	body := msg.Body
@@ -102,7 +118,28 @@ func (q *nsqQueue) publishMessage(topic string, msg *Message) error {
 		}
 		body = append(append([]byte(nil), nsqEnvelopePrefix...), encoded...)
 	}
-	return q.producer.Publish(topic, body)
+	start := int(q.producerNext.Add(1)-1) % len(q.producers)
+	var errs []error
+	for i := range q.producers {
+		idx := (start + i) % len(q.producers)
+		p := q.producers[idx]
+		if p == nil {
+			continue
+		}
+		if err := p.Publish(topic, body); err == nil {
+			return nil
+		} else {
+			addr := ""
+			if idx < len(q.producerAddrs) {
+				addr = q.producerAddrs[idx]
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", addr, err))
+		}
+	}
+	if len(errs) == 0 {
+		return errors.New("queue: nsq producer unavailable")
+	}
+	return fmt.Errorf("queue: nsq publish failed across nsqd %s: %w", strings.Join(q.producerAddrs, ","), errors.Join(errs...))
 }
 
 func decodeNSQMessage(m *nsq.Message) *Message {
@@ -178,7 +215,11 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 }
 
 func (q *nsqQueue) Close() error {
-	q.producer.Stop()
+	for _, p := range q.producers {
+		if p != nil {
+			p.Stop()
+		}
+	}
 	return nil
 }
 
@@ -187,7 +228,7 @@ func (q *nsqQueue) Close() error {
 // multi-nsqd failover; the NSQ driver is experimental and requires independent
 // broker integration acceptance.
 func (q *nsqQueue) Probe(ctx context.Context) error {
-	if q == nil || q.producer == nil {
+	if q == nil || len(q.producers) == 0 {
 		return errors.New("queue: nsq producer unavailable")
 	}
 	if ctx != nil {
@@ -195,5 +236,19 @@ func (q *nsqQueue) Probe(ctx context.Context) error {
 			return err
 		}
 	}
-	return q.producer.Ping()
+	var errs []error
+	for _, p := range q.producers {
+		if p == nil {
+			continue
+		}
+		if err := p.Ping(); err == nil {
+			return nil
+		} else {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) == 0 {
+		return errors.New("queue: nsq producer unavailable")
+	}
+	return fmt.Errorf("queue: nsq producer ping failed: %w", errors.Join(errs...))
 }

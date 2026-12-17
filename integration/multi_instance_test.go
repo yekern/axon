@@ -444,13 +444,20 @@ func TestMultiInstanceSIGTERMDrain(t *testing.T) {
 }
 
 func TestMultiInstanceRealBrokerAvailability(t *testing.T) {
-	nsq := strings.TrimSpace(os.Getenv("AXON_TEST_NSQD"))
+	nsq := strings.TrimSpace(os.Getenv("AXON_TEST_NSQ_NSQD"))
+	if nsq == "" {
+		nsq = strings.TrimSpace(os.Getenv("AXON_TEST_NSQD"))
+	}
 	rocket := strings.TrimSpace(os.Getenv("AXON_TEST_ROCKETMQ_ENDPOINT"))
 	rabbit := strings.TrimSpace(os.Getenv("AXON_TEST_RABBITMQ_URL"))
+	reason := "start brokers with scripts/broker-integration.sh or set AXON_TEST_RABBITMQ_URL / AXON_TEST_NSQ_NSQD / AXON_TEST_ROCKETMQ_ENDPOINT"
 	if nsq == "" && rocket == "" && rabbit == "" {
-		t.Skip("real broker integration skipped: AXON_TEST_NSQD / AXON_TEST_ROCKETMQ_ENDPOINT / AXON_TEST_RABBITMQ_URL not set (NSQ/RocketMQ real-broker suite is T81)")
+		t.Skip("real broker integration skipped: broker env not set (" + reason + ")")
 	}
-	t.Skip("real broker endpoints detected, but real-broker assertions are tracked separately in T81; not counted as passed")
+	// Real broker assertions live in queue/TestBrokerIntegration* (run via
+	// scripts/broker-integration.sh); keep this integration-package marker as
+	// an explicit skip so it is never counted as a passed broker roundtrip.
+	t.Skip("real broker env detected; assertions run in go test ./queue -run '^TestBrokerIntegration' -v (" + reason + ")")
 }
 
 func writeIntegrationConfig(t *testing.T, dir, redisAddr string) string {

@@ -123,4 +123,5 @@ poll_interval = "100ms"
 - T13 消息队列：`Queue` 接口 + 统一重试/死信 + redis 驱动，验收 `go test ./queue -run 'TestRedis|TestRetryDLQ'`
 - T14 队列云/独立驱动：rocketmq/rabbitmq/nsq 三驱动 + database（GORM 表轮询/ack/重试/死信/延迟/lease）+ sync（开发同步执行，生产拒绝），验收各自单测 mock/数据库/同步走接口
 - T74 NSQ/RocketMQ 未验证边界：production 凭据配对/nsqd 校验、实验性警告、RocketMQ Probe 明确未验证错误与文档/模板边界
+- T81 真实 Broker 集成测试套件：RabbitMQ/NSQ/RocketMQ 环境变量门控测试、本地 compose/脚本、NSQ 多 nsqd producer failover、Reconnect/DLQ/重试/批量/优雅关闭覆盖与诚实边界记录
 - T79 统一 Lease/Fencing 原语：database queue 增加 `locked_epoch` 写入/校验 fencing，心跳复用 `lease.Heartbeat`。

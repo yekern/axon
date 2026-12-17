@@ -141,4 +141,20 @@ else
   log "  (none)"
 fi
 
+log "real broker integration entry (RabbitMQ/NSQ/RocketMQ; unavailable brokers skip with explicit reasons)"
+set +e
+go test ./queue -run '^TestBrokerIntegration' -count=1 -v >"$TMP_DIR/brokers.log" 2>&1
+BROKER_STATUS=$?
+set -e
+cat "$TMP_DIR/brokers.log"
+if [[ "$BROKER_STATUS" -ne 0 ]]; then
+  fail "real broker integration tests failed"
+fi
+log "broker integration skip list:"
+if grep -q -- '--- SKIP:' "$TMP_DIR/brokers.log"; then
+  grep -B1 -- '--- SKIP:' "$TMP_DIR/brokers.log" || true
+else
+  log "  (none)"
+fi
+
 log "all verification checks passed"
