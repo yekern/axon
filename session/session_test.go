@@ -76,16 +76,36 @@ func (c *countingSessionCache) Set(ctx context.Context, key string, value any, t
 type hookedSessionCache struct {
 	cache.CacheInterface
 	setDelay   time.Duration
+	setErr     error
+	getHook    func(context.Context, string) (any, bool, error)
 	lockSetNX  func(context.Context, string, string, time.Duration) (bool, error)
 	lockRenew  func(context.Context, string, string, time.Duration) (bool, error)
 	lockDelete func(context.Context, string, string) (bool, error)
 }
 
 func (c *hookedSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if c.setErr != nil {
+		return c.setErr
+	}
 	if c.setDelay > 0 {
 		time.Sleep(c.setDelay)
 	}
 	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func (c *hookedSessionCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.getHook != nil {
+		return c.getHook(ctx, key)
+	}
+	return cache.GetChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *hookedSessionCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	return cache.GetAndDeleteChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *hookedSessionCache) HasWithError(ctx context.Context, key string) (bool, error) {
+	return cache.HasChecked(ctx, c.CacheInterface, key)
 }
 
 func (c *hookedSessionCache) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
@@ -499,7 +519,7 @@ func TestInvalidatedSave(t *testing.T) {
 	if err := mgr.Save(gcB, sB); err != nil {
 		t.Fatalf("stale save: %v", err)
 	}
-	if _, ok := mgr.load(oldID); ok {
+	if _, ok, _ := mgr.load(oldID); ok {
 		t.Fatal("stale Save resurrected the pre-rotation session ID")
 	}
 	// B must not emit a deletion cookie that could clobber the rotated one.
@@ -532,7 +552,7 @@ func TestInvalidatedSave(t *testing.T) {
 	if err := sStale.Save(); err != nil {
 		t.Fatalf("stale save after destroy: %v", err)
 	}
-	if _, ok := mgr.load(id2); ok {
+	if _, ok, _ := mgr.load(id2); ok {
 		t.Fatal("stale Save resurrected a destroyed session ID")
 	}
 
@@ -791,6 +811,155 @@ func TestSessionLockRenewErrorReachingTTLFailsSave(t *testing.T) {
 	}
 	if got := rec.Header().Get("Set-Cookie"); got != "" {
 		t.Fatalf("Save after renew TTL failure emitted cookie: %q", got)
+	}
+}
+
+func TestFromWithErrorStoreFailureDoesNotFabricateSession(t *testing.T) {
+	base := memoryCache(t)
+	cfg := testConfig(60)
+	seedMgr := New(&hookedSessionCache{CacheInterface: base}, cfg)
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := seedMgr.From(gc0)
+	s0.Set("user", "alice")
+	if err := seedMgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+
+	readErr := errors.New("redis unavailable")
+	mgr := New(&hookedSessionCache{
+		CacheInterface: base,
+		getHook: func(context.Context, string) (any, bool, error) {
+			return nil, false, readErr
+		},
+	}, cfg)
+
+	rec := httptest.NewRecorder()
+	gc := newGin(rec, ck)
+	s, err := mgr.FromWithError(gc)
+	if s != nil || !errors.Is(err, readErr) {
+		t.Fatalf("FromWithError = %v, %v; want nil + read error", s, err)
+	}
+	if got := mgr.From(gc); got != nil {
+		t.Fatal("From fabricated a session on backend read failure")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("backend read failure emitted cookie: %q", got)
+	}
+	// The existing stored session must remain intact and loadable later.
+	healthy := New(base, cfg)
+	s2 := healthy.From(newGin(httptest.NewRecorder(), ck))
+	if s2 == nil || s2.ID() != s0.ID() {
+		t.Fatalf("stored session lost after read failure: %+v", s2)
+	}
+	if v, ok := s2.Get("user"); !ok || v != "alice" {
+		t.Fatalf("stored user = %v, %v", v, ok)
+	}
+}
+
+func TestSaveReloadFailureKeepsPendingAndEmitsNoCookie(t *testing.T) {
+	base := memoryCache(t)
+	var failReads atomic.Bool
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		getHook: func(ctx context.Context, key string) (any, bool, error) {
+			if failReads.Load() {
+				return nil, false, errors.New("cache down")
+			}
+			return cache.GetChecked(ctx, base, key)
+		},
+	}
+	cfg := testConfig(60)
+	mgr := New(store, cfg)
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := mgr.From(gc0)
+	s0.Set("base", "1")
+	if err := mgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+
+	rec := httptest.NewRecorder()
+	gc := newGin(rec, ck)
+	s := mgr.From(gc)
+	if s == nil {
+		t.Fatal("load failed unexpectedly")
+	}
+	s.Set("extra", "2")
+	failReads.Store(true)
+	if err := mgr.Save(gc, s); err == nil {
+		t.Fatal("Save should fail when reload reads fail")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("failed Save emitted cookie before persistence: %q", got)
+	}
+	destroyed, invalid, dirty, fresh, _ := s.state()
+	if destroyed || invalid || !dirty || fresh {
+		t.Fatalf("failed Save mutated session state: destroyed=%v invalid=%v dirty=%v fresh=%v", destroyed, invalid, dirty, fresh)
+	}
+
+	failReads.Store(false)
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("retry Save after recovery: %v", err)
+	}
+	if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
+		t.Fatalf("successful Save cookie = %q", got)
+	}
+	healthy := New(base, cfg)
+	s2 := healthy.From(newGin(httptest.NewRecorder(), ck))
+	if v, ok := s2.Get("base"); !ok || v != "1" {
+		t.Fatalf("base = %v, %v", v, ok)
+	}
+	if v, ok := s2.Get("extra"); !ok || v != "2" {
+		t.Fatalf("pending delta lost across read failure: extra=%v, %v", v, ok)
+	}
+}
+
+func TestSyncCookieReadErrorKeepsPendingAndEmitsNoCookie(t *testing.T) {
+	base := memoryCache(t)
+	var failReads atomic.Bool
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		getHook: func(ctx context.Context, key string) (any, bool, error) {
+			if failReads.Load() {
+				return nil, false, errors.New("cache down")
+			}
+			return cache.GetChecked(ctx, base, key)
+		},
+	}
+	mgr := New(store, testConfig(60))
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := mgr.From(gc0)
+	s0.Set("base", "1")
+	if err := mgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+
+	rec := httptest.NewRecorder()
+	gc := newGin(rec, ck)
+	s := mgr.From(gc)
+	s.Set("extra", "2")
+	failReads.Store(true)
+	if err := mgr.SyncCookie(gc, s); err == nil {
+		t.Fatal("SyncCookie should fail when error-aware reload fails")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("SyncCookie failure emitted cookie: %q", got)
+	}
+	destroyed, invalid, dirty, _, _ := s.state()
+	if destroyed || invalid || !dirty {
+		t.Fatalf("SyncCookie failure mutated state: destroyed=%v invalid=%v dirty=%v", destroyed, invalid, dirty)
+	}
+	failReads.Store(false)
+	if err := mgr.SyncCookie(gc, s); err != nil {
+		t.Fatalf("SyncCookie retry: %v", err)
+	}
+	if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
+		t.Fatalf("SyncCookie retry cookie = %q", got)
 	}
 }
 

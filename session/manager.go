@@ -106,14 +106,28 @@ func (m *Manager) SetCache(store cache.CacheInterface) {
 // A missing/expired/invalid cookie produces a fresh in-memory session; it does
 // not write a cookie or store until the session is modified/Touched and saved.
 // The resolved session is cached on the gin.Context so repeated From calls in
-// one request return the same *Session.
+// one request return the same *Session. On a cache backend failure From returns
+// nil so callers do not mistake the outage for a fresh anonymous session;
+// middleware should use FromWithError to fail closed with an explicit error.
 func (m *Manager) From(gc *gin.Context) *Session {
+	s, err := m.FromWithError(gc)
+	if err != nil {
+		return nil
+	}
+	return s
+}
+
+// FromWithError is From with the error-aware session-store read path. A true
+// cache miss (expired/destroyed/absent cookie ID) still creates a fresh lazy
+// session, while a backend read failure returns an error and never fabricates a
+// new session, writes a cookie, or caches an errored session on the request.
+func (m *Manager) FromWithError(gc *gin.Context) (*Session, error) {
 	if gc == nil {
-		return m.newSession(nil, "", nil)
+		return m.newSession(nil, "", nil), nil
 	}
 	if v, ok := gc.Get(sessionInstanceKey); ok {
 		if s, ok := v.(*Session); ok {
-			return s
+			return s, nil
 		}
 	}
 	var (
@@ -122,7 +136,11 @@ func (m *Manager) From(gc *gin.Context) *Session {
 		fresh  = true
 	)
 	if cookie, err := gc.Cookie(m.cookieName); err == nil && cookie != "" {
-		if vals, ok := m.load(cookie); ok {
+		vals, ok, lerr := m.load(cookie)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if ok {
 			id = cookie
 			values = vals
 			fresh = false
@@ -141,28 +159,49 @@ func (m *Manager) From(gc *gin.Context) *Session {
 		}
 	}
 	gc.Set(sessionInstanceKey, s)
-	return s
+	return s, nil
 }
 
-// SyncCookie writes the current session cookie just before response headers are
-// flushed. Untouched sessions do not emit a cookie; dirty loaded sessions are
-// re-checked against the store so a request that loaded an old ID cannot re-set
-// it (or delete a new cookie) after another request rotated/destroyed it.
-func (m *Manager) SyncCookie(gc *gin.Context, s *Session) {
+// SyncCookie persists pending session changes and writes the session cookie
+// just before response headers are flushed. The cookie is only written after
+// persistence succeeds (never before), and dirty loaded sessions are
+// re-checked through the error-aware read path so a request that loaded an old
+// ID cannot re-set a cookie after another request rotated/destroyed it. A
+// backend error removes any in-flight session cookie header and is returned;
+// callers must not treat it as success.
+func (m *Manager) SyncCookie(gc *gin.Context, s *Session) error {
 	if m == nil || gc == nil || s == nil {
-		return
+		return nil
 	}
 	destroyed, invalid, dirty, fresh, id := s.state()
 	if destroyed || invalid || id == "" || !dirty {
-		return
+		return nil
 	}
 	if !fresh {
-		if _, ok := m.load(id); !ok {
+		_, ok, err := m.load(id)
+		if err != nil {
 			m.removeCookieHeader(gc)
-			return
+			return err
+		}
+		if !ok {
+			m.removeCookieHeader(gc)
+			return nil
 		}
 	}
-	m.writeCookie(gc, id)
+	if err := s.Save(); err != nil {
+		m.removeCookieHeader(gc)
+		return err
+	}
+	if s.isDestroyed() {
+		m.clearCookie(gc)
+		return nil
+	}
+	if s.isInvalid() {
+		m.removeCookieHeader(gc)
+		return nil
+	}
+	m.writeCookie(gc, s.ID())
+	return nil
 }
 
 // removeCookieHeader drops this manager's session cookie from Set-Cookie
@@ -257,15 +296,23 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error {
 	return nil
 }
 
-func (m *Manager) load(id string) (map[string]any, bool) {
+func (m *Manager) load(id string) (map[string]any, bool, error) {
 	if m == nil || m.store == nil || id == "" {
-		return nil, false
+		return nil, false, nil
 	}
-	raw, ok := m.store.Get(context.Background(), sessionKeyPrefix+id)
+	raw, ok, err := cache.GetChecked(context.Background(), m.store, sessionKeyPrefix+id)
+	if err != nil {
+		return nil, false, fmt.Errorf("session: load: %w", err)
+	}
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	return unmarshalValues(raw)
+	values, ok := unmarshalValues(raw)
+	if !ok {
+		// Corrupt session JSON follows the existing miss policy.
+		return nil, false, nil
+	}
+	return values, true, nil
 }
 
 func (m *Manager) storeValues(id string, values map[string]any) error {

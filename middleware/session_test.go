@@ -2,8 +2,10 @@ package middleware_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +18,61 @@ import (
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
 )
+
+type failingSessionCache struct {
+	cache.CacheInterface
+	readErr  atomic.Bool
+	writeErr atomic.Bool
+}
+
+func (c *failingSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if c.writeErr.Load() {
+		return errors.New("session store write unavailable")
+	}
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func (c *failingSessionCache) Get(ctx context.Context, key string) (any, bool) {
+	if c.readErr.Load() {
+		return nil, false
+	}
+	return c.CacheInterface.Get(ctx, key)
+}
+
+func (c *failingSessionCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	if c.readErr.Load() {
+		return nil, false
+	}
+	return c.CacheInterface.GetAndDelete(ctx, key)
+}
+
+func (c *failingSessionCache) Has(ctx context.Context, key string) bool {
+	if c.readErr.Load() {
+		return false
+	}
+	return c.CacheInterface.Has(ctx, key)
+}
+
+func (c *failingSessionCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.readErr.Load() {
+		return nil, false, errors.New("session store read unavailable")
+	}
+	return cache.GetChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *failingSessionCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.readErr.Load() {
+		return nil, false, errors.New("session store read unavailable")
+	}
+	return cache.GetAndDeleteChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *failingSessionCache) HasWithError(ctx context.Context, key string) (bool, error) {
+	if c.readErr.Load() {
+		return false, errors.New("session store read unavailable")
+	}
+	return cache.HasChecked(ctx, c.CacheInterface, key)
+}
 
 func newSessionManager(t *testing.T) *session.Manager {
 	t.Helper()
@@ -110,6 +167,99 @@ type countingSessionCache struct {
 func (c *countingSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
 	c.sets.Add(1)
 	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func TestSessionMiddlewareFailsClosedWhenStoreUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	fc := &failingSessionCache{CacheInterface: base}
+	mgr := session.New(fc, config.SessionConfig{
+		CookieName: "axon_session", TTL: 60, HttpOnly: true, SameSite: "lax", Path: "/",
+	})
+	rec0 := httptest.NewRecorder()
+	gc0, _ := gin.CreateTestContext(rec0)
+	gc0.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	seed := mgr.From(gc0)
+	seed.Set("user", "alice")
+	if err := mgr.Save(gc0, seed); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	var ck *http.Cookie
+	for _, c := range rec0.Result().Cookies() {
+		if c.Name == "axon_session" {
+			ck = c
+		}
+	}
+	if ck == nil {
+		t.Fatal("seed request did not set session cookie")
+	}
+
+	fc.readErr.Store(true)
+	handlerCalled := false
+	r := router.NewRouter("")
+	r.Use(middleware.Session(mgr))
+	r.GET("/protected", func(c *router.Context) {
+		handlerCalled = true
+		c.String(http.StatusOK, "handler ran")
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req.AddCookie(ck)
+	r.Handler().ServeHTTP(rec, req)
+
+	if handlerCalled {
+		t.Fatal("handler executed despite session store read failure")
+	}
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body=%q)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("read failure emitted session cookie: %q", got)
+	}
+}
+
+func TestSessionMiddlewareDoesNotSetCookieBeforePersistSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	fc := &failingSessionCache{CacheInterface: base}
+	mgr := session.New(fc, config.SessionConfig{
+		CookieName: "axon_session", TTL: 60, HttpOnly: true, SameSite: "lax", Path: "/",
+	})
+	r := router.NewRouter("")
+	r.Use(middleware.Session(mgr))
+	r.GET("/set", func(c *router.Context) {
+		c.Session().Set("user", "bob")
+		c.String(http.StatusOK, "stored")
+	})
+
+	fc.writeErr.Store(true)
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/set", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("write-failure status = %d, want 503 (body=%q)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("failed persistence emitted cookie: %q", got)
+	}
+	if strings.Contains(rec.Body.String(), "stored") {
+		t.Fatalf("handler response leaked on persistence failure: %q", rec.Body.String())
+	}
+
+	fc.writeErr.Store(false)
+	rec2 := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/set", nil))
+	if rec2.Code != http.StatusOK || rec2.Body.String() != "stored" {
+		t.Fatalf("recovered response = %d %q", rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
+		t.Fatalf("successful persistence did not set cookie: %q", got)
+	}
 }
 
 func TestSessionLazyPersistenceAndTouch(t *testing.T) {

@@ -215,3 +215,147 @@ func TestReservedNamespaceHelpers(t *testing.T) {
 		t.Fatal("ReservedKeyPrefixes returned internal slice")
 	}
 }
+
+func TestErrorAwareReadsDistinguishMissAndHit(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range reviewBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			c := b.open(t)
+			ec, ok := c.(cache.ErrorAwareCache)
+			if !ok {
+				t.Fatal("built-in backend must implement ErrorAwareCache")
+			}
+			if v, found, err := ec.GetWithError(ctx, "missing"); err != nil || found || v != nil {
+				t.Fatalf("GetWithError(miss) = %v, %v, %v", v, found, err)
+			}
+			if found, err := ec.HasWithError(ctx, "missing"); err != nil || found {
+				t.Fatalf("HasWithError(miss) = %v, %v", found, err)
+			}
+			if v, found, err := ec.GetAndDeleteWithError(ctx, "missing"); err != nil || found || v != nil {
+				t.Fatalf("GetAndDeleteWithError(miss) = %v, %v, %v", v, found, err)
+			}
+			if err := c.Set(ctx, "hit", "value", time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			if v, found, err := ec.GetWithError(ctx, "hit"); err != nil || !found || v != "value" {
+				t.Fatalf("GetWithError(hit) = %v, %v, %v", v, found, err)
+			}
+			if found, err := ec.HasWithError(ctx, "hit"); err != nil || !found {
+				t.Fatalf("HasWithError(hit) = %v, %v", found, err)
+			}
+			if v, found, err := ec.GetAndDeleteWithError(ctx, "hit"); err != nil || !found || v != "value" {
+				t.Fatalf("GetAndDeleteWithError(hit) = %v, %v, %v", v, found, err)
+			}
+			if found, err := ec.HasWithError(ctx, "hit"); err != nil || found {
+				t.Fatalf("HasWithError(after consume) = %v, %v", found, err)
+			}
+		})
+	}
+}
+
+func TestErrorAwareCorruptPayloadIsMissNotError(t *testing.T) {
+	ctx := context.Background()
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	rc, err := cache.New(config.CacheConfig{Driver: "redis", DefaultTTL: time.Minute}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr.Set("axon:cache:corrupt", "not-gob")
+	rec := rc.(cache.ErrorAwareCache)
+	if v, found, err := rec.GetWithError(ctx, "corrupt"); err != nil || found || v != nil {
+		t.Fatalf("redis corrupt payload = %v, %v, %v", v, found, err)
+	}
+	if rc.Has(ctx, "corrupt") {
+		t.Fatal("redis corrupt payload was not deleted on miss")
+	}
+
+	db := openCacheTestDB(t)
+	dc, err := cache.NewWithDeps(config.CacheConfig{
+		Driver: "database", DefaultTTL: time.Minute,
+		Database: config.CacheDatabaseConfig{Table: "cache_entries"},
+	}, cache.Deps{DB: db, Env: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO cache_entries (cache_key, payload, expires_at) VALUES (?, ?, NULL)", "corrupt-db", []byte("not-gob")).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := dc.(cache.ErrorAwareCache)
+	if v, found, err := dec.GetWithError(ctx, "corrupt-db"); err != nil || found || v != nil {
+		t.Fatalf("database corrupt payload = %v, %v, %v", v, found, err)
+	}
+	if dc.Has(ctx, "corrupt-db") {
+		t.Fatal("database corrupt payload was not deleted on miss")
+	}
+}
+
+func TestErrorAwareBackendFailuresReturnError(t *testing.T) {
+	ctx := context.Background()
+
+	// Redis closed: all error-aware reads must report unavailable, not miss.
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	rc, err := cache.New(config.CacheConfig{Driver: "redis", DefaultTTL: time.Minute}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	rec := rc.(cache.ErrorAwareCache)
+	if _, _, err := rec.GetWithError(ctx, "k"); err == nil {
+		t.Fatal("closed redis GetWithError returned miss instead of error")
+	}
+	if _, _, err := rec.GetAndDeleteWithError(ctx, "k"); err == nil {
+		t.Fatal("closed redis GetAndDeleteWithError returned miss instead of error")
+	}
+	if _, err := rec.HasWithError(ctx, "k"); err == nil {
+		t.Fatal("closed redis HasWithError returned miss instead of error")
+	}
+
+	// Database cache table missing (production does not auto-migrate).
+	db := openCacheTestDB(t)
+	dc, err := cache.NewWithDeps(config.CacheConfig{
+		Driver: "database", DefaultTTL: time.Minute,
+		Database: config.CacheDatabaseConfig{Table: "missing_cache_entries"},
+	}, cache.Deps{DB: db, Env: "production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := dc.(cache.ErrorAwareCache)
+	if _, _, err := dec.GetWithError(ctx, "k"); err == nil {
+		t.Fatal("missing database table GetWithError returned miss instead of error")
+	}
+	if _, _, err := dec.GetAndDeleteWithError(ctx, "k"); err == nil {
+		t.Fatal("missing database table GetAndDeleteWithError returned miss instead of error")
+	}
+	if _, err := dec.HasWithError(ctx, "k"); err == nil {
+		t.Fatal("missing database table HasWithError returned miss instead of error")
+	}
+
+	// Database connection closed after the cache was ready.
+	db2 := openCacheTestDB(t)
+	dc2, err := cache.NewWithDeps(config.CacheConfig{
+		Driver: "database", DefaultTTL: time.Minute,
+		Database: config.CacheDatabaseConfig{Table: "cache_entries"},
+	}, cache.Deps{DB: db2, Env: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db2.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+	dec2 := dc2.(cache.ErrorAwareCache)
+	if _, _, err := dec2.GetWithError(ctx, "k"); err == nil {
+		t.Fatal("closed database GetWithError returned miss instead of error")
+	}
+	if _, _, err := dec2.GetAndDeleteWithError(ctx, "k"); err == nil {
+		t.Fatal("closed database GetAndDeleteWithError returned miss instead of error")
+	}
+	if _, err := dec2.HasWithError(ctx, "k"); err == nil {
+		t.Fatal("closed database HasWithError returned miss instead of error")
+	}
+}

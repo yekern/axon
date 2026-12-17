@@ -46,18 +46,23 @@ func (memoryDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInterf
 	return newMemoryCache(cfg.DefaultTTL), nil
 }
 
-func (c *memoryCache) Get(_ context.Context, key string) (any, bool) {
+func (c *memoryCache) Get(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetWithError(ctx, key)
+	return v, ok
+}
+
+func (c *memoryCache) GetWithError(_ context.Context, key string) (any, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.items[key]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	if !it.expire.IsZero() && time.Now().After(it.expire) {
 		delete(c.items, key)
-		return nil, false
+		return nil, false, nil
 	}
-	return cloneCacheValue(it.value), true
+	return cloneCacheValue(it.value), true, nil
 }
 
 // sweepThreshold bounds map growth: when the map exceeds this many entries,
@@ -101,22 +106,41 @@ func (c *memoryCache) Delete(_ context.Context, key string) error {
 }
 
 func (c *memoryCache) Has(ctx context.Context, key string) bool {
-	_, ok := c.Get(ctx, key)
+	ok, _ := c.HasWithError(ctx, key)
 	return ok
 }
 
-func (c *memoryCache) GetAndDelete(_ context.Context, key string) (any, bool) {
+func (c *memoryCache) HasWithError(_ context.Context, key string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.items[key]
 	if !ok {
-		return nil, false
+		return false, nil
+	}
+	if !it.expire.IsZero() && time.Now().After(it.expire) {
+		delete(c.items, key)
+		return false, nil
+	}
+	return true, nil
+}
+
+func (c *memoryCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetAndDeleteWithError(ctx, key)
+	return v, ok
+}
+
+func (c *memoryCache) GetAndDeleteWithError(_ context.Context, key string) (any, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	it, ok := c.items[key]
+	if !ok {
+		return nil, false, nil
 	}
 	delete(c.items, key)
 	if !it.expire.IsZero() && time.Now().After(it.expire) {
-		return nil, false
+		return nil, false, nil
 	}
-	return cloneCacheValue(it.value), true
+	return cloneCacheValue(it.value), true, nil
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------

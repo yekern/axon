@@ -73,6 +73,60 @@ type CacheInterface interface {
 	Clear(ctx context.Context) error
 }
 
+// ErrorAwareCache is the optional read capability implemented by the built-in
+// backends. It distinguishes a true cache miss from a backend failure while
+// leaving the public CacheInterface signatures unchanged. Corrupt payloads
+// still follow the existing delete/miss policy; transport, connection, query
+// and missing-table errors are returned as errors.
+//
+// Custom drivers that do not implement ErrorAwareCache keep the legacy
+// miss-only behavior through the GetChecked/GetAndDeleteChecked/HasChecked
+// helpers; security-sensitive consumers can type-assert when available.
+type ErrorAwareCache interface {
+	GetWithError(ctx context.Context, key string) (any, bool, error)
+	GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error)
+	HasWithError(ctx context.Context, key string) (bool, error)
+}
+
+// GetChecked reads key with an error channel when the backend implements
+// ErrorAwareCache, otherwise falling back to CacheInterface.Get (miss).
+func GetChecked(ctx context.Context, c CacheInterface, key string) (any, bool, error) {
+	if c == nil {
+		return nil, false, nil
+	}
+	if ec, ok := c.(ErrorAwareCache); ok {
+		return ec.GetWithError(ctx, key)
+	}
+	v, ok := c.Get(ctx, key)
+	return v, ok, nil
+}
+
+// GetAndDeleteChecked atomically consumes key with an error channel when the
+// backend implements ErrorAwareCache, otherwise falling back to
+// CacheInterface.GetAndDelete (miss).
+func GetAndDeleteChecked(ctx context.Context, c CacheInterface, key string) (any, bool, error) {
+	if c == nil {
+		return nil, false, nil
+	}
+	if ec, ok := c.(ErrorAwareCache); ok {
+		return ec.GetAndDeleteWithError(ctx, key)
+	}
+	v, ok := c.GetAndDelete(ctx, key)
+	return v, ok, nil
+}
+
+// HasChecked checks key with an error channel when the backend implements
+// ErrorAwareCache, otherwise falling back to CacheInterface.Has.
+func HasChecked(ctx context.Context, c CacheInterface, key string) (bool, error) {
+	if c == nil {
+		return false, nil
+	}
+	if ec, ok := c.(ErrorAwareCache); ok {
+		return ec.HasWithError(ctx, key)
+	}
+	return c.Has(ctx, key), nil
+}
+
 // New builds the configured backend using the redis-only compatibility
 // signature. Drivers requiring extra dependencies (database) should be opened
 // with NewWithDeps instead. ttl of 0 in Set falls back to default_ttl. Extra

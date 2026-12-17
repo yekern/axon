@@ -1,11 +1,13 @@
 package middleware
 
 import (
+	nethttp "net/http"
 	"sync"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	axhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
@@ -33,56 +35,122 @@ func SessionProvider(provider func() *session.Manager) router.MiddlewareFunc {
 			c.Next()
 			return
 		}
-		c.Set(string(support.SessionKey), mgr)
-		s := mgr.From(c.Context)
-		// Defer the refresh-cookie write until headers are about to flush so it
-		// can verify the session is still valid after concurrent requests.
-		c.Writer = &sessionResponseWriter{
-			ResponseWriter: c.Writer,
-			sync:           func() { mgr.SyncCookie(c.Context, s) },
+		s, err := mgr.FromWithError(c.Context)
+		if err != nil {
+			failSessionUnavailable(c, err)
+			return
 		}
+		c.Set(string(support.SessionKey), mgr)
+		// Persist and emit the cookie in the pre-write hook so a cookie is
+		// never sent before the new session state is durably stored. A failed
+		// store/read replaces the handler response with an explicit 503.
+		w := &sessionResponseWriter{
+			ResponseWriter: c.Writer,
+			sync:           func() error { return mgr.SyncCookie(c.Context, s) },
+		}
+		w.onFail = func(err error) {
+			writeSessionUnavailable(c, w, err)
+		}
+		c.Writer = w
 		c.Next()
 		if err := mgr.Save(c.Context, s); err != nil {
 			logger.WithContext(c.Request.Context()).Error("session save failed", zap.Error(err))
+			if !w.failed && !w.Written() {
+				w.fail(err)
+			}
 		}
 	}
 }
 
-// sessionResponseWriter runs a one-time hook before the first response write or
-// flush so the session cookie reflects concurrent invalidation.
-type sessionResponseWriter struct {
-	gin.ResponseWriter
-	once sync.Once
-	sync func()
+func failSessionUnavailable(c *router.Context, err error) {
+	logger.WithContext(c.Request.Context()).Error("session store unavailable", zap.Error(err))
+	e := *axhttp.ErrInternal
+	e.HTTP = nethttp.StatusServiceUnavailable
+	e.Message = "session store unavailable"
+	e.Err = err
+	c.Fail(&e)
+	c.Abort()
 }
 
-func (w *sessionResponseWriter) runSync() {
+func writeSessionUnavailable(c *router.Context, w *sessionResponseWriter, err error) {
+	// Write the fail-closed response through the underlying writer so the
+	// session response writer cannot re-enter its hook/error path.
+	orig := c.Writer
+	c.Writer = w.ResponseWriter
+	failSessionUnavailable(c, err)
+	c.Writer = orig
+}
+
+// sessionResponseWriter runs a one-time persist/validate hook before the first
+// response write or flush. The hook returns an error when the store is
+// unavailable; in that case the handler response is suppressed and a 503 is
+// written instead, and no session cookie is emitted.
+type sessionResponseWriter struct {
+	gin.ResponseWriter
+	once   sync.Once
+	sync   func() error
+	onFail func(error)
+	failed bool
+}
+
+func (w *sessionResponseWriter) runSync() bool {
+	if w.failed {
+		return false
+	}
 	if w.sync != nil {
-		w.once.Do(w.sync)
+		w.once.Do(func() {
+			if err := w.sync(); err != nil {
+				w.failed = true
+				if w.onFail != nil {
+					w.onFail(err)
+				}
+			}
+		})
+	}
+	return !w.failed
+}
+
+func (w *sessionResponseWriter) fail(err error) {
+	if w.failed {
+		return
+	}
+	w.failed = true
+	if w.onFail != nil {
+		w.onFail(err)
 	}
 }
 
 func (w *sessionResponseWriter) WriteHeader(code int) {
-	w.runSync()
+	if !w.runSync() {
+		return
+	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *sessionResponseWriter) WriteHeaderNow() {
-	w.runSync()
+	if !w.runSync() {
+		return
+	}
 	w.ResponseWriter.WriteHeaderNow()
 }
 
 func (w *sessionResponseWriter) Write(b []byte) (int, error) {
-	w.runSync()
+	if !w.runSync() {
+		return 0, nil
+	}
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *sessionResponseWriter) WriteString(s string) (int, error) {
-	w.runSync()
+	if !w.runSync() {
+		return 0, nil
+	}
 	return w.ResponseWriter.WriteString(s)
 }
 
 func (w *sessionResponseWriter) Flush() {
-	w.runSync()
+	if !w.runSync() {
+		return
+	}
 	w.ResponseWriter.Flush()
 }

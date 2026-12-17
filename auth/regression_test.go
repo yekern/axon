@@ -1,6 +1,10 @@
 package auth_test
 
 import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +13,61 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/support"
 )
+
+type failingAuthCache struct {
+	cache.CacheInterface
+	failReads  atomic.Bool
+	failDelete atomic.Bool
+}
+
+func (c *failingAuthCache) Get(ctx context.Context, key string) (any, bool) {
+	if c.failReads.Load() {
+		return nil, false
+	}
+	return c.CacheInterface.Get(ctx, key)
+}
+
+func (c *failingAuthCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	if c.failReads.Load() {
+		return nil, false
+	}
+	return c.CacheInterface.GetAndDelete(ctx, key)
+}
+
+func (c *failingAuthCache) Has(ctx context.Context, key string) bool {
+	if c.failReads.Load() {
+		return false
+	}
+	return c.CacheInterface.Has(ctx, key)
+}
+
+func (c *failingAuthCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.failReads.Load() {
+		return nil, false, errors.New("auth cache unavailable")
+	}
+	return cache.GetChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *failingAuthCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
+	if c.failReads.Load() {
+		return nil, false, errors.New("auth cache unavailable")
+	}
+	return cache.GetAndDeleteChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *failingAuthCache) HasWithError(ctx context.Context, key string) (bool, error) {
+	if c.failReads.Load() {
+		return false, errors.New("auth cache unavailable")
+	}
+	return cache.HasChecked(ctx, c.CacheInterface, key)
+}
+
+func (c *failingAuthCache) DeleteByPrefix(ctx context.Context, prefix string) error {
+	if c.failDelete.Load() {
+		return errors.New("auth cache delete unavailable")
+	}
+	return c.CacheInterface.DeleteByPrefix(ctx, prefix)
+}
 
 func TestShorthandSecretUsesConfiguredDefaultGuard(t *testing.T) {
 	c, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
@@ -73,5 +132,83 @@ func TestRefreshWrongGuardDoesNotAffectFamilies(t *testing.T) {
 	}
 	if _, _, err := admin.Refresh(adminRefresh); err != nil {
 		t.Fatalf("admin family should not be affected by api reuse detection: %v", err)
+	}
+}
+
+func TestRefreshCacheErrorDoesNotRevokeFamily(t *testing.T) {
+	fc := &failingAuthCache{CacheInterface: newCache(t)}
+	m := newJWT(t, fc)
+	_, r1, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, r2, err := m.Refresh(r1)
+	if err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+
+	fc.failReads.Store(true)
+	if _, _, err := m.Refresh(r2); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("Refresh during cache outage = %v, want unavailable error", err)
+	}
+
+	// The family must remain usable after the outage (a transient read error
+	// must not be treated as token replay / family revocation).
+	fc.failReads.Store(false)
+	_, r3, err := m.Refresh(r2)
+	if err != nil {
+		t.Fatalf("family was revoked by cache outage: %v", err)
+	}
+
+	// A genuine miss still triggers replay detection and revokes the family.
+	if _, _, err := m.Refresh(r2); err == nil || !strings.Contains(err.Error(), "reuse") {
+		t.Fatalf("true replay error = %v, want reuse detection", err)
+	}
+	if _, _, err := m.Refresh(r3); err == nil {
+		t.Fatal("true replay must revoke the family successor")
+	}
+}
+
+func TestRevokeAllAndInvalidateUserPropagateCacheErrors(t *testing.T) {
+	fc := &failingAuthCache{CacheInterface: newCache(t)}
+	m := newJWT(t, fc)
+	fc.failDelete.Store(true)
+	if err := m.RevokeAll("u1"); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("RevokeAll error = %v, want cache error", err)
+	}
+	a := auth.NewRBACAuthorizer(fc, func(context.Context, *support.Identity) ([]string, error) {
+		return []string{"user:read"}, nil
+	}, 0, time.Minute)
+	if err := a.InvalidateUser("", "u1"); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("InvalidateUser error = %v, want cache error", err)
+	}
+}
+
+func TestPermissionCacheReadFailureFallsBackToProvider(t *testing.T) {
+	fc := &failingAuthCache{CacheInterface: newCache(t)}
+	var providerCalls atomic.Int32
+	a := auth.NewRBACAuthorizer(fc, func(context.Context, *support.Identity) ([]string, error) {
+		providerCalls.Add(1)
+		return []string{"user:read"}, nil
+	}, 0, time.Minute)
+	fc.failReads.Store(true)
+	if !a.Check(&support.Identity{UserID: "u1"}, []string{"user:read"}) {
+		t.Fatal("cache read failure should fall back to the permission provider")
+	}
+	if providerCalls.Load() != 1 {
+		t.Fatalf("provider calls = %d, want 1", providerCalls.Load())
+	}
+
+	// Provider errors still deny even when the cache is failing.
+	var errorCalls atomic.Int32
+	b := auth.NewRBACAuthorizer(fc, func(context.Context, *support.Identity) ([]string, error) {
+		errorCalls.Add(1)
+		return nil, errors.New("provider unavailable")
+	}, 0, time.Minute)
+	if b.Check(&support.Identity{UserID: "u2"}, []string{"user:read"}) {
+		t.Fatal("provider error must deny")
+	}
+	if errorCalls.Load() != 1 {
+		t.Fatalf("error provider calls = %d, want 1", errorCalls.Load())
 	}
 }

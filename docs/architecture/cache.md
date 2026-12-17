@@ -26,10 +26,11 @@ type CacheInterface interface {
 ```
 
 - `GetAndDelete` 提供原子「取出即删」原语，供验证码 `Verify`（[captcha.md](captcha.md)）、一次性 token 等场景防并发重复使用。
+- **错误感知读取（可选能力）**：`CacheInterface` 公开签名保持不变；内置 memory/ristretto/redis/database 额外实现 `ErrorAwareCache`（`GetWithError` / `GetAndDeleteWithError` / `HasWithError`），返回 `(value, found, error)` 或 `(found, error)`，能区分真 miss（`found=false, err=nil`）与后端故障（`err!=nil`）。损坏 payload 仍按既有删除/miss 策略处理（不是后端错误）。`cache.GetChecked/GetAndDeleteChecked/HasChecked` 为消费者提供统一入口：实现该能力的后端走错误感知路径，未实现的自定义驱动回退到 `CacheInterface` 的 miss 语义。Session、JWT refresh、权限缓存等安全消费者使用该路径做 fail-closed 决策；全量 `CacheInterface` 无歧义 error 签名迁移仍留未来 F-23。
 - **保留键空间与 Clear**:`cache/cache.go` 统一导出内部键前缀常量（lock/session/refresh/permission/captcha/notification/rate-limit）；`Clear` 在所有内置后端都跳过这些保留前缀，防止清缓存破坏锁、会话、refresh token、权限/验证码/限流运行态。`memory`/`ristretto` 在 `Set`/`Get`/`GetAndDelete` 复制可变复合值（map/slice/数组/指针/导出字段 struct），与 redis/database 的 gob 反序列化副本语义一致；含未导出字段的 struct 按不可变值处理。
 - 内置后端均实现 `AtomicLockStore`（`SetNX` / `CompareAndDelete` / `CompareAndRenew`）：redis 用 SET NX/Lua，memory/ristretto 互斥锁（单实例），**database 用 SQL upsert/条件 UPDATE**（多实例可用）。redis/database 额外实现 `cache.DistributedLockStore` 密封标记，cron 启动时按**实际装配的缓存后端**校验（生产使用 memory/ristretto 或未知自定义驱动且启用锁则报错，非生产告警），不信任配置字符串或覆盖驱动名。
 - **database 后端**：值用 gob 编码（与 redis 一致，`init` 预注册常用动态类型），存 `cache_entries` 表（`cache_key` 主键、`payload`、`expires_at` 索引）；`Set` 用 GORM `ON CONFLICT DO UPDATE` upsert；`GetAndDelete` 条件删除保证并发只消费一次；`DeleteByPrefix` 用 `substr(cache_key,1,n)=prefix`（跨 sqlite/mysql/postgres，规避 LIKE 通配符转义差异）；`Clear` 删除非保留键、保留锁/session/refresh/permission/captcha/notification/rate-limit 前缀；过期条目读取时惰性清理并每 256 次写入机会式批量清理；`table` 可配并做标识符校验。
-- **database 表创建**：`app.env != production` 驱动打开时自动 `EnsureDatabaseCacheTable` 建表；生产不自动建表，由 `go run . migrate` 在跑完文件迁移后幂等建表（遵循 `cache.database.table`）；未迁移时写操作返回错误提示运行 `go run . migrate`，读操作返回 miss；`migrate:rollback` 不删表。
+- **database 表创建**：`app.env != production` 驱动打开时自动 `EnsureDatabaseCacheTable` 建表；生产不自动建表，由 `go run . migrate` 在跑完文件迁移后幂等建表（遵循 `cache.database.table`）；未迁移时写操作返回错误提示运行 `go run . migrate`；传统 `Get`/`Has`/`GetAndDelete` 仍按 miss 返回，错误感知读取会返回表不存在的后端错误（安全路径 fail-closed）；`migrate:rollback` 不删表。
 - Provider `cache` 读 `[cache]`，`bootstrap.assemble` 通过 `cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...)` 装配后 `app.SetCache`（`cache.New` 旧签名保留兼容）；Provider 中调用 `app.SetCache` 会同步传播到已构造的 JWT/默认 RBAC/captcha/session/cron 锁/通知去重组件（旧实例与新实例都在关闭时清理）；
 - 验证码、会话、权限查询都消费同一接口，`[cache] driver` 一处切换全局生效。
 

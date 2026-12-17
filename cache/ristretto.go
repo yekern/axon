@@ -61,7 +61,12 @@ func (ristrettoDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInt
 	return newRistrettoCache(cfg.DefaultTTL)
 }
 
-func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {
+func (c *ristrettoCache) Get(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetWithError(ctx, key)
+	return v, ok
+}
+
+func (c *ristrettoCache) GetWithError(_ context.Context, key string) (any, bool, error) {
 	v, ok := c.client.Get(key)
 	if !ok {
 		c.mu.Lock()
@@ -73,9 +78,9 @@ func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {
 		c.mu.Unlock()
 	}
 	if ok {
-		return cloneCacheValue(v), true
+		return cloneCacheValue(v), true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 func (c *ristrettoCache) recordKeyLocked(key string, ttl time.Duration) {
@@ -130,11 +135,21 @@ func (c *ristrettoCache) Delete(_ context.Context, key string) error {
 }
 
 func (c *ristrettoCache) Has(ctx context.Context, key string) bool {
-	_, ok := c.Get(ctx, key)
+	ok, _ := c.HasWithError(ctx, key)
 	return ok
 }
 
-func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool) {
+func (c *ristrettoCache) HasWithError(ctx context.Context, key string) (bool, error) {
+	_, ok := c.Get(ctx, key)
+	return ok, nil
+}
+
+func (c *ristrettoCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetAndDeleteWithError(ctx, key)
+	return v, ok
+}
+
+func (c *ristrettoCache) GetAndDeleteWithError(_ context.Context, key string) (any, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.client.Get(key)
@@ -142,9 +157,9 @@ func (c *ristrettoCache) GetAndDelete(_ context.Context, key string) (any, bool)
 		c.client.Del(key)
 		c.client.Wait()
 		delete(c.keys, key)
-		return cloneCacheValue(v), true
+		return cloneCacheValue(v), true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------

@@ -145,30 +145,39 @@ func (c *databaseCache) sweep(ctx context.Context) {
 }
 
 func (c *databaseCache) Get(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetWithError(ctx, key)
+	return v, ok
+}
+
+func (c *databaseCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
 	if err := c.checkTable(); err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	ctx = normalizeCtx(ctx)
 	var rows []cacheEntry
-	if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, false
+	if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil {
+		return nil, false, fmt.Errorf("cache: database get: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
 	}
 	row := rows[0]
 	now := time.Now()
 	if row.ExpiresAt != nil && !row.ExpiresAt.After(now) {
+		// Best-effort lazy expiry cleanup; the entry is a miss either way.
 		_ = c.db.WithContext(ctx).Table(c.table).
 			Where("cache_key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now).
 			Delete(&cacheEntry{}).Error
-		return nil, false
+		return nil, false, nil
 	}
 	v, err := decode(row.Payload)
 	if err != nil {
 		// Drop undecodable payloads so Has does not report true forever for a
-		// key Get can never return.
+		// key Get can never return. Corrupt payload is a miss, not a backend error.
 		_ = c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Delete(&cacheEntry{}).Error
-		return nil, false
+		return nil, false, nil
 	}
-	return v, true
+	return v, true, nil
 }
 
 func (c *databaseCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
@@ -205,8 +214,13 @@ func (c *databaseCache) Delete(ctx context.Context, key string) error {
 }
 
 func (c *databaseCache) Has(ctx context.Context, key string) bool {
+	ok, _ := c.HasWithError(ctx, key)
+	return ok
+}
+
+func (c *databaseCache) HasWithError(ctx context.Context, key string) (bool, error) {
 	if err := c.checkTable(); err != nil {
-		return false
+		return false, err
 	}
 	ctx = normalizeCtx(ctx)
 	now := time.Now()
@@ -214,18 +228,29 @@ func (c *databaseCache) Has(ctx context.Context, key string) bool {
 	err := c.db.WithContext(ctx).Table(c.table).
 		Where("cache_key = ? AND (expires_at IS NULL OR expires_at > ?)", key, now).
 		Count(&n).Error
-	return err == nil && n > 0
+	if err != nil {
+		return false, fmt.Errorf("cache: database has: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (c *databaseCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetAndDeleteWithError(ctx, key)
+	return v, ok
+}
+
+func (c *databaseCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
 	if err := c.checkTable(); err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	ctx = normalizeCtx(ctx)
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		var rows []cacheEntry
-		if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-			return nil, false
+		if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil {
+			return nil, false, fmt.Errorf("cache: database get-and-delete: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil, false, nil
 		}
 		row := rows[0]
 		now := time.Now()
@@ -233,27 +258,27 @@ func (c *databaseCache) GetAndDelete(ctx context.Context, key string) (any, bool
 			_ = c.db.WithContext(ctx).Table(c.table).
 				Where("cache_key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now).
 				Delete(&cacheEntry{}).Error
-			return nil, false
+			return nil, false, nil
 		}
 		res := c.db.WithContext(ctx).Table(c.table).
 			Where("cache_key = ? AND payload = ? AND (expires_at IS NULL OR expires_at > ?)", key, row.Payload, now).
 			Delete(&cacheEntry{})
 		if res.Error != nil {
-			return nil, false
+			return nil, false, fmt.Errorf("cache: database get-and-delete: %w", res.Error)
 		}
 		if res.RowsAffected > 0 {
 			// Consume first (like Redis GETDEL), then decode: corrupt payloads
 			// are removed rather than left Has=true forever.
 			v, err := decode(row.Payload)
 			if err != nil {
-				return nil, false
+				return nil, false, nil
 			}
-			return v, true
+			return v, true, nil
 		}
 		// Another writer changed the row between read and delete; retry the
 		// read so we do not consume a newer value we never observed.
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 func (c *databaseCache) DeleteByPrefix(ctx context.Context, prefix string) error {

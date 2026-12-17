@@ -259,14 +259,27 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 			// Backward compatibility for a refresh token minted before families:
 			// consume the legacy key and start a new family for its successor.
 			legacyKey := refreshKeyPrefix + m.guard + ":" + encodeComponent(c.Subject) + ":" + c.ID
-			if _, ok := m.cache.GetAndDelete(ctx, legacyKey); !ok {
+			ok, cerr := m.consumeRefresh(ctx, legacyKey)
+			if cerr != nil {
+				// Cache backend failure: do not mistake it for a revoked token.
+				return cerr
+			}
+			if !ok {
 				return errors.New("auth: refresh token revoked or expired")
 			}
 			var serr error
 			access, newRefresh, serr = m.issuePairLocked(c.identity(m.guard), "")
 			return serr
 		}
-		if _, ok := m.cache.GetAndDelete(ctx, m.refreshKey(c.Subject, family, c.ID)); !ok {
+		ok, cerr := m.consumeRefresh(ctx, m.refreshKey(c.Subject, family, c.ID))
+		if cerr != nil {
+			// Cache backend failure: do NOT treat it as a real miss and do not
+			// revoke the family on a transient outage.
+			return cerr
+		}
+		if !ok {
+			// True cache miss: the token was already consumed/revoked, so this
+			// is replay; revoke the whole family.
 			if derr := m.cache.DeleteByPrefix(ctx, m.refreshFamilyPrefix(c.Subject, family)); derr != nil {
 				return fmt.Errorf("auth: refresh token reuse detected (family revoke failed: %w)", derr)
 			}
@@ -280,6 +293,18 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 		return "", "", err
 	}
 	return access, newRefresh, nil
+}
+
+// consumeRefresh atomically consumes a refresh-token key. Built-in backends
+// implement the error-aware read capability so a transport/backend failure is
+// returned separately from a true miss; a true miss is what triggers reuse
+// detection, while a backend failure must leave the family untouched.
+func (m *JWTManager) consumeRefresh(ctx context.Context, key string) (bool, error) {
+	_, ok, err := cache.GetAndDeleteChecked(ctx, m.cache, key)
+	if err != nil {
+		return false, fmt.Errorf("auth: refresh store unavailable: %w", err)
+	}
+	return ok, nil
 }
 
 // Revoke invalidates one login/device refresh chain (its token family). It
@@ -329,7 +354,7 @@ func (m *JWTManager) withUserLock(userID string, fn func() error) error {
 	for {
 		acquired, err := ls.SetNX(ctx, key, token, 10*time.Second)
 		if err != nil {
-			return fmt.Errorf("auth: refresh lock: %w", err)
+			return fmt.Errorf("auth: refresh lock unavailable: %w", err)
 		}
 		if acquired {
 			defer func() { _, _ = ls.CompareAndDelete(context.WithoutCancel(ctx), key, token) }()

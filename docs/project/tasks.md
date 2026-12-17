@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T69 已完成；T70–T74 为二次审核纳入的当前版本最小修复，待实施。
+> 当前进度：T44–T70 已完成；T71–T74 为二次审核纳入的当前版本最小修复，待实施。
 
 ### 任务分类总览
 
@@ -722,7 +722,7 @@
 - **依赖**：T3、T25、T55、T63、T69
 - **验收线**：`go test ./cache ./session ./middleware ./auth ./lock -count=1` 与 `go test -race ./cache ./session ./middleware ./auth ./lock -count=1` 全绿；错误注入下 `Get/GetAndDelete/Has` 可区分 unavailable 与 miss；关闭 Redis/DB cache 时已有 session cookie 的请求不被当作新 session、不产生未持久化 cookie、不执行 handler；Save 重读故障返回错误；JWT refresh 后端超时/断开不调用 family 撤销，真实缺失 key 仍撤销；正常 miss 行为回归不变。
 - **回归测试**：失败 cache wrapper 的 Get/GetAndDelete/Has；Redis 关闭与 database cache 表关闭；已有 session 读/保存失败及 cookie header 断言；JWT cache 故障 vs 真实重放；permission provider 错误 deny 与 cache 故障 fallback；保留现有 session/auth/cache 套件。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T71 Filesystem 本地路径竞争/原子写与 S3 TTL 最小修复（必须修复 · P1）
 

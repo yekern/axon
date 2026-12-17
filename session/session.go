@@ -144,7 +144,12 @@ func (s *Session) Save() (err error) {
 		}
 	}()
 
-	latest, ok := s.manager.load(s.id)
+	latest, ok, lerr := s.manager.load(s.id)
+	if lerr != nil {
+		// Backend read failure: keep pending changes and keep the session
+		// valid so a transient outage cannot discard writes or rotate state.
+		return lerr
+	}
 	base := latest
 	if !ok {
 		if !s.fresh {
@@ -255,7 +260,12 @@ func (s *Session) Regenerate() (err error) {
 			}
 		}()
 	}
-	latest, ok := s.manager.load(oldID)
+	latest, ok, lerr := s.manager.load(oldID)
+	if lerr != nil {
+		// Backend read failure: do not mark the session invalid or drop its
+		// pending delta; the caller can retry once storage recovers.
+		return lerr
+	}
 	base := latest
 	if !ok {
 		if !s.fresh {

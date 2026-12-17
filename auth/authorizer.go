@@ -102,7 +102,9 @@ func (a *RBACAuthorizer) permissions(id *support.Identity) []string {
 	key := permKey(id.TenantID, id.Guard, a.version, id.UserID)
 	ctx := context.Background()
 	if a.cache != nil {
-		if v, ok := a.cache.Get(ctx, key); ok {
+		// Cache backend errors and corrupt payloads fall back to the provider;
+		// the provider result remains authoritative (provider error => deny).
+		if v, ok, err := cache.GetChecked(ctx, a.cache, key); err == nil && ok {
 			if perms, ok := v.([]string); ok {
 				return perms
 			}

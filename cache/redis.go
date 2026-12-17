@@ -55,17 +55,26 @@ func (redisDriver) Open(cfg config.CacheConfig, client *goredis.Client) (CacheIn
 func (c *redisCache) key(k string) string { return redisKeyPrefix + k }
 
 func (c *redisCache) Get(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetWithError(ctx, key)
+	return v, ok
+}
+
+func (c *redisCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
 	b, err := c.client.Get(ctx, c.key(key)).Bytes()
 	if err != nil {
-		return nil, false
+		if errors.Is(err, goredis.Nil) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("cache: redis get: %w", err)
 	}
 	v, err := decode(b)
 	if err != nil {
-		// Drop undecodable payloads so Has stays consistent with Get.
+		// Drop undecodable payloads so Has stays consistent with Get. Decode
+		// corruption is a miss, not a backend error.
 		_ = c.client.Del(ctx, c.key(key)).Err()
-		return nil, false
+		return nil, false, nil
 	}
-	return v, true
+	return v, true, nil
 }
 
 func (c *redisCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
@@ -84,20 +93,36 @@ func (c *redisCache) Delete(ctx context.Context, key string) error {
 }
 
 func (c *redisCache) Has(ctx context.Context, key string) bool {
+	ok, _ := c.HasWithError(ctx, key)
+	return ok
+}
+
+func (c *redisCache) HasWithError(ctx context.Context, key string) (bool, error) {
 	n, err := c.client.Exists(ctx, c.key(key)).Result()
-	return err == nil && n > 0
+	if err != nil {
+		return false, fmt.Errorf("cache: redis exists: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (c *redisCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	v, ok, _ := c.GetAndDeleteWithError(ctx, key)
+	return v, ok
+}
+
+func (c *redisCache) GetAndDeleteWithError(ctx context.Context, key string) (any, bool, error) {
 	b, err := c.client.GetDel(ctx, c.key(key)).Bytes()
 	if err != nil {
-		return nil, false
+		if errors.Is(err, goredis.Nil) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("cache: redis getdel: %w", err)
 	}
 	v, err := decode(b)
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
-	return v, true
+	return v, true, nil
 }
 
 // --- atomic lock capability (AtomicLockStore) ------------------------------
