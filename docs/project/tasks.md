@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T138 已排期,待实施。
 
 ### 任务分类总览
 
@@ -1416,3 +1416,191 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **回归测试**:路由树匹配/参数/优先级、group/middleware 顺序、命名路由/权限元数据、Raw+Auth/409/冲突、service injector、healthz/readyz/api docs、静态 handler 交互;**状态**:已实现
 
 > 后续观察清单（完成 T108-T122 后按度量结果决定是否单列 T123+）：`cron/lease/session/notification/httpclient/websocket` 包内文件拆分；`util/convert.go` 与根包 `app_*.go` 文件整理；大测试文件（`session_test.go`、`httpclient/client_test.go`、`notification/notification_test.go`、`tracing/tracing_test.go`、`queue/integration_test.go`）按行为域拆分；每个任务继续单个模块一提交，禁止为文件行数机械拆公开包。
+
+---
+
+## 阶段 11 · 两轮审查整改实施计划（T123–T138）
+
+> 设计依据：2026-12-17 第一轮架构审查报告与第二轮源码真实性审查报告（C-01～C-15、D-01～D-05）。本阶段**只做加固与缺陷修复**：不改变公开 API/import 路径，不引入 DI 容器、全局注册框架或新业务能力；每个任务只处理一个模块/一个主题，按依赖顺序单提交。
+
+### 分类总览
+
+| 任务 | 等级 | 分类 | 修改主题 | 依赖 |
+|---|---|---|---|---|
+| T123 | **P1** | **必须修复** | `auth` JWT refresh 用户锁 lease 化、有界 context、保留命名空间 | T69、T70、T79 |
+| T124 | **P1** | **必须修复** | `websocket` Redis bus 订阅失败/断线重连与关闭收敛 | T7 |
+| T125 | **P1** | **必须修复** | `bootstrap/internal/configcheck` 生产安全配置硬校验（CSRF/skip_verify/safe_methods） | T8、T26、T31 |
+| T126 | **P1** | **必须修复** | `session` cache 操作请求 context/超时传播，保持 fail-closed | T25、T69、T70、T79 |
+| T127 | **P1** | **必须修复** | `queue` Consumer 关闭生命周期（Close 取消活跃 Consume） | T117、T118 |
+| T128 | **P1** | **必须修复** | 生产环境 process-local cache 启动策略收紧 | T3、T108 |
+| T129 | **P2** | **建议修复** | `Application.OnClose` 关闭后/并发注册 hook 安全 | T1、T8、T107 |
+| T130 | **P2** | **建议修复** | `config` Section Store Close 等待 watcher/notify drain | T109 |
+| T131 | **P2** | **建议修复** | `database` cursor token 绑定过滤条件签名 | T114 |
+| T132 | **P2** | **建议修复** | `httpclient` retry `io.Reader` body 有界缓冲 | T31 |
+| T133 | **P2** | **建议修复** | `notification` 并发消费原子 dedup claim | T23、T78、T79 |
+| T134 | **P2** | **建议修复** | `cron` Stop 对不合作 job 的有界关闭 | T18、T69 |
+| T135 | **P2** | **建议修复** | `event` WorkerPool/Dispatcher Close 有界关闭 | T15、T107 |
+| T136 | **P2** | **建议修复** | `scaffold` 模板移除 init 全局注册依赖，改用 Application-scoped 注册 | T9、T67、T112 |
+| T137 | **P2** | **建议修复** | `auth` RBAC provider 超时后的并行/生命周期保护，避免 goroutine 泄漏 | T77、T79 |
+| T138 | **P2** | **建议修复** | `bootstrap/internal/cli` 强制 drain 超时后 shutdown 语义与可观测性 | T8、T107 |
+
+> 不在本阶段立项的审查项见文末「暂缓 / 不修改清单」；禁止把该清单中的未来能力混入上述任务。
+
+### T123 `auth` JWT refresh 用户锁 lease 化与保留命名空间（必须修复 · P1）
+- **来源**：第二轮审查 C-02、D-03；第一轮 P1-02。
+- **行为**：保持 `Sign`/`Refresh`/`Revoke`/`RevokeAll` 公开签名、token 格式、轮换/重用检测与错误语义不变；将 `withUserLock` 的裸 `SetNX(10s)` 改为复用 `lease.Lease`/`lease.Heartbeat`：有界 acquire/renew/release、owner 校验、lost 检测、TTL 级失权；锁 key 使用 cache 保留命名空间 `cache.KeyPrefixRefresh + "lock:"`，使 `cache.Clear` 不会删除在途锁；auth cache 操作使用有界 context，不接受无超时 `context.Background()` 长期阻塞。不改变 access token 语义。
+- **文件**：`auth/jwt.go`、`auth/auth_test.go`、`auth/regression_test.go`、新增 `auth/refresh_lock_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
+- **依赖**：T69、T70、T79
+- **验收线**：`go test ./auth ./cache -count=1` 与 `-race` 全绿；慢/失联 `AtomicLockStore` 下并发 Refresh + RevokeAll 不产生激活 refresh token；持有 refresh lock 时 `cache.Clear` 保留 lock；公开 API 编译与现有 refresh/reuse 测试不回归。
+- **回归测试**：并发 Sign/Refresh/RevokeAll、慢 cache/lock 超时、renew 失权、`cache.Clear` 保留 refresh lock、现有 token 轮换/重放/错误文本。**状态**:未开始
+
+### T124 `websocket` Redis bus 订阅失败与断线重连可靠性（必须修复 · P1）
+- **来源**：第二轮审查 C-01；第一轮 P1-04。
+- **行为**：保持 `Manager`/`Bus` 公开 API 与本地投递、Publish 超时、Close 超时不变；Redis bus 订阅失败不再静默当作正常连接：运行时记录 degraded 状态并通过退避重连重新订阅；pub/sub channel 关闭或连接错误后自动恢复，避免跨实例广播永久停止；Close 必须取消重连/接收 goroutine 并有界返回，不引入新消息协议。
+- **文件**：`websocket/bus.go`、`websocket/manager.go`、`websocket/websocket_test.go`、`websocket/review_regression_test.go`、新增 `websocket/bus_reconnect_test.go`、`docs/architecture/websocket.md`、`docs/manual/websocket.md`
+- **依赖**：T7
+- **验收线**：`go test ./websocket ./bootstrap -count=1` 与 `-race` 全绿；fake/miniredis 模拟订阅失败、channel 关闭、Redis 恢复后重订阅成功；双 Manager 跨实例广播回归通过；Close 后无重连 goroutine 残留。
+- **回归测试**：现有 pub/sub、频道隔离、Publish/Close 有界测试；订阅失败与重连；断线期间本地投递不受影响；Close 竞态与 goroutine 检查。**状态**:未开始
+
+### T125 `configcheck` 生产安全配置硬校验（必须修复 · P1）
+- **来源**：第二轮审查 C-03；第一轮 P1-03、P1-07。
+- **行为**：仅收紧生产启动安全校验，不新增配置字段：production 下拒绝 `csrf.enabled=false`、拒绝 `csrf.safe_methods` 包含非 `GET/HEAD/OPTIONS/TRACE` 的方法、拒绝 `http_client.skip_verify=true`；local/dev 行为保持不变；错误信息明确指出配置键与修复方式。现有 `session.secure`/`cookie.secure`/CORS wildcard+credentials/API docs 校验保持。
+- **文件**：`bootstrap/internal/configcheck/validate.go`、新增 `bootstrap/internal/configcheck/validate_test.go`、`bootstrap/bootstrap_production_test.go`、`docs/manual/configuration.md`、`docs/manual/httpclient.md`、`docs/architecture/session.md`
+- **依赖**：T8、T26、T31
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/configcheck -count=1` 与 `-race` 全绿；production 配置矩阵逐项启动失败；local/dev 合法配置、现有安全配置测试不回归。
+- **回归测试**：CSRF disabled、非法 safe_methods、skip_verify=true、session/cookie secure、CORS wildcard+credentials、API docs production 拒绝。**状态**:未开始
+
+### T126 `session` cache 操作 context/超时传播（必须修复 · P1）
+- **来源**：第二轮审查 C-04、D-01；第一轮 P1-05。
+- **行为**：不改变 `session.Manager`/`Session` 公开方法签名、cookie/锁/合并/fail-closed 语义；`load`、`storeValues`、`delete` 及分布式锁 acquire/release 从请求/调用方 context 派生有界 context（内部操作超时常量，受调用方更短 deadline 约束），请求取消时停止等待；保留 `FromWithError`/`SyncCookie`/`Save` 在 cache unavailable 时 503、不伪造 session、不丢 pending、不提前写 cookie 的行为。同步修正文档中与实际 API 不一致的读取路径描述。
+- **文件**：`session/manager.go`、`session/session.go`、`session/session_test.go`、`middleware/session.go`、`middleware/session_test.go`、`docs/architecture/session.md`
+- **依赖**：T25、T69、T70、T79
+- **验收线**：`go test ./session ./middleware ./bootstrap -count=1` 与 `-race` 全绿；慢 cache 下请求取消/超时在界限内返回；存储失败仍返回 503 且无 Set-Cookie；并发合并/Regenerate/锁失权测试不回归。
+- **回归测试**：现有 Session 全部测试、请求 ctx 取消/慢 store、cache unavailable 路径、分布式锁超时、cookie 失败抑制、并发共享 Redis。**状态**:未开始
+
+### T127 `queue` Consumer 关闭生命周期（必须修复 · P1）
+- **来源**：第二轮审查 C-08；第一轮 P1-05。
+- **行为**：不改变 `Queue`/`Driver`/`Contract` 公开 API 与消息语义；Redis/Database/Memory/Sync 及可选外部驱动在 `Consume` 启动时登记可取消的 consumer，`Close()` 取消自身活跃 consumer 并在有界等待内收敛；调用方传入的 ctx 语义保持（外部取消仍生效）；不把 handler 阻塞变成无限 Close 等待，不新增消费功能。
+- **文件**：`queue/redis.go`、`queue/database.go`、`queue/database_worker.go`、`queue/memory.go`、`queue/sync.go`、`queue/drivers/rabbitmq.go`、`queue/drivers/nsq.go`、`queue/drivers/rocketmq.go`、`queue/redis_test.go`、`queue/database_test.go`、`queue/review_regression_test.go`、`queue/drivers/rabbitmq_test.go`、`queue/drivers/integration_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
+- **依赖**：T117、T118
+- **验收线**：`go test ./queue/... ./bootstrap -count=1` 与 `-race` 全绿；各核心驱动 `Close` 后 cooperative consumer 在界限内退出；`axon_core` queue 测试通过；既有 Redis/Database/Sync retry/DLQ/lease 测试不回归。
+- **回归测试**：Close 时活跃 Consume 退出、并发 Consume/Close、外部 ctx 取消、Redis Streams、database lease/DLQ、memory/sync、可选驱动 build tag 测试。**状态**:未开始
+
+### T128 生产环境 process-local cache 启动策略收紧（必须修复 · P1）
+- **来源**：第二轮审查 C-15/P-01；第一轮 P1-06。
+- **行为**：不新增配置键、不改变 local/dev 行为；production 下 `cache.driver=memory/ristretto` 不再仅告警而是启动失败，明确提示多实例共享 cache 要求；测试/开发继续使用 memory/ristretto；保留 Redis/database 分布式 cache 语义和 Cron 分布式锁现有检查；同步文档说明单机生产必须显式使用共享 cache 或未来 opt-in 任务。
+- **文件**：`bootstrap/internal/assemble/database_redis.go`、`bootstrap/bootstrap_production_test.go`、`docs/manual/cache-redis-lock.md`、`docs/manual/configuration.md`
+- **依赖**：T3、T108
+- **验收线**：`go test ./bootstrap ./cache ./bootstrap/internal/assemble -count=1` 与 `-race` 全绿；production memory/ristretto 启动失败；local/dev 合法配置、生产 Redis/database cache 测试不回归。
+- **回归测试**：production cache 配置矩阵、cron distributed-lock 校验、local memory cache、minimal profile、现有 production 安全启动测试。**状态**:未开始
+
+### T129 `Application.OnClose` 关闭后/并发注册 hook 安全（建议修复 · P2）
+- **来源**：第二轮审查 C-05；第一轮关闭生命周期风险。
+- **行为**：关闭状态与 hook 注册在同一锁下判定；`Close` 后不再静默接受不会执行的 hook（按现有风格记录明确拒绝/错误日志，不改变 `OnClose` 公开签名）；并发 `Close`/`OnClose` 不允许 hook 遗留或执行两次；现有 hook LIFO、panic 隔离、重复 Close 幂等保持。
+- **文件**：`app_lifecycle.go`、新增 `app_lifecycle_test.go`、`bootstrap/bootstrap_lifecycle_test.go`
+- **依赖**：T1、T8、T107
+- **验收线**：`go test . ./bootstrap -count=1` 与 `-race` 全绿；关闭后注册不被静默丢失；并发 Close/OnClose 全部 hook 恰好执行一次或不接受；panic hook 不阻断其余 hook。
+- **回归测试**：LIFO、重复 Close、hook panic、关闭后注册、并发注册/关闭、现有 bootstrap lifecycle 隔离测试。**状态**:未开始
+
+### T130 `config` Section Store Close 等待 watcher/notify drain（建议修复 · P2）
+- **来源**：第二轮审查 C-07；第一轮 P2-01。
+- **行为**：不改变 `Section`/`Store` 公开 API 与异步 watcher 顺序；`Store.Close` 设置 closed 后等待 notifyLoop 退出，并阻止已关闭 store 的新回调进入；Close 有界返回，避免阻塞在业务 watcher 长任务上（明确日志/边界）；`Lookup`/定时器/Set/Reset/Watch 既有语义保持。
+- **文件**：`config/internal/sections/store.go`、`config/internal/sections/store_test.go`、`config/section_test.go`、`docs/architecture/config-system.md`
+- **依赖**：T109
+- **验收线**：`go test ./config/... -count=1` 与 `-race` 全绿；Close 后不再调用 watcher；并发 Set/Close 无残留 goroutine；Temp TTL、顺序、panic isolation 测试不回归。
+- **回归测试**：慢 watcher + Close、并发 Set/Close、TTL 到期、watcher 顺序/取消/panic、Config.Close 重复调用。**状态**:未开始
+
+### T131 `database` Cursor token 绑定过滤条件签名（建议修复 · P2）
+- **来源**：第二轮审查 D-02；第一轮 P2-05。
+- **行为**：不改变 `CursorQuery`/`ListCursor` 签名与 SQL 结果语义；在 cursor token 中加入规范化过滤条件签名（至少 `Where`、`Like`、`WithTrashed`，并明确 `Preload` 是否参与），下一页校验不一致返回明确 invalid cursor 错误；保留 order signature、版本、大小限制、非法 token 校验；兼容策略明确（旧 token 可拒绝或按版本迁移，不静默接受错误过滤）。
+- **文件**：`database/pagination_cursor.go`、`database/pagination_helpers.go`、`database/pagination_test.go`、`docs/architecture/database.md`、`docs/manual/database.md`
+- **依赖**：T114
+- **验收线**：`go test ./database ./bootstrap -count=1` 与 `-race` 全绿；相同过滤分页结果不变；修改 Where/Like 携带旧 cursor 被拒绝；现有 cursor/SQL/事务测试不回归。
+- **回归测试**：Where/Like 变更拒绝、相同过滤继续分页、order signature、非法 cursor、NULL 排序、非 UTC time、事务 propagation。**状态**:未开始
+
+### T132 `httpclient` retry `io.Reader` body 有界缓冲（建议修复 · P2）
+- **来源**：第二轮审查 C-10；第一轮 P2-06。
+- **行为**：不新增公开配置字段、不改变默认 retry 次数和响应体限制；retry 需要重放 reader body 时只缓冲有界大小（内部常量上限）；超过上限时明确禁用该请求 retry 或返回清晰错误，不得无界 `io.ReadAll`；retry 关闭时保持流式 body 不复制；保留超时、重定向、SafeURL、日志脱敏行为。
+- **文件**：`httpclient/client.go`、`httpclient/client_test.go`、`httpclient/regression_test.go`、`docs/manual/httpclient.md`
+- **依赖**：T31
+- **验收线**：`go test ./httpclient -count=1` 与 `-race` 全绿；小 reader retry 正常重放；超限大 reader 不会线性占用内存；无 retry 流式行为、SafeURL/重定向测试不回归。
+- **回归测试**：小 body retry、超限 body 拒绝/禁用重试、无 retry streaming、响应体上限、重定向敏感头、SafeURL。**状态**:未开始
+
+### T133 `notification` 并发消费原子 dedup claim（建议修复 · P2）
+- **来源**：第二轮审查 C-11；第一轮 P2-09。
+- **行为**：保持 `Notification`/`Notifier` 公开 API、通道发送顺序、失败重试与至少一次语义；对每个 `(notificationID, channel)` 使用 cache 原子 claim（优先 `AtomicLockStore`/SetNX，按现有 cache 能力降级）；已 claim 成功的 channel 不重复发送；发送失败释放 claim 或保持现有可重试语义并明确失败窗口；cache 不可用时保持 best-effort 不丢通知并记录告警，不新增业务通道。
+- **文件**：`notification/notification.go`、`notification/notification_test.go`、新增 `notification/dedup_test.go`、`docs/architecture/notification.md`、`docs/manual/notification.md`
+- **依赖**：T23、T78、T79
+- **验收线**：`go test ./notification ./bootstrap -count=1` 与 `-race` 全绿；两 goroutine 并发 `Handle` 同 ID 时外部 sender 至多发送一次/符合明确重试策略；失败通道可重试；无 dedup 配置和 cache outage 行为不回归。
+- **回归测试**：并发重复投递、部分通道失败重试、marker 写失败、cache unavailable、header 幂等、现有通知多通道测试。**状态**:未开始
+
+### T134 `cron` Stop 对不合作 job 的有界关闭（建议修复 · P2）
+- **来源**：第二轮审查 C-09；第一轮 P2-08。
+- **行为**：不改变 `Scheduler.Stop` 公开签名与 lease 释放/跨周期 leader 语义；在 cooperative job 场景继续等待并完整释放租约；为等待增加内部有界关闭策略：超时后停止等待、记录仍在运行的 job/generation 信息，不提前释放仍可能执行中的 leader lease（按安全优先）；同步文档明确 job 必须尊重 ctx。
+- **文件**：`cron/scheduler.go`、`cron/scheduler_test.go`、`cron/review_scheduler_test.go`、`docs/architecture/cron.md`、`docs/manual/cron.md`
+- **依赖**：T18、T69
+- **验收线**：`go test ./cron ./bootstrap -count=1` 与 `-race` 全绿；cooperative job 正常 drain；阻塞 job 下 Stop 不永久挂住且有明确超时日志；并发 Stop/Start、lease 释放、self-stop 测试不回归。
+- **回归测试**：慢/阻塞 job、并发 Stop、Start-during-Stop、lease lost、renew failure、self-stop、TTL=0 本地互斥。**状态**:未开始
+
+### T135 `event` WorkerPool/Dispatcher Close 有界关闭（建议修复 · P2）
+- **来源**：第二轮审查 C-09；第一轮 P2-10/P3-05。
+- **行为**：不改变 `Dispatcher`/`Event`/`Handler` 公开 API；对 async WorkerPool 增加有界关闭等待：cooperative handler 继续排空已提交任务；阻塞 handler 不使应用关闭永久挂住，超时后记录未完成任务并在安全边界返回；同步 Emit 语义、panic recovery、错误回调保持；不改变事件队列桥接协议。
+- **文件**：`event/workerpool.go`、`event/dispatcher.go`、`event/event_test.go`、`event/regression_test.go`、`event/review_regression_test.go`、`docs/architecture/event.md`、`docs/manual/event.md`
+- **依赖**：T15、T107
+- **验收线**：`go test ./event ./bootstrap -count=1` 与 `-race` 全绿；正常 buffered jobs 完成；阻塞 handler Close 在界限内返回并记录告警；panic/队列饱和/重试语义不回归。
+- **回归测试**：WorkerPool 懒启动/饱和/EmitAsync/Close、阻塞 handler 超时、queue bridge、handler panic、关闭后 Submit 拒绝。**状态**:未开始
+
+### T136 `scaffold` 模板移除 init 全局注册依赖（建议修复 · P2）
+- **来源**：第二轮审查 C-15；第一轮 P2-03。
+- **行为**：保持生成项目行为、默认/minimal 模板、`.axon.json` metadata、`make` 与 CLI 命令不变；生成项目 `app/providers.go` 不再通过 blank import `database/factories`、`internal/policies` 触发全局 `init()`；模板改为显式通过 `Application` 的 scoped policy/factory/seeder 注册 API 装配；`AppServiceProvider` 不再写包级 `appseeders.DB`，改为 Application-scoped 注入；不新增业务示例功能。
+- **文件**：`scaffold/templates/app/providers.go.tmpl`、`scaffold/templates/app/provider_app.go.tmpl`、`scaffold/templates/database/seeders/seeders.go.tmpl`、`scaffold/templates/database/factories/factories.go.tmpl`、`scaffold/templates/internal/policies/policies.go.tmpl`、`scaffold/integration_test.go`、`scaffold/integration_minimal_test.go`、`scaffold/scaffold_test.go`、`docs/architecture/scaffold.md`、`docs/manual/cli-scaffold.md`
+- **依赖**：T9、T67、T112
+- **验收线**：`go test ./scaffold -count=1` 与 `-race` 全绿；默认/最小生成项目 `go mod tidy && go build ./... && go test ./...` 通过；生成项目 serve/migrate/seed/SIGTERM 集成测试通过；不保留 init 全局注册依赖。
+- **回归测试**：默认/minimal 生成、metadata、非空目录拒绝、make 生成、生成项目 build/test/serve/migrate/seed、policy/factory/seeder 显式注册。**状态**:未开始
+
+### T137 `auth` RBAC provider 超时并发/生命周期保护（建议修复 · P2）
+- **来源**：第一轮 P2-04；第二轮 P-05。
+- **行为**：保持 `Authorizer`/`ContextAuthorizer`/`Policy` 公开接口与 403/503 可用性语义不变；为 `RBACAuthorizer` 的 provider 调用增加内部并发/生命周期保护，避免 provider 忽略 context 时无限累积 goroutine（超时仍返回 `ErrAuthorizerUnavailable`，缓存与 panic/错误 fail-closed 行为不变）；不新增策略功能、不修改 `Policy.Authorize` 签名；明确 provider 必须尊重 ctx 的文档契约。
+- **文件**：`auth/authorizer.go`、`auth/authorizer_test.go`、`auth/regression_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
+- **依赖**：T77、T79
+- **验收线**：`go test ./auth ./middleware -count=1` 与 `-race` 全绿；provider 阻塞/超时/panic/取消场景有界并 fail-closed；权限缓存、角色/租户/guard 隔离与现有测试不回归。
+- **回归测试**：慢 provider 多次未命中、超时/取消、panic 恢复、缓存失效/版本、403/503 映射、provider 恢复正常后可用。**状态**:未开始
+
+### T138 `bootstrap/internal/cli` 强制 drain 超时后的 shutdown 语义（建议修复 · P2）
+- **来源**：第二轮 P-08；第一轮关闭顺序审查。
+- **行为**：保持 `Serve`、`shutdownServer` 公开/内部调用契约与现有先 HTTP drain、再 WebSocket、再 cleanup 顺序不变；明确并测试 `WaitActive` 超时后的行为：记录仍未退出 handler 数量/日志，避免在 handler 仍访问 DB/Redis 时无提示关闭资源；如需强制返回，提供可观测的明确失败/告警，不吞掉 `WaitActive` 错误；不新增 HTTP 功能或业务 API。
+- **文件**：`bootstrap/internal/cli/serve.go`、`bootstrap/serve_test.go`、`bootstrap/internal/cli/run_test.go`、`docs/architecture/core-architecture.md`
+- **依赖**：T8、T107
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/cli -count=1` 与 `-race` 全绿；正常 SIGTERM drain、阻塞 handler timeout、WebSocket shutdown 顺序测试通过；超时后 cleanup 行为有明确日志与断言。
+- **回归测试**：`TestServeStarts`、SIGTERM drain、forced timeout handler、WebSocket close、资源 close hook 次数/顺序、cleanup 幂等。**状态**:未开始
+
+### 阶段 11 总验收
+
+- `go build ./...`
+- `go vet ./...`
+- `go test ./... -count=1`
+- `go test -race ./... -count=1`
+- `go build -tags axon_core ./...`
+- `go test -tags axon_core ./filesystem/... ./sms/... ./mail/... ./queue/... -count=1`
+- `go test ./scaffold -run 'TestGenerated(Project|MinimalProject)Builds' -count=1 -v`
+- 有真实环境时执行 `AXON_TEST_REDIS_ADDR=<redis> go test ./integration -count=1 -v`,确认多实例 Redis 测试不再 skip;有 broker 环境时执行 `scripts/broker-integration.sh`。未配置环境时必须报告 skip,不得将 skip 记为通过。
+
+### 暂缓 / 不修改清单（对应审查结论）
+
+| 审查问题 | 分类 | 处置与依据 |
+|---|---|---|
+| Access token 无服务端撤销/黑名单（第一轮 P1-01） | **暂时不需要修改** | `docs/architecture/auth.md:57` 与 `docs/manual/auth.md:58` 已明确 access token 为无状态 JWT,撤销窗口等于 `jwt.ttl`;当前实现与设计一致。若业务要求即时强制下线,作为未来独立任务引入 token version/denylist,不与本轮锁修复混合。 |
+| Session fixation 自动轮换/登录示例（第一轮 P2-08） | **暂时不需要修改;未来版本再考虑** | `Session.Regenerate` 已实现,`docs/architecture/session.md:42` 明确要求登录/提权后调用;当前未改生成模板登录流程,避免在本阶段加入示例功能。未来可在 scaffold 模板增加完整登录示例。 |
+| Scaffold upgrade 命令/模板迁移（第一轮 P2-11） | **需要未来版本再考虑** | `docs/architecture/scaffold.md:142` Q-42 已明确暂不新增 upgrade 命令;当前 metadata 保持兼容。升级协议/模板迁移单独设计。 |
+| `database.Migrator.Fresh` 公共 API production guard（第一轮 P2-12） | **需要未来版本再考虑** | 现有 CLI `migrate:fresh` 已有 `--force` production 保护(`bootstrap/internal/cli/migrate.go:90-113,158-188`);修改公共 API 需要单独兼容设计,不在本轮破坏签名。 |
+| 默认 `server.trusted_proxies` 私网 CIDR 收紧（第二轮 C-13/P-10） | **需要未来版本再考虑** | 默认值与现有部署兼容性需产品决策;当前已在文档提示生产配置显式代理 CIDR,先不改变默认值避免破坏既有内网部署;后续如需收紧应单独立项并做迁移说明。 |
+| memory rate limiter map 容量硬上限（第二轮 C-14） | **暂时不需要修改** | P3 资源优化;生产推荐 Redis 后端。未来可增加 LRU/hard cap,不与 P1/P2 生命周期修复混合。 |
+| CSRF `Authorization: Bearer` 豁免细化到实际认证结果（第一轮 P1-03 子项） | **暂时不需要修改** | 当前设计文档明确无状态 JWT API 通过 Bearer 豁免(`docs/architecture/session.md:59`);跨站浏览器不能任意设置 Authorization 头,且生产 `csrf.enabled=false` 与 safe_methods 已由 T125 收紧。路线级认证方式细化留待未来若引入 cookie+JWT 混合认证时再设计。 |
+| 多 Application 全局 fallback(PolicyRegistry/factory/seeder)彻底隔离 | **需要未来版本再考虑** | T136 先移除新生成项目的 init/全局注册依赖;既有兼容 fallback(`auth/policy.go:21-43`、`app_scope.go`)保留以不破坏旧应用,未来版本再提供完全 isolated registry 迁移。 |
+| Session 文档 `cache.GetChecked` 与实际 `cache.Fetch` 名称漂移 | **建议修复（并入 T126 文档）** | 不单列任务;T126 同步修正 `docs/architecture/session.md`,保持错误感知语义不变。 |
+| Config Load 期间进程 `.env` 临时环境变量对其他 goroutine 可见 | **需要未来版本再考虑** | 涉及 `.env` 兼容与环境加载模型调整;当前 `loadMu` 已保证多 Load 串行,单进程启动阶段风险可控;未来评估不修改进程 env 的加载实现。 |
+| WebSocket `Send` 满缓冲静默丢弃（第二轮 C-12） | **未来版本再考虑** | 当前非阻塞发送是刻意慢客户端保护;未来统一增加 metrics/背压策略时单独实现,避免本轮为观测性引入新公开 API。 |
+| `Lease.Acquire` 未套操作超时、默认 Fencer 仅进程内（第一轮 P3-02） | **暂时不需要修改** | Renew/Release 已有界,Acquire 当前由调用方 ctx 控制;默认 fencing token 文档已说明为进程内,跨实例由 database queue `locked_epoch` 等持久层字段承担;未来若统一分布式 Fencer 再单独立项。 |
+| StaticHandler/raw route 绕过 Router 访问日志与全局安全中间件（第一轮 P3-03） | **暂时不需要修改** | 静态资源与 `/healthz`/`/readyz` raw 路由为明确设计边界,避免探针/静态资源触发 session/限流;当前文档已记录,未来需要统一安全头/访问日志时再设计外层适配。 |
+| 多 guard 的 `AXON_JWT_GUARDS_<NAME>_*` 环境变量覆盖能力（第一轮 P3-04） | **暂时不需要修改** | 当前文档与 `key:generate` 只承诺 default guard 显式环境变量;多 guard env 绑定涉及配置加载扩展,留待未来配置版本评估,不与本轮安全修复混合。 |
+| `bootstrap/internal/cli` 强制 drain 超时后的活跃 handler 资源竞争（第二轮 P-08） | **建议修复（T138）** | 已拆为 T138 单独任务,不与 T125/T129 混合。 |
