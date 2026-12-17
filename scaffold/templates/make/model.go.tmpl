@@ -1,7 +1,8 @@
 package models
 
 import (
-	"github.com/yekern/axon/database"
+{{if .Imports}}{{range .Imports}}	"{{.}}"
+{{end}}{{end}}	"github.com/yekern/axon/database"
 )
 
 // {{.TypeName}} 是 {{.TypeName}} 模型（软删 + 雪花/自增主键见 database.Model）。

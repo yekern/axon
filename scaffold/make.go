@@ -43,6 +43,30 @@ type makeData struct {
 	FileName string // snake_case
 	TypeName string // PascalCase
 	Fields   []Field
+	Imports  []string // extra imports required by field types (e.g. time)
+}
+
+var fieldPkgRe = regexp.MustCompile(`\b([a-z][A-Za-z0-9_]*)\.`)
+
+// modelImports derives the imports needed by model field types. Only the
+// standard time package is accepted among qualified types; anything else would
+// generate uncompilable code, so fail before writing.
+func modelImports(fields []Field) ([]string, error) {
+	hasTime := false
+	for _, f := range fields {
+		for _, m := range fieldPkgRe.FindAllStringSubmatch(f.Type, -1) {
+			switch m[1] {
+			case "time":
+				hasTime = true
+			default:
+				return nil, fmt.Errorf("scaffold: unsupported package %q in field type %q", m[1], f.Type)
+			}
+		}
+	}
+	if hasTime {
+		return []string{"time"}, nil
+	}
+	return nil, nil
 }
 
 type kindSpec struct {
@@ -113,30 +137,33 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		// Goose versions are numeric; milliseconds give a 17-digit
 		// millisecond timestamp that still fits in int64. Bump past any
 		// existing version so two calls in the same millisecond never
-		// collide or overwrite.
+		// collide or overwrite. A per-version lock file makes the reservation
+		// atomic across concurrent processes.
 		now := time.Now()
 		base, err := strconv.ParseInt(fmt.Sprintf("%s%03d", now.Format("20060102150405"), now.Nanosecond()/1e6), 10, 64)
 		if err != nil {
 			return fmt.Errorf("scaffold: migration version: %w", err)
 		}
-		version, err := nextMigrationVersion(dir, base)
-		if err != nil {
+		src := "templates/make/migration.sql.tmpl"
+		if err := os.MkdirAll(filepath.Join(dir, "migrations"), 0o755); err != nil {
 			return err
 		}
-		src := "templates/make/migration.sql.tmpl"
 		for {
-			dst := filepath.Join(dir, "migrations", fmt.Sprintf("%d_%s.sql", version, data.FileName))
-			out, err := renderBytes(src, dst, data)
+			version, release, err := reserveMigrationVersion(dir, base)
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			dst := filepath.Join(dir, "migrations", fmt.Sprintf("%d_%s.sql", version, data.FileName))
+			out, err := renderBytes(src, dst, data)
+			if err != nil {
+				release()
 				return err
 			}
 			f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
+				release()
 				if os.IsExist(err) {
-					version++
+					base = version + 1
 					continue
 				}
 				return err
@@ -144,12 +171,15 @@ func Make(dir, kind, name, fieldsSpec string) error {
 			if _, err := f.Write(out); err != nil {
 				_ = f.Close()
 				_ = os.Remove(dst)
+				release()
 				return err
 			}
 			if err := f.Close(); err != nil {
 				_ = os.Remove(dst)
+				release()
 				return err
 			}
+			release()
 			return nil
 		}
 	}
@@ -164,9 +194,36 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		if err != nil {
 			return err
 		}
+		imports, err := modelImports(fields)
+		if err != nil {
+			return err
+		}
 		data.Fields = fields
+		data.Imports = imports
 	}
 	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, data.FileName+spec.ext), data)
+}
+
+// reserveMigrationVersion atomically claims a numeric goose version by creating
+// an exclusive lock file, retrying past versions already reserved/written.
+func reserveMigrationVersion(dir string, base int64) (int64, func(), error) {
+	for {
+		version, err := nextMigrationVersion(dir, base)
+		if err != nil {
+			return 0, nil, err
+		}
+		lockPath := filepath.Join(dir, "migrations", fmt.Sprintf(".%d.lock", version))
+		f, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				base = version + 1
+				continue
+			}
+			return 0, nil, err
+		}
+		_ = f.Close()
+		return version, func() { _ = os.Remove(lockPath) }, nil
+	}
 }
 
 // nextMigrationVersion returns the smallest version >= base not present in
