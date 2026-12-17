@@ -38,6 +38,10 @@ type RocketMQConfig struct {
 	SecretKey     string `mapstructure:"secret_key"`
 	ProducerGroup string `mapstructure:"producer_group"`
 	ConsumerGroup string `mapstructure:"consumer_group"`
+	// ProbeMode controls /readyz behavior. Default/unverified is fail-closed
+	// because the RocketMQ SDK exposes no broker health API. nameserver is an
+	// explicit opt-in TCP reachability check of the configured nameserver.
+	ProbeMode string `mapstructure:"probe_mode"`
 }
 
 // RabbitMQConfig holds the RabbitMQ queue settings.

@@ -42,7 +42,7 @@ func (a *Assembler) setupHTTPQueueEvent() error {
 		if cfg.App.Env == "production" {
 			switch cfg.Queue.Driver {
 			case "nsq", "rocketmq":
-				app.Logger().Warn("queue driver is experimental and has not been verified against a real broker; batch ack/failover semantics require independent integration acceptance",
+				app.Logger().Warn("queue driver is experimental: local real-broker integration regression passed (T90), but cross-host fault injection and long-term production stability require independent acceptance",
 					zap.String("queue.driver", cfg.Queue.Driver))
 			}
 		}

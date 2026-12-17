@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96 已完成,T97-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
 
 ### 任务分类总览
 
@@ -1161,7 +1161,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`queue/{drivers.go,nsq.go,rocketmq.go,cloud_test.go,integration_test.go}`、`config/queue.go`、`config/defaults.go`、`scaffold/templates/config.toml.tmpl`、`bootstrap/{bootstrap.go,bootstrap_test.go}`、`docs/manual/queue.md`、`docs/architecture/queue.md`
 - **依赖**：T74、T81、T90
 - **验收线**：`go test ./queue ./bootstrap ./config -count=1` 与 `go test -race ./queue ./bootstrap -count=1` 全绿；`scripts/broker-integration.sh` 仍可运行并通过；RocketMQ/NSQ Probe 各状态有确定测试；production 警告/文档准确区分本地实连验证与生产级故障转移未验证；`/readyz` 不会静默健康。
-- **回归测试**：RocketMQ 探针成功/失败/超时/未验证策略、NSQ 多 nsqd Probe、无 broker skip、生产警告日志、readyz 503 行为；**状态**:未开始
+- **回归测试**：RocketMQ 探针成功/失败/超时/未验证策略、NSQ 多 nsqd Probe、无 broker skip、生产警告日志、readyz 503 行为；**状态**:已实现
 
 ### T97 云存储高级能力与可选云真实凭据验收（P2/P3）
 - **来源**：T85 明确 Kodo 不支持 unknown-length/超过 16 MiB multipart、OBS 不支持 SSE AES256；T90 仅对 SeaweedFS S3 执行了真实往返，OSS/COS/OBS/Kodo 真实凭据路径仍只有 helper/mock 构造验证。

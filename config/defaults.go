@@ -106,6 +106,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("queue.rocketmq.secret_key", "")
 	v.SetDefault("queue.rocketmq.producer_group", "")
 	v.SetDefault("queue.rocketmq.consumer_group", "")
+	v.SetDefault("queue.rocketmq.probe_mode", "unverified")
 	v.SetDefault("queue.rabbitmq.url", "")
 	v.SetDefault("queue.rabbitmq.exchange", "")
 	v.SetDefault("queue.nsq.nsqd", []string{})

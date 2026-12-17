@@ -5,11 +5,13 @@ package queue
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/nsqio/go-nsq"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
@@ -164,6 +166,73 @@ func TestNSQProbeNilProducerFailsClosed(t *testing.T) {
 	var _ Prober = (*nsqQueue)(nil)
 	if err := (&nsqQueue{}).Probe(context.Background()); err == nil {
 		t.Fatal("NSQ Probe with nil producer should fail closed")
+	}
+}
+
+func TestNSQProbeCoversAllConfiguredNSQD(t *testing.T) {
+	q := &nsqQueue{
+		producers:     []*nsq.Producer{nil, nil},
+		producerAddrs: []string{"127.0.0.1:4150", "127.0.0.1:4151"},
+	}
+	err := q.Probe(context.Background())
+	if err == nil {
+		t.Fatal("NSQ Probe with unavailable producers should fail")
+	}
+	for _, addr := range q.producerAddrs {
+		if !strings.Contains(err.Error(), addr) {
+			t.Fatalf("NSQ Probe error missing %s: %v", addr, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = (&nsqQueue{producers: []*nsq.Producer{nil}, producerAddrs: []string{"nsqd-peer"}}).Probe(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("NSQ Probe canceled context = %v, want context.Canceled", err)
+	}
+}
+
+func TestRocketMQProbeNameserverMode(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan struct{})
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+		close(done)
+	}()
+	addr := ln.Addr().String()
+	q := &rocketMQQueue{probeMode: RocketMQProbeNameserver, endpoint: addr}
+	if err := q.Probe(context.Background()); err != nil {
+		t.Fatalf("nameserver probe healthy: %v", err)
+	}
+	<-done
+	if err := (&rocketMQQueue{probeMode: RocketMQProbeNameserver}).Probe(context.Background()); err == nil || !strings.Contains(err.Error(), "endpoint unavailable") {
+		t.Fatalf("nameserver probe missing endpoint err = %v", err)
+	}
+	closed := &rocketMQQueue{probeMode: RocketMQProbeNameserver, endpoint: addr}
+	_ = ln.Close()
+	if err := closed.Probe(context.Background()); err == nil || !strings.Contains(err.Error(), addr) {
+		t.Fatalf("nameserver probe closed listener err = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := closed.Probe(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("nameserver probe canceled context = %v", err)
+	}
+}
+
+func TestRocketMQProbeModeValidation(t *testing.T) {
+	bad := config.QueueConfig{Driver: "rocketmq", RocketMQ: config.RocketMQConfig{Endpoint: "127.0.0.1:9876", ProbeMode: "bogus"}}
+	if err := CheckProduction(bad, "production"); err == nil || !strings.Contains(err.Error(), "probe_mode") {
+		t.Fatalf("CheckProduction invalid probe_mode = %v", err)
+	}
+	if _, err := New(bad, nil); err == nil || !strings.Contains(err.Error(), "probe_mode") {
+		t.Fatalf("New invalid probe_mode = %v", err)
 	}
 }
 

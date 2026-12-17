@@ -259,8 +259,8 @@ func TestBootstrapProductionExperimentalQueueWarns(t *testing.T) {
 				t.Fatalf("read log: %v", err)
 			}
 			got := string(raw)
-			if !strings.Contains(got, "experimental") || !strings.Contains(got, "not been verified against a real broker") {
-				t.Fatalf("production %s log missing experimental warning: %q", driver, got)
+			if !strings.Contains(got, "experimental") || !strings.Contains(got, "local real-broker") || !strings.Contains(got, "cross-host") {
+				t.Fatalf("production %s log missing updated experimental warning: %q", driver, got)
 			}
 		})
 	}

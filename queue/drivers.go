@@ -87,6 +87,9 @@ func NewWithDeps(cfg config.QueueConfig, deps Deps, drivers ...Driver) (Queue, e
 // CheckProduction disallows a cloud/standalone driver without an instance in
 // production, so the no-instance mock never silently drops real messages.
 func CheckProduction(cfg config.QueueConfig, env string) error {
+	if err := validateRocketMQProbeMode(cfg.RocketMQ.ProbeMode); err != nil {
+		return err
+	}
 	if env != "production" {
 		return nil
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -28,11 +29,15 @@ type rocketMQQueue struct {
 	accessKey     string
 	secretKey     string
 	retryMax      int
+	probeMode     string
 	closeOnce     sync.Once
 	closeErr      error
 }
 
 func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
+	if err := validateRocketMQProbeMode(cfg.RocketMQ.ProbeMode); err != nil {
+		return nil, err
+	}
 	producerOpts := []producer.Option{
 		producer.WithNameServer(primitive.NamesrvAddr{cfg.RocketMQ.Endpoint}),
 		producer.WithGroupName(cfg.RocketMQ.ProducerGroup),
@@ -60,6 +65,7 @@ func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
 		accessKey:     cfg.RocketMQ.AccessKey,
 		secretKey:     cfg.RocketMQ.SecretKey,
 		retryMax:      cfg.RetryMax,
+		probeMode:     normalizeRocketMQProbeMode(cfg.RocketMQ.ProbeMode),
 	}, nil
 }
 
@@ -69,6 +75,9 @@ type rocketmqDriver struct{}
 
 func (rocketmqDriver) Name() string { return "rocketmq" }
 func (rocketmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, error) {
+	if err := validateRocketMQProbeMode(cfg.RocketMQ.ProbeMode); err != nil {
+		return nil, err
+	}
 	if cfg.RocketMQ.Endpoint == "" {
 		return newMemoryQueue(cfg.RetryMax), nil // no instance → mock
 	}
@@ -243,15 +252,45 @@ func (q *rocketMQQueue) Close() error {
 // of silently reporting a healthy queue when the experimental driver has not
 // been validated against a real broker.
 func (q *rocketMQQueue) Probe(ctx context.Context) error {
-	if q == nil || q.producer == nil {
-		return fmt.Errorf("%w: producer unavailable", ErrProbeUnverified)
+	mode := RocketMQProbeUnverified
+	endpoint := ""
+	var producer rocketmq.Producer
+	if q != nil {
+		mode = normalizeRocketMQProbeMode(q.probeMode)
+		endpoint = strings.TrimSpace(q.endpoint)
+		producer = q.producer
 	}
-	if ctx != nil {
+	switch mode {
+	case RocketMQProbeUnverified:
+		if q == nil || producer == nil {
+			return fmt.Errorf("%w: producer unavailable (probe_mode=unverified)", ErrProbeUnverified)
+		}
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("%w: RocketMQ SDK exposes no producer/broker health check; batch ack and broker failover require independent integration acceptance (set queue.rocketmq.probe_mode=nameserver to opt into TCP nameserver reachability only)", ErrProbeUnverified)
+	case RocketMQProbeNameserver:
+		if endpoint == "" {
+			return errors.New("queue: rocketmq nameserver probe: endpoint unavailable")
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		dialer := net.Dialer{Timeout: 2 * time.Second}
+		conn, err := dialer.DialContext(ctx, "tcp", endpoint)
+		if err != nil {
+			return fmt.Errorf("queue: rocketmq nameserver probe %s (probe_mode=nameserver, TCP reachability only): %w", endpoint, err)
+		}
+		_ = conn.Close()
+		return nil
+	default:
+		return fmt.Errorf("queue: rocketmq probe_mode %q is invalid", mode)
 	}
-	return fmt.Errorf("%w: RocketMQ SDK exposes no producer/broker health check; batch ack and broker failover require independent integration acceptance", ErrProbeUnverified)
 }
 
 var _ Prober = (*rocketMQQueue)(nil)

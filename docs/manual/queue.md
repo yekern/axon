@@ -21,12 +21,13 @@ stream_max_len = 10000         # 每 stream 的 MAXLEN 保留上限(<=0 使用�
 # [queue.database]
 # table = "queue_jobs"
 # poll_interval = "100ms"
-# [queue.rocketmq]                # 实验性:未做真实 broker 验收;需业务独立集成测试
+# [queue.rocketmq]                # 实验性:本地真实 broker 回归已通过;生产级故障注入/长期稳定性需业务验收
 # endpoint = "127.0.0.1:9876"    # production 必填;access_key/secret_key 必须成对配置
 # access_key = ""
 # secret_key = ""
 # producer_group = ""
 # consumer_group = ""
+# probe_mode = "unverified"      # 默认 fail-closed;nameserver=显式 opt-in 仅探测 nameserver TCP 可达
 # [queue.rabbitmq]
 # url = "amqp://guest:guest@127.0.0.1:5672/"
 # exchange = "app.exchange"
@@ -37,7 +38,7 @@ stream_max_len = 10000         # 每 stream 的 MAXLEN 保留上限(<=0 使用�
 
 - `sync`:进程内直接执行(仅开发/测试,生产启动校验拒绝)。
 - `database`:需要先 `go run . migrate` 建队列表(或生产由迁移管理;启动校验禁止 production AutoMigrate)。
-- `rocketmq`/`nsq` 当前为**实验性驱动**,未在真实 broker 上完成集成验收:批确认、重连与单 nsqd 故障转移语义未验证,生产使用前必须做业务独立集成测试。production 下 bootstrap 会输出明确警告;`CheckProduction` 校验 RocketMQ `endpoint` 必填且 `access_key`/`secret_key` 必须成对配置(半配置直接启动失败),NSQ 要求非空且合法的 `nsqd` `host:port` 列表。RocketMQ 的健康探针无法由 SDK 验证,会明确返回未验证错误使 `/readyz` 503(不静默健康);NSQ `Probe` 仅覆盖 configured producer 到首个 nsqd 的连接,不代表 consumer/lookupd/故障转移健康。
+- `rocketmq`/`nsq` 当前仍标记为**实验性驱动**:本地真实 broker 集成回归已通过(T90),但批确认/跨机故障注入/长期稳定性仍需业务独立验收。production 下 bootstrap 会输出准确警告;`CheckProduction` 校验 RocketMQ `endpoint` 必填且 `access_key`/`secret_key` 必须成对配置(半配置直接启动失败),NSQ 要求非空且合法的 `nsqd` `host:port` 列表。RocketMQ `probe_mode` 默认 `unverified`(SDK 无可靠健康检查,`/readyz` 明确 503 fail-closed);可显式设置 `probe_mode = "nameserver"` opt-in 仅检查配置 endpoint 的 TCP 可达性(不代表 broker produce/consume/故障转移健康)。NSQ `Probe` 检查全部配置 nsqd 的 producer 建连 + Nop 写入边界,不覆盖 consumer/lookupd/批量 ack/跨机故障转移。
 - 队列消费是独立长进程:生成项目用 `go run . worker` 启动内置消费者,详见 [worker.md](worker.md)。
 
 ## 2. 发布消息
@@ -123,12 +124,12 @@ AXON_TEST_NSQ_NSQD=127.0.0.1:4150,127.0.0.1:4152 \
 AXON_TEST_ROCKETMQ_ENDPOINT=127.0.0.1:9876 \
 go test ./queue -run '^TestBrokerIntegration' -count=1 -v
 ```
-- 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ Probe 仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返。
+- 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ `probe_mode` 默认仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返。
 - **T90 本地真实 broker 验证记录(2026-12-17)**:`scripts/broker-integration.sh` 在 Docker Compose RabbitMQ 3.13-management + 2×nsqd 1.3.0 + RocketMQ 5.3.2 上执行,修复并验证:
   - RabbitMQ 全部子用例(健康/优雅关闭、顺序幂等、断线重连、retry ack/DLQ)通过。
   - NSQ 驱动改为手动 `DisableAutoResponse` + `RequeueWithoutBackoff` 避免多 nsqd 连接下 go-nsq backoff 只恢复随机单连接导致重试卡住;consumer `MaxInFlight` 至少覆盖 nsqd 连接数并按 `WithConcurrency` 开 handler;重试/DLQ/多 nsqd 故障转移通过。
   - RocketMQ 驱动设置新 group `ConsumeFromFirstOffset`、启动后有限次早触发 `Rebalance` 并补充真实 DLQ topic 命名 `topic+"_dlq"`(RocketMQ topic 不允许 `.`);真实 broker 上客户端重建、批量/headers/幂等、retry ack、立即耗尽重试 DLQ、优雅关闭均通过(Probe 仍 fail-closed 返回 `ErrProbeUnverified`)。
-  - 该记录只代表本地真实 broker 回归;生产故障注入/跨机网络分区/长期稳定性仍需业务独立验收,production 的 NSQ/RocketMQ 实验性告警保持不变。
+  - 该记录只代表本地真实 broker 回归;生产故障注入/跨机网络分区/长期稳定性仍需业务独立验收,production 的 NSQ/RocketMQ 实验性告警保留并更新为“本地实连已回归、跨机故障注入/长期稳定性需独立验收”。
 
 ## 6. 注意
 

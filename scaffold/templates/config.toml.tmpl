@@ -118,19 +118,20 @@ stream_max_len = 10000           # per-stream MAXLEN retention (<=0 uses default
 table = "queue_jobs"
 poll_interval = "100ms"
 
-# Experimental / not verified against a real broker:
+# Experimental drivers (local real-broker regression passed; cross-host fault
+# injection and long-term production stability require independent acceptance):
 # - RocketMQ: requires endpoint in production; access_key + secret_key must be
-#   set together (half-configured credentials are rejected).
-# - NSQ: requires a non-empty valid nsqd host:port list; batch ack and single
-#   nsqd failover are not verified. Run business-level broker integration tests
-#   before production use. RocketMQ /readyz probe reports an explicit unverified
-#   error instead of healthy.
+#   set together (half-configured credentials are rejected). probe_mode defaults
+#   to fail-closed "unverified"; "nameserver" opts into TCP nameserver reachability.
+# - NSQ: requires a non-empty valid nsqd host:port list; Probe checks all nsqd
+#   producer connections, but not consumer/lookupd/batch ack/failover semantics.
 # [queue.rocketmq]
 # endpoint = "127.0.0.1:9876"
 # access_key = ""
 # secret_key = ""
 # producer_group = ""
 # consumer_group = ""
+# probe_mode = "unverified"
 # [queue.nsq]
 # nsqd = ["127.0.0.1:4150"]
 # lookupd = ["127.0.0.1:4161"]

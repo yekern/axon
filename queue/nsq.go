@@ -241,32 +241,53 @@ func (q *nsqQueue) Close() error {
 	return nil
 }
 
-// Probe verifies only the NSQ producer connection to the first configured
-// nsqd. It does not verify consumers, lookupd discovery, batch ack semantics or
-// multi-nsqd failover; the NSQ driver is experimental and requires independent
-// broker integration acceptance.
+// Probe verifies producer connectivity (connect + Nop write boundary) for
+// every configured nsqd. It does not verify consumers, lookupd discovery,
+// batch ack semantics or cross-host failover; the NSQ driver remains
+// experimental and requires independent production acceptance.
 func (q *nsqQueue) Probe(ctx context.Context) error {
 	if q == nil || len(q.producers) == 0 {
 		return errors.New("queue: nsq producer unavailable")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	var errs []error
-	for _, p := range q.producers {
+	for i, p := range q.producers {
+		addr := ""
+		if i < len(q.producerAddrs) {
+			addr = q.producerAddrs[i]
+		} else if i < len(q.nsqd) {
+			addr = q.nsqd[i]
+		}
 		if p == nil {
+			errs = append(errs, fmt.Errorf("nsqd %s: producer unavailable", addr))
 			continue
 		}
-		if err := p.Ping(); err == nil {
-			return nil
-		} else {
-			errs = append(errs, err)
+		if err := pingNSQProducer(ctx, p); err != nil {
+			if addr != "" {
+				errs = append(errs, fmt.Errorf("nsqd %s: %w", addr, err))
+			} else {
+				errs = append(errs, err)
+			}
 		}
 	}
-	if len(errs) == 0 {
-		return errors.New("queue: nsq producer unavailable")
+	if len(errs) > 0 {
+		return fmt.Errorf("queue: nsq producer ping failed for configured nsqd: %w", errors.Join(errs...))
 	}
-	return fmt.Errorf("queue: nsq producer ping failed: %w", errors.Join(errs...))
+	return nil
+}
+
+func pingNSQProducer(ctx context.Context, p *nsq.Producer) error {
+	done := make(chan error, 1)
+	go func() { done <- p.Ping() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
