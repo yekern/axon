@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T103 已完成,T104-T107 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T104 已完成,T105-T107 待实施。
 
 ### 任务分类总览
 
@@ -1243,7 +1243,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/internal/assemble/*`、`bootstrap/options/options.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`bootstrap/ondemand_test.go`、`docs/architecture/bootstrap.md`
 - **依赖**：T103
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/assemble -count=1` 与 `-race` 全绿；Options 注入身份、默认构造跳过、close hook 顺序、partial boot 失败清理、queue/event/notifier 绑定测试全部通过；`assemble` 入口不再存在 400 行级单函数。
-- **回归测试**：全核心与非核心 Options 注入、能力构造依赖顺序、失败关闭清理、minimal profile、queue tracing/event dispatcher/notifier dedup、on-demand 关闭能力；**状态**:未开始
+- **回归测试**：全核心与非核心 Options 注入、能力构造依赖顺序、失败关闭清理、minimal profile、queue tracing/event dispatcher/notifier dedup、on-demand 关闭能力；**状态**:已实现
 
 ### T105 Bootflow 启动编排与公共 facade 薄化（P2/P3）
 - **来源**：`bootstrapWithProfile` 约 293 行，混有配置加载/Configure、logger/tracing instance 安装、runtime activate/serving、assemble、Providers、Seal、失败回滚与 tracing/logger ownership；拆分内部边界后仍需一个清晰编排器承载完整启动事务。

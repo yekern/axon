@@ -304,3 +304,20 @@ T103 将配置安全校验迁入 `bootstrap/internal/configcheck`，将 Router �
 | `go list -deps ./cmd` | 987 | 989 |
 
 边界约束：`internal/configcheck` 只依赖 config/sms/mail 校验接口；`internal/routerwire` 只依赖 root `axon`、router/middleware/apidocs/logger/tracing 等 HTTP 相关包，不依赖 `internal/assemble`，也不反向 import 公共 `bootstrap`。Router wire 所需的 rate-limiter 由小型 `routerwire.Defaults` 值结构显式传入。
+
+### T104 后增量度量
+
+T104 将 412 行 `assemble` 和 `assembleMinimal` 迁入 `bootstrap/internal/assemble`，按 `setupCipherCookie` / `setupDatabaseRedisCache` / `setupAuthFilesystem` / `setupHTTPQueueEvent` / `setupMessaging` / `setupRealtime` 六阶段固定顺序执行；`Assembler.Run()` 返回显式 `Result{Defaults}`，`Minimal` 单独位于 `minimal.go`。原 `assembledDefaults`/`sameInstance`/`closeCacheBackend` 及全部能力装配代码从 `bootstrap` 根包移除。
+
+| 指标 | T103 后 | T104 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 7778 | 7250 |
+| 根包生产代码行数 | 2473 | 1945 |
+| 根包测试行数 | 5305 | 5305 |
+| `bootstrap/bootstrap.go` | 954 | 426 |
+| `bootstrap/internal` 包数 | 3 | 4 |
+| `bootstrap/internal/assemble` 生产代码 | — | 691（9 个文件，最大单文件 149 行） |
+| `go list -deps ./bootstrap` | 981 | 982 |
+| `go list -deps ./cmd` | 989 | 990 |
+
+装配语义保持：Options 注入跳过默认构造、资源 close hook 注册时机与 LIFO 顺序、queue tracing 包裹时机、event dispatcher/notifier 默认对象识别与 provider 后重绑均由 `Result.Defaults` 显式传递；`bootstrapWithProfile` 仍保留启动编排与回滚（T105 继续迁移到 `internal/bootflow`）。
