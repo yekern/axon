@@ -33,6 +33,9 @@ func (s *logSender) Send(ctx context.Context, req SendRequest) (*SendResult, err
 	if len(req.Phones) == 0 {
 		return nil, fmt.Errorf("sms: no recipient phones")
 	}
+	if err := validateParams(req); err != nil {
+		return nil, err
+	}
 	sign := req.Sign
 	if sign == "" {
 		sign = s.defaultSign

@@ -51,6 +51,9 @@ func (s *tencentSender) Send(ctx context.Context, req SendRequest) (*SendResult,
 	if len(req.Phones) == 0 {
 		return nil, errNoPhones
 	}
+	if err := validateParams(req); err != nil {
+		return nil, err
+	}
 	phones := make([]*string, len(req.Phones))
 	for i := range req.Phones {
 		phones[i] = new(req.Phones[i])

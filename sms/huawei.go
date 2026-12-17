@@ -83,6 +83,9 @@ func (s *huaweiSender) Send(ctx context.Context, req SendRequest) (*SendResult, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateParams(req); err != nil {
+		return nil, err
+	}
 	body := &huaweiModel.BatchSendSmsRequestBody{
 		From:       hwdef.NewMultiPart(s.sender),
 		To:         hwdef.NewMultiPart(strings.Join(req.Phones, ",")),

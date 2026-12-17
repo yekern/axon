@@ -125,6 +125,15 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// validateParams rejects ambiguous requests that supply both ordered Params
+// and named ParamsMap; drivers otherwise disagree on which one wins.
+func validateParams(req SendRequest) error {
+	if len(req.Params) > 0 && len(req.ParamsMap) > 0 {
+		return errors.New("sms: supply either Params or ParamsMap, not both")
+	}
+	return nil
+}
+
 // paramValues normalizes a request's template variables into positional order:
 // Params verbatim when supplied, otherwise ParamsMap values in sorted key
 // order (positional vendors such as Tencent/Huawei ignore keys).

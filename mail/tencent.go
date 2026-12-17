@@ -81,6 +81,9 @@ func (s *tencentSender) Send(ctx context.Context, msg Message) error {
 		req.Simple = simple
 	}
 	for _, a := range msg.Attachments {
+		if a.Inline {
+			return errors.New("mail: tencent SES does not support inline attachments; use smtp")
+		}
 		req.Attachments = append(req.Attachments, &tencentSes.Attachment{
 			FileName: new(a.Filename),
 			Content:  new(base64.StdEncoding.EncodeToString(a.Data)),

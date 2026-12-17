@@ -59,6 +59,9 @@ func (s *aliyunSender) Send(ctx context.Context, req SendRequest) (*SendResult, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateParams(req); err != nil {
+		return nil, err
+	}
 	// Aliyun template variables are named (${name}); ordered Params cannot be
 	// mapped to valid keys, so require ParamsMap.
 	if len(req.ParamsMap) == 0 && len(req.Params) > 0 {

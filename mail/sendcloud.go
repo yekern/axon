@@ -102,6 +102,15 @@ func (s *sendcloudSender) Send(ctx context.Context, msg Message) error {
 	var body io.Reader
 	var contentType string
 	if len(msg.Attachments) > 0 {
+		var cids []string
+		for _, a := range msg.Attachments {
+			if a.Inline {
+				cids = append(cids, a.Filename)
+			}
+		}
+		if len(cids) > 0 {
+			values.Set("embeddedCid", strings.Join(cids, ";"))
+		}
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
 		for k, vs := range values {
@@ -112,7 +121,11 @@ func (s *sendcloudSender) Send(ctx context.Context, msg Message) error {
 			}
 		}
 		for _, a := range msg.Attachments {
-			part, err := mw.CreateFormFile("attachments", a.Filename)
+			field := "attachments"
+			if a.Inline {
+				field = "embeddedImage"
+			}
+			part, err := mw.CreateFormFile(field, a.Filename)
 			if err != nil {
 				return fmt.Errorf("mail: sendcloud attachment %q: %w", a.Filename, err)
 			}
