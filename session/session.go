@@ -111,7 +111,8 @@ func (s *Session) Delete(key string) {
 // Save merges pending changes into the stored session under a per-session lock
 // and refreshes its TTL. Concurrent saves of the same session are serialized
 // and merged field-by-field, so disjoint writes do not overwrite each other.
-func (s *Session) Save() error {
+// A lock loss or unlock failure is returned to the caller.
+func (s *Session) Save() (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -133,7 +134,15 @@ func (s *Session) Save() error {
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		if uerr := unlock(); uerr != nil {
+			if err == nil {
+				err = uerr
+			} else {
+				err = errors.Join(err, uerr)
+			}
+		}
+	}()
 
 	latest, ok := s.manager.load(s.id)
 	base := latest
@@ -164,8 +173,9 @@ func (s *Session) Save() error {
 }
 
 // Destroy deletes the stored session, marks it unusable, and clears the
-// session cookie on the request that loaded it.
-func (s *Session) Destroy() error {
+// session cookie on the request that loaded it. A lock loss or unlock failure
+// is returned to the caller.
+func (s *Session) Destroy() (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -175,12 +185,21 @@ func (s *Session) Destroy() error {
 		return nil
 	}
 	if s.id != "" {
-		unlock, err := s.manager.lockSession(s.id)
+		var unlock func() error
+		unlock, err = s.manager.lockSession(s.id)
 		if err != nil {
 			return err
 		}
-		defer unlock()
-		if err := s.manager.delete(s.id); err != nil {
+		defer func() {
+			if uerr := unlock(); uerr != nil {
+				if err == nil {
+					err = uerr
+				} else {
+					err = errors.Join(err, uerr)
+				}
+			}
+		}()
+		if err = s.manager.delete(s.id); err != nil {
 			return err
 		}
 	}
@@ -198,8 +217,9 @@ func (s *Session) Destroy() error {
 // Regenerate rotates the session ID while preserving its data (call after
 // login/privilege elevation to prevent session fixation). The old store entry
 // is removed, the data is written under the new ID, and the cookie is updated
-// when the session is bound to a request.
-func (s *Session) Regenerate() error {
+// when the session is bound to a request. A lock loss or unlock failure is
+// returned to the caller.
+func (s *Session) Regenerate() (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -220,11 +240,20 @@ func (s *Session) Regenerate() error {
 	}
 	oldID := s.id
 	if oldID != "" {
-		unlock, err := s.manager.lockSession(oldID)
+		var unlock func() error
+		unlock, err = s.manager.lockSession(oldID)
 		if err != nil {
 			return err
 		}
-		defer unlock()
+		defer func() {
+			if uerr := unlock(); uerr != nil {
+				if err == nil {
+					err = uerr
+				} else {
+					err = errors.Join(err, uerr)
+				}
+			}
+		}()
 	}
 	latest, ok := s.manager.load(oldID)
 	base := latest

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T68 已完成；T69–T74 为二次审核纳入的当前版本最小修复，待实施。
+> 当前进度：T44–T69 已完成；T70–T74 为二次审核纳入的当前版本最小修复，待实施。
 
 ### 任务分类总览
 
@@ -712,7 +712,7 @@
 - **依赖**：T18、T25、T37、T48、T57、T59
 - **验收线**：`go test ./lock ./cron ./session -count=1` 与 `go test -race ./lock ./cron ./session -count=1` 全绿；并发两个 Stop 时 job 结束前租约不被释放、Stop 等待语义一致；Stop 期间 Start 不留下旧续租 goroutine；续租错误达到 TTL 后 job context 被取消且不会重复执行租约；`DoContext` 失权立即取消 critical section 并返回 `ErrLost`；session 锁获取超时、续锁失败和解锁错误均可观察、不无界阻塞；self-Stop 的约定有测试/文档且不静默死锁。
 - **回归测试**：注入失败/阻塞 `AtomicLockStore` 的续租错误、慢临界区、并发 Stop、Start-during-drain、job 超时/ctx 取消、`lock.DoContext` 失权取消、session 慢 store 锁 TTL/等待对齐、解锁 CompareAndDelete 错误；保留现有 cron/lock/session 套件。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T70 Cache unavailable/miss 区分与安全路径 fail-closed 最小修复（必须修复 · P1）
 

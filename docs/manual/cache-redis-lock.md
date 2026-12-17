@@ -63,14 +63,21 @@ v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
 ```go
 l := lock.New(app.Cache(), "order:42:pay", 30*time.Second)
 
-// 方式一:Do 自动续期 + defer Release(含 panic 恢复路径仍释放)
-err := l.Do(ctx, func() error {
-    // 临界区;沿用外层 ctx 传给下游 DB/HTTP
+// 方式一:DoContext 自动续期 + defer Release(含 panic 恢复路径仍释放)
+// 失权或续期失败达到 TTL 时传入 fn 的 ctx 会被取消,DoContext 返回 ErrLost
+err := l.DoContext(ctx, func(ctx context.Context) error {
+    // 临界区;尊重 ctx 取消,并传给下游 DB/HTTP
     return processOrder(ctx, 42)
 })
 if errors.Is(err, lock.ErrNotAcquired) {
     // 其他实例/协程持有锁
 }
+if errors.Is(err, lock.ErrLost) {
+    // 租约已失权;临界区 ctx 已取消,不要继续依赖已失效的互斥假设
+}
+
+// 旧签名 Do(fn func() error) 保留,仅供短临界区;fn 无法感知失权取消
+_ = l.Do(ctx, func() error { return quickUpdate() })
 
 // 方式二:手动 Acquire/Renew/Release(都返回 (bool, error);false=未抢到/所有权已丢失)
 ok, err := l.Acquire(ctx)
@@ -79,10 +86,12 @@ defer l.Release(ctx)
 if ok, err := l.Renew(ctx); err != nil || !ok { return err } // 长任务手动续期
 ```
 
-- 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 返回 `(false, nil)` 而不会误删或误续;`Do` 会把释放时的 `false` 转为 `lock.ErrLost`。
+- 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 返回 `(false, nil)` 而不会误删或误续;`Do`/`DoContext` 会把释放时的 `false` 转为 `lock.ErrLost`。lost 之后不会再对后端执行删除。
+- 心跳每 `ttl/3` 续期一次;Renew 持续报错达到完整 TTL 也会标记 lost、取消 `DoContext` 临界区 ctx 并返回 `ErrLost`。Renew/Release 单次后端调用有界(不超过 TTL,最多 5s),不会无限阻塞。
+- `DoContext` 返回 `ErrLost` 时说明互斥保证已失效:应用应停止/回滚当前临界区并按业务幂等语义处理;`Do` 的旧签名无法取消临界区,只适合短操作。
 - 锁 key 在 cache 键空间内带 `axon:lock:` 前缀命名空间,不会与普通业务缓存键冲突。
 - 没有 `AtomicLockStore` 的后端(不应出现于内置实现)或非法参数会直接返回错误。
-- 不要用小 TTL + 不续期;长任务使用 `Do` 或手动 `Renew`。
+- 不要用小 TTL + 不续期;可能超过 `ttl/3` 或会阻塞的长任务使用 `DoContext` 或手动 `Renew`。
 
 ## 4. 示例与验证
 
@@ -93,4 +102,4 @@ if ok, err := l.Renew(ctx); err != nil || !ok { return err } // 长任务手动�
 
 - **redis get 返回 `[]byte` vs `string`**:本地用 `app.Redis()` 原生命令时自行 scan;cache 后端已处理值的序列化。
 - **多实例 session/验证码/限流不共享**:检查 `[cache] driver` 是否仍为 `memory`/`ristretto`(生产环境会有启动告警,且 cron 锁会拒绝)。
-- **锁的 TTL 太短**:`Do` 的心跳会按 TTL/3 续期;仍需保证临界区可被取消(`ctx`)。
+- **锁的 TTL 太短**:`DoContext` 的心跳会按 TTL/3 续期;仍需保证临界区尊重传入的 `ctx`,否则失权后无法及时停止。

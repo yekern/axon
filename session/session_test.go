@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,42 @@ type countingSessionCache struct {
 func (c *countingSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
 	c.sets.Add(1)
 	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+type hookedSessionCache struct {
+	cache.CacheInterface
+	setDelay   time.Duration
+	lockSetNX  func(context.Context, string, string, time.Duration) (bool, error)
+	lockRenew  func(context.Context, string, string, time.Duration) (bool, error)
+	lockDelete func(context.Context, string, string) (bool, error)
+}
+
+func (c *hookedSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if c.setDelay > 0 {
+		time.Sleep(c.setDelay)
+	}
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func (c *hookedSessionCache) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if c.lockSetNX != nil {
+		return c.lockSetNX(ctx, key, value, ttl)
+	}
+	return c.CacheInterface.(cache.AtomicLockStore).SetNX(ctx, key, value, ttl)
+}
+
+func (c *hookedSessionCache) CompareAndRenew(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if c.lockRenew != nil {
+		return c.lockRenew(ctx, key, value, ttl)
+	}
+	return c.CacheInterface.(cache.AtomicLockStore).CompareAndRenew(ctx, key, value, ttl)
+}
+
+func (c *hookedSessionCache) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	if c.lockDelete != nil {
+		return c.lockDelete(ctx, key, value)
+	}
+	return c.CacheInterface.(cache.AtomicLockStore).CompareAndDelete(ctx, key, value)
 }
 
 func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
@@ -624,5 +661,161 @@ func TestSharedRedis(t *testing.T) {
 	sA2 := mgrA.From(newGin(recA2, ck))
 	if v, ok := sA2.Get("role"); !ok || v != "admin" {
 		t.Fatalf("mgrA role = %v, %v", v, ok)
+	}
+}
+
+func TestSessionLockTimingDefaultsAligned(t *testing.T) {
+	mgr := New(memoryCache(t), testConfig(60))
+	if mgr.lockTTL <= 0 || mgr.lockWait <= 0 || mgr.lockWait > mgr.lockTTL {
+		t.Fatalf("lock timing misaligned: ttl=%v wait=%v", mgr.lockTTL, mgr.lockWait)
+	}
+	if renew := mgr.lockRenewInterval(); renew <= 0 || renew >= mgr.lockTTL {
+		t.Fatalf("renew interval = %v, want within (0, ttl=%v)", renew, mgr.lockTTL)
+	}
+}
+
+func TestSessionLockTimeoutIsBounded(t *testing.T) {
+	base := memoryCache(t)
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		lockSetNX: func(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockWait = 80 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	start := time.Now()
+	err := mgr.Save(gc, s)
+	if err == nil || !strings.Contains(err.Error(), "lock timeout") {
+		t.Fatalf("Save error = %v, want lock timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("lock acquisition blocked for %v, want bounded", elapsed)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("failed locked Save emitted cookie: %q", got)
+	}
+}
+
+func TestSessionLockRenewKeepsLeaseAlive(t *testing.T) {
+	base := memoryCache(t)
+	var renewals atomic.Int32
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		setDelay:       150 * time.Millisecond,
+		lockRenew: func(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+			renewals.Add(1)
+			return base.(cache.AtomicLockStore).CompareAndRenew(ctx, key, value, ttl)
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockTTL = 90 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("Save with slow store: %v", err)
+	}
+	if renewals.Load() == 0 {
+		t.Fatal("session lock heartbeat did not renew during slow Save")
+	}
+	if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
+		t.Fatalf("successful Save cookie = %q", got)
+	}
+}
+
+func TestSessionLockLostDuringRenewFailsSave(t *testing.T) {
+	base := memoryCache(t)
+	var deletes atomic.Int32
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		setDelay:       120 * time.Millisecond,
+		lockRenew: func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, nil
+		},
+		lockDelete: func(context.Context, string, string) (bool, error) {
+			deletes.Add(1)
+			return false, nil
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockTTL = 90 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	err := mgr.Save(gc, s)
+	if err == nil || !strings.Contains(err.Error(), "lock lost") {
+		t.Fatalf("Save error = %v, want lock lost", err)
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Fatalf("lost lock attempted %d backend deletes, want 0", got)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("lost-lock Save emitted cookie: %q", got)
+	}
+}
+
+func TestSessionLockRenewErrorReachingTTLFailsSave(t *testing.T) {
+	base := memoryCache(t)
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		setDelay:       250 * time.Millisecond,
+		lockRenew: func(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
+			<-ctx.Done()
+			return false, errors.New("renew backend down")
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockTTL = 120 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	err := mgr.Save(gc, s)
+	if err == nil || !strings.Contains(err.Error(), "lock lost") {
+		t.Fatalf("Save error = %v, want lock lost after renew failures", err)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("Save after renew TTL failure emitted cookie: %q", got)
+	}
+}
+
+func TestSessionUnlockErrorFailsSave(t *testing.T) {
+	base := memoryCache(t)
+	sentinel := errors.New("release backend down")
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		lockDelete: func(context.Context, string, string) (bool, error) {
+			return false, sentinel
+		},
+	}
+	mgr := New(store, testConfig(60))
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	err := mgr.Save(gc, s)
+	if err == nil || !errors.Is(err, sentinel) {
+		t.Fatalf("Save error = %v, want unlock error wrapping sentinel", err)
+	}
+	if !strings.Contains(err.Error(), "unlock") {
+		t.Fatalf("Save error = %v, want unlock context", err)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("Save with unlock error emitted cookie: %q", got)
 	}
 }

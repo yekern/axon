@@ -4,9 +4,11 @@
 package cron
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -21,8 +23,20 @@ import (
 	"github.com/yekern/axon/lock"
 )
 
-// lockKeyPrefix namespaces cron job locks in the shared cache.
-const lockKeyPrefix = "cron:lock:"
+const (
+	// lockKeyPrefix namespaces cron job locks in the shared cache.
+	lockKeyPrefix = "cron:lock:"
+	// maxLeaseOpTimeout caps a single lease renew/release backend call.
+	maxLeaseOpTimeout = 5 * time.Second
+)
+
+type schedulerState uint8
+
+const (
+	schedulerStopped schedulerState = iota
+	schedulerRunning
+	schedulerStopping
+)
 
 // JobOption configures a job registered with Add.
 type JobOption func(*jobOptions)
@@ -52,14 +66,20 @@ type Scheduler struct {
 	leasesMu sync.Mutex
 	leases   map[string]*jobLease
 
-	activeMu sync.Mutex
-	active   map[string]bool // local in-flight guard per job name
+	activeMu   sync.Mutex
+	active     map[string]bool // local in-flight guard per job name
+	activeRuns int
+	activeZero chan struct{} // open while activeRuns > 0; closed when it drops to 0
 
-	lifeMu     sync.Mutex // serializes Start/Stop, job context, and running
-	running    bool
+	jobGoroutinesMu sync.Mutex
+	jobGoroutines   map[uint64]int // active job goroutine IDs (self-Stop detection)
+
+	lifeMu     sync.Mutex // serializes Start/Stop, job context, and lifecycle state
+	state      schedulerState
 	generation uint64
 	jobCtx     context.Context
 	jobCancel  context.CancelFunc
+	stopDone   chan struct{} // closed when the active drain finishes
 }
 
 // jobLease is a per-job leader lease held across scheduled runs. The holder is
@@ -77,6 +97,13 @@ type jobLease struct {
 	lost   atomic.Bool
 }
 
+func (s *Scheduler) leaseOpTimeout() time.Duration {
+	if s.lockTTL <= 0 || s.lockTTL > maxLeaseOpTimeout {
+		return maxLeaseOpTimeout
+	}
+	return s.lockTTL
+}
+
 func (l *jobLease) renew(s *Scheduler, name string) {
 	defer close(l.done)
 	interval := s.lockTTL / 3
@@ -85,22 +112,41 @@ func (l *jobLease) renew(s *Scheduler, name string) {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	lastRenew := time.Now()
+	opTimeout := s.leaseOpTimeout()
 	for {
 		select {
 		case <-l.stop:
 			return
 		case <-ticker.C:
-			ok, err := l.lock.Renew(context.Background())
-			if err != nil {
-				s.logger.Warn("cron: renew lock", zap.String("job", name), zap.Error(err))
-				continue
+			select {
+			case <-l.stop:
+				return
+			default:
 			}
-			if !ok {
+			ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+			ok, err := l.lock.Renew(ctx)
+			cancel()
+			if err == nil {
+				if ok {
+					lastRenew = time.Now()
+					continue
+				}
 				l.lost.Store(true)
 				// Stop cooperative work immediately; another instance may now
 				// own the lease.
 				l.cancel()
 				s.logger.Warn("cron: lock lost before job finished", zap.String("job", name))
+				return
+			}
+			s.logger.Warn("cron: renew lock", zap.String("job", name), zap.Error(err))
+			if time.Since(lastRenew) >= s.lockTTL {
+				// Renewal failed for a full lease TTL: the remote key has
+				// expired or may belong to another owner. Mark lost, cancel
+				// the job context, and never attempt a delete on shutdown.
+				l.lost.Store(true)
+				l.cancel()
+				s.logger.Warn("cron: lock lost after renew failures", zap.String("job", name))
 				return
 			}
 		}
@@ -112,8 +158,14 @@ func (l *jobLease) shutdown(s *Scheduler, name string) {
 		close(l.stop)
 		<-l.done
 		if !l.lost.Load() {
-			if _, err := l.lock.Release(context.Background()); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), s.leaseOpTimeout())
+			ok, err := l.lock.Release(ctx)
+			cancel()
+			if err != nil {
 				s.logger.Warn("cron: release lock", zap.String("job", name), zap.Error(err))
+			} else if !ok {
+				l.lost.Store(true)
+				s.logger.Warn("cron: lock already lost before release", zap.String("job", name))
 			}
 		}
 		l.cancel()
@@ -151,9 +203,10 @@ func New(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface) 
 			robfig.WithParser(parser),
 			robfig.WithLogger(robfigLogger{logger: logger}),
 		),
-		names:  make(map[string]struct{}),
-		leases: make(map[string]*jobLease),
-		active: make(map[string]bool),
+		names:         make(map[string]struct{}),
+		leases:        make(map[string]*jobLease),
+		active:        make(map[string]bool),
+		jobGoroutines: make(map[uint64]int),
 	}
 	s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
 	if cfg.LockTTL > 0 {
@@ -237,57 +290,137 @@ func (s *Scheduler) addJob(spec string, job robfig.Job) (id robfig.EntryID, err 
 }
 
 // Start begins the scheduler. It is a no-op when [cron] enabled=false and is
-// safe to call more than once.
+// safe to call more than once. If a Stop drain is in progress, Start waits for
+// that drain (including old lease release and renew-goroutine shutdown) before
+// starting the next generation; calling Start from inside a job during its own
+// shutdown is refused to avoid deadlocking the drain.
 func (s *Scheduler) Start() {
 	if !s.cfg.Enabled {
 		s.logger.Info("cron: scheduler disabled (cron.enabled=false)")
 		return
 	}
-	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
-	if s.running {
-		return
-	}
-	if s.jobCtx == nil || s.jobCtx.Err() != nil {
-		s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
-	}
-	s.generation++
-	s.cron.Start()
-	s.running = true
-	s.logger.Info("cron: scheduler started")
-}
-
-// Stop stops scheduling new runs and waits for in-flight jobs to finish. It is
-// safe to call when never started and more than once.
-func (s *Scheduler) Stop() {
-	s.lifeMu.Lock()
-	if !s.running {
-		s.closeLeases()
+	for {
+		self := s.inJobGoroutine()
+		s.lifeMu.Lock()
+		if s.state == schedulerStopping {
+			done := s.stopDone
+			s.lifeMu.Unlock()
+			if self {
+				s.logger.Warn("cron: Start called from job during shutdown; ignored")
+				return
+			}
+			if done != nil {
+				<-done
+			}
+			continue
+		}
+		if s.state == schedulerRunning {
+			s.lifeMu.Unlock()
+			return
+		}
+		if s.jobCtx == nil || s.jobCtx.Err() != nil {
+			s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
+		}
+		s.generation++
+		s.cron.Start()
+		s.state = schedulerRunning
+		s.logger.Info("cron: scheduler started")
 		s.lifeMu.Unlock()
 		return
 	}
-	// Cancel in-flight job contexts so cooperative jobs stop promptly instead
-	// of making shutdown wait for their full natural duration.
-	if s.jobCancel != nil {
-		s.jobCancel()
+}
+
+// Stop stops scheduling new runs and waits for in-flight jobs to finish. It is
+// safe to call when never started and more than once. Concurrent Stop calls
+// share one drain and never release leader leases before in-flight jobs end.
+// A Stop called synchronously from inside a job initiates the same drain but
+// returns without waiting for the calling job, so the job can finish and let
+// the background drain release leases; external callers still wait.
+func (s *Scheduler) Stop() {
+	if s == nil {
+		return
 	}
-	s.generation++
-	gen := s.generation
-	wait := s.cron.Stop()
-	s.running = false
-	// Release the lifecycle lock before waiting: in-flight jobs may call
-	// Running() (or Start/Stop) and would otherwise deadlock with Stop.
-	s.lifeMu.Unlock()
-	<-wait.Done()
+	self := s.inJobGoroutine()
 	s.lifeMu.Lock()
-	if s.generation == gen {
-		// Release leader leases after in-flight jobs finish so another
-		// instance only takes over once the old holder is truly done. If Start
-		// ran concurrently, generation advanced and its new leases stay intact.
-		s.closeLeases()
-		s.logger.Info("cron: scheduler stopped")
+	switch s.state {
+	case schedulerStopping:
+		done := s.stopDone
+		s.lifeMu.Unlock()
+		if self || done == nil {
+			return
+		}
+		<-done
+		return
+	case schedulerRunning:
+		s.state = schedulerStopping
+		s.generation++
+		if s.jobCancel != nil {
+			s.jobCancel()
+		}
+		wait := s.cron.Stop()
+		done := make(chan struct{})
+		s.stopDone = done
+		gen := s.generation
+		if self {
+			s.logger.Warn("cron: Stop called from job; draining asynchronously")
+		}
+		s.lifeMu.Unlock()
+		s.finishStop(wait, done, gen, self)
+		if !self {
+			<-done
+		}
+		return
+	default: // schedulerStopped
+		if s.activeCount() == 0 && !s.hasLeases() {
+			s.lifeMu.Unlock()
+			return
+		}
+		// Jobs can be in flight even when Start was never called (manual
+		// run). Drain them under the same stopping state as scheduler Stop.
+		s.state = schedulerStopping
+		s.generation++
+		if s.jobCancel != nil {
+			s.jobCancel()
+		}
+		done := make(chan struct{})
+		s.stopDone = done
+		gen := s.generation
+		if self {
+			s.logger.Warn("cron: Stop called from job; draining asynchronously")
+		}
+		s.lifeMu.Unlock()
+		s.finishStop(nil, done, gen, self)
+		if !self {
+			<-done
+		}
+		return
 	}
-	s.lifeMu.Unlock()
+}
+
+// finishStop waits for the cron scheduler's in-flight jobs and all direct
+// run() jobs to exit, then releases leader leases and marks the scheduler
+// stopped. When invoked from a job goroutine the wait runs asynchronously so
+// Stop can return to the job that must finish for the drain to complete.
+func (s *Scheduler) finishStop(wait context.Context, done chan struct{}, gen uint64, async bool) {
+	finish := func() {
+		if wait != nil {
+			<-wait.Done()
+		}
+		s.waitIdle()
+		s.lifeMu.Lock()
+		if s.state == schedulerStopping && s.stopDone == done && s.generation == gen {
+			s.closeLeases()
+			s.state = schedulerStopped
+			s.stopDone = nil
+			close(done)
+		}
+		s.lifeMu.Unlock()
+	}
+	if async {
+		go finish()
+		return
+	}
+	finish()
 }
 
 func (s *Scheduler) closeLeases() {
@@ -300,15 +433,96 @@ func (s *Scheduler) closeLeases() {
 	}
 }
 
-// acquireLease returns this instance's active leader lease for name, acquiring
-// it when absent/lost. ok is false when another instance owns the lease.
-func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobLease, ok bool, err error) {
+func (s *Scheduler) hasLeases() bool {
 	s.leasesMu.Lock()
-	if existing := s.leases[name]; existing != nil && !existing.lost.Load() && existing.ctx.Err() == nil {
-		s.leasesMu.Unlock()
-		return existing, true, nil
+	defer s.leasesMu.Unlock()
+	return len(s.leases) > 0
+}
+
+func (s *Scheduler) activeCount() int {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return s.activeRuns
+}
+
+func (s *Scheduler) waitIdle() {
+	for {
+		s.activeMu.Lock()
+		if s.activeRuns == 0 {
+			s.activeMu.Unlock()
+			return
+		}
+		ch := s.activeZero
+		s.activeMu.Unlock()
+		if ch != nil {
+			<-ch
+		}
+	}
+}
+
+func currentGoroutineID() uint64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	line := buf[:n]
+	const prefix = "goroutine "
+	if !bytes.HasPrefix(line, []byte(prefix)) {
+		return 0
+	}
+	var id uint64
+	for _, c := range line[len(prefix):] {
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
+}
+
+func (s *Scheduler) enterJobGoroutine(id uint64) {
+	s.jobGoroutinesMu.Lock()
+	s.jobGoroutines[id]++
+	s.jobGoroutinesMu.Unlock()
+}
+
+func (s *Scheduler) leaveJobGoroutine(id uint64) {
+	s.jobGoroutinesMu.Lock()
+	if n := s.jobGoroutines[id]; n <= 1 {
+		delete(s.jobGoroutines, id)
+	} else {
+		s.jobGoroutines[id] = n - 1
+	}
+	s.jobGoroutinesMu.Unlock()
+}
+
+func (s *Scheduler) inJobGoroutine() bool {
+	id := currentGoroutineID()
+	if id == 0 {
+		return false
+	}
+	s.jobGoroutinesMu.Lock()
+	defer s.jobGoroutinesMu.Unlock()
+	return s.jobGoroutines[id] > 0
+}
+
+// acquireLease returns this instance's active leader lease for name, acquiring
+// it when absent/lost. ok is false when another instance owns the lease. Any
+// stale/lost lease entry is shut down (without deleting the key when lost) so
+// its old heartbeat goroutine cannot leak into a new acquisition.
+func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobLease, ok bool, err error) {
+	var stale *jobLease
+	s.leasesMu.Lock()
+	if existing := s.leases[name]; existing != nil {
+		if !existing.lost.Load() && existing.ctx.Err() == nil {
+			s.leasesMu.Unlock()
+			return existing, true, nil
+		}
+		delete(s.leases, name)
+		stale = existing
 	}
 	s.leasesMu.Unlock()
+	if stale != nil {
+		stale.shutdown(s, name)
+	}
 
 	l := lock.New(s.lockCache, lockKeyPrefix+name, s.lockTTL)
 	acquired, err := l.Acquire(base)
@@ -324,17 +538,26 @@ func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobL
 		done:   make(chan struct{}),
 	}
 
+	var stale2 *jobLease
 	s.leasesMu.Lock()
-	if existing := s.leases[name]; existing != nil && !existing.lost.Load() && existing.ctx.Err() == nil {
-		s.leasesMu.Unlock()
-		// Another goroutine won the race inside this process; discard ours.
-		cancel()
-		_, _ = l.Release(context.Background())
-		return existing, true, nil
+	if existing := s.leases[name]; existing != nil {
+		if !existing.lost.Load() && existing.ctx.Err() == nil {
+			s.leasesMu.Unlock()
+			// Another goroutine won the race inside this process; discard ours.
+			cancel()
+			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), s.leaseOpTimeout())
+			_, _ = l.Release(releaseCtx)
+			releaseCancel()
+			return existing, true, nil
+		}
+		stale2 = existing
 	}
 	s.leases[name] = nl
 	s.leasesMu.Unlock()
 	go nl.renew(s, name)
+	if stale2 != nil {
+		stale2.shutdown(s, name)
+	}
 	return nl, true, nil
 }
 
@@ -345,12 +568,23 @@ func (s *Scheduler) beginLocalRun(name string) bool {
 		return false
 	}
 	s.active[name] = true
+	if s.activeRuns == 0 {
+		s.activeZero = make(chan struct{})
+	}
+	s.activeRuns++
 	return true
 }
 
 func (s *Scheduler) endLocalRun(name string) {
 	s.activeMu.Lock()
-	delete(s.active, name)
+	if _, ok := s.active[name]; ok {
+		delete(s.active, name)
+		s.activeRuns--
+		if s.activeRuns == 0 && s.activeZero != nil {
+			close(s.activeZero)
+			s.activeZero = nil
+		}
+	}
 	s.activeMu.Unlock()
 }
 
@@ -358,23 +592,28 @@ func (s *Scheduler) endLocalRun(name string) {
 func (s *Scheduler) Running() bool {
 	s.lifeMu.Lock()
 	defer s.lifeMu.Unlock()
-	return s.running
+	return s.state == schedulerRunning
 }
 
 // run executes one scheduled invocation with lock handling, panic recovery and
 // start/finish timing logs.
 func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptions) {
 	s.lifeMu.Lock()
-	base := s.jobCtx
-	s.lifeMu.Unlock()
-	if base == nil {
-		base = context.Background()
+	if s.state == schedulerStopping {
+		s.lifeMu.Unlock()
+		s.logger.Debug("cron: job skipped, scheduler stopping", zap.String("job", name))
+		return
 	}
-
+	if s.jobCtx == nil || s.jobCtx.Err() != nil {
+		s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
+	}
 	if !s.beginLocalRun(name) {
+		s.lifeMu.Unlock()
 		s.logger.Debug("cron: job skipped, previous run still active", zap.String("job", name))
 		return
 	}
+	base := s.jobCtx
+	s.lifeMu.Unlock()
 	defer s.endLocalRun(name)
 	if s.lockTTL > 0 {
 		lease, ok, err := s.acquireLease(name, base)
@@ -403,6 +642,10 @@ func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptio
 
 	start := time.Now()
 	s.logger.Info("cron: job start", zap.String("job", name))
+	if gid := currentGoroutineID(); gid != 0 {
+		s.enterJobGoroutine(gid)
+		defer s.leaveJobGoroutine(gid)
+	}
 	err := runJob(ctx, job)
 	elapsed := time.Since(start)
 	if err != nil {

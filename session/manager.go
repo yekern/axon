@@ -22,8 +22,18 @@ const (
 	defaultCookiePath = "/"
 
 	sessionLockPrefix = cache.KeyPrefixSessionLock
-	sessionLockTTL    = 30 * time.Second
-	sessionLockWait   = 5 * time.Second
+	// The session lock TTL is renewed by a heartbeat every TTL/3 while the
+	// critical section runs. Acquisition waits at most half the TTL so waiters
+	// are bounded relative to the lease and a stuck contender fails fast.
+	sessionLockTTL         = 6 * time.Second
+	sessionLockWait        = sessionLockTTL / 2
+	sessionLockOpTimeout   = 2 * time.Second
+	sessionLockRetryPeriod = 5 * time.Millisecond
+)
+
+var (
+	errSessionLockTimeout = errors.New("session: lock timeout")
+	errSessionLockLost    = errors.New("session: distributed lock lost")
 )
 
 // Manager creates and persists sessions backed by the framework cache. It is a
@@ -37,6 +47,10 @@ type Manager struct {
 	cookieName string
 	path       string
 	sameSite   nethttp.SameSite
+
+	lockTTL       time.Duration
+	lockWait      time.Duration
+	lockOpTimeout time.Duration
 
 	mu    sync.Mutex
 	locks map[string]*sessionLock
@@ -65,13 +79,16 @@ func New(store cache.CacheInterface, cfg config.SessionConfig) *Manager {
 		path = defaultCookiePath
 	}
 	return &Manager{
-		store:      store,
-		opts:       cfg,
-		ttl:        ttl,
-		cookieName: cookieName,
-		path:       path,
-		sameSite:   parseSameSite(cfg.SameSite),
-		locks:      make(map[string]*sessionLock),
+		store:         store,
+		opts:          cfg,
+		ttl:           ttl,
+		cookieName:    cookieName,
+		path:          path,
+		sameSite:      parseSameSite(cfg.SameSite),
+		lockTTL:       sessionLockTTL,
+		lockWait:      sessionLockWait,
+		lockOpTimeout: sessionLockOpTimeout,
+		locks:         make(map[string]*sessionLock),
 	}
 }
 
@@ -280,52 +297,203 @@ func (m *Manager) delete(id string) error {
 
 // lockSession serializes a session's read-merge-write across goroutines (local
 // lock) and, when the cache supports AtomicLockStore, across instances sharing
-// the backend (SET NX + owner-checked release).
-func (m *Manager) lockSession(id string) (func(), error) {
+// the backend (SET NX + owner-checked renewed lease + owner-checked release).
+// The returned unlock function reports renewal loss and release failures so
+// callers never silently continue after losing the cross-instance lock.
+func (m *Manager) lockSession(id string) (func() error, error) {
 	unlockLocal := m.lockFor(id)
 	unlockDist, err := m.lockDistributed(id)
 	if err != nil {
 		unlockLocal()
 		return nil, err
 	}
-	return func() {
-		unlockDist()
+	return func() error {
+		uerr := unlockDist()
 		unlockLocal()
+		return uerr
 	}, nil
+}
+
+func (m *Manager) effectiveLockTTL() time.Duration {
+	if m != nil && m.lockTTL > 0 {
+		return m.lockTTL
+	}
+	return sessionLockTTL
+}
+
+func (m *Manager) effectiveLockWait() time.Duration {
+	if m != nil && m.lockWait > 0 {
+		return m.lockWait
+	}
+	return sessionLockWait
+}
+
+func (m *Manager) effectiveLockOpTimeout() time.Duration {
+	d := sessionLockOpTimeout
+	if m != nil && m.lockOpTimeout > 0 {
+		d = m.lockOpTimeout
+	}
+	if ttl := m.effectiveLockTTL(); ttl > 0 && d > ttl {
+		d = ttl
+	}
+	return d
+}
+
+func (m *Manager) lockRenewInterval() time.Duration {
+	interval := m.effectiveLockTTL() / 3
+	if interval < time.Millisecond {
+		return time.Millisecond
+	}
+	return interval
+}
+
+// sessionDistLock is one acquired distributed session lock. A heartbeat renews
+// the TTL with bounded backend contexts; renewal returning false or failing
+// for a full TTL marks the lock lost. unlock stops the heartbeat and reports
+// loss or CompareAndDelete failures.
+type sessionDistLock struct {
+	store         cache.AtomicLockStore
+	key           string
+	token         string
+	ttl           time.Duration
+	renewInterval time.Duration
+	opTimeout     time.Duration
+
+	stop     chan struct{}
+	done     chan struct{}
+	stopOnce sync.Once
+
+	mu      sync.Mutex
+	lostErr error
+}
+
+func (l *sessionDistLock) markLost(err error) {
+	if err == nil {
+		err = errSessionLockLost
+	}
+	l.mu.Lock()
+	if l.lostErr == nil {
+		l.lostErr = err
+	}
+	l.mu.Unlock()
+}
+
+func (l *sessionDistLock) lostError() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lostErr
+}
+
+func (l *sessionDistLock) heartbeat() {
+	defer close(l.done)
+	ticker := time.NewTicker(l.renewInterval)
+	defer ticker.Stop()
+	lastRenew := time.Now()
+	for {
+		select {
+		case <-l.stop:
+			return
+		case <-ticker.C:
+			select {
+			case <-l.stop:
+				return
+			default:
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), l.opTimeout)
+			ok, err := l.store.CompareAndRenew(ctx, l.key, l.token, l.ttl)
+			cancel()
+			if err == nil {
+				if ok {
+					lastRenew = time.Now()
+					continue
+				}
+				l.markLost(errSessionLockLost)
+				return
+			}
+			if time.Since(lastRenew) >= l.ttl {
+				l.markLost(fmt.Errorf("%w: renew: %v", errSessionLockLost, err))
+				return
+			}
+		}
+	}
+}
+
+func (l *sessionDistLock) unlock() error {
+	l.stopOnce.Do(func() {
+		close(l.stop)
+		<-l.done
+	})
+	if err := l.lostError(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), l.opTimeout)
+	defer cancel()
+	ok, err := l.store.CompareAndDelete(ctx, l.key, l.token)
+	if err != nil {
+		return fmt.Errorf("session: unlock: %w", err)
+	}
+	if !ok {
+		return errSessionLockLost
+	}
+	return nil
 }
 
 // lockDistributed acquires the cache-backed lock for id when the backend
 // implements AtomicLockStore. Backends without the capability fall back to the
-// local per-session mutex only.
-func (m *Manager) lockDistributed(id string) (func(), error) {
+// local per-session mutex only. Both acquisition and the lease's renew/release
+// calls use bounded contexts.
+func (m *Manager) lockDistributed(id string) (func() error, error) {
+	noop := func() error { return nil }
 	if m == nil || m.store == nil || id == "" {
-		return func() {}, nil
+		return noop, nil
 	}
 	ls, ok := m.store.(cache.AtomicLockStore)
 	if !ok {
-		return func() {}, nil
+		return noop, nil
 	}
 	token, err := crypt.Random(16)
 	if err != nil {
 		return nil, fmt.Errorf("session: lock token: %w", err)
 	}
 	key := sessionLockPrefix + id
-	deadline := time.Now().Add(sessionLockWait)
+	ttl := m.effectiveLockTTL()
+	wait := m.effectiveLockWait()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
 	for {
-		acquired, err := ls.SetNX(context.Background(), key, token, sessionLockTTL)
+		acquired, err := ls.SetNX(ctx, key, token, ttl)
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return nil, errSessionLockTimeout
+			}
 			return nil, fmt.Errorf("session: lock: %w", err)
 		}
 		if acquired {
-			return func() {
-				_, _ = ls.CompareAndDelete(context.Background(), key, token)
-			}, nil
+			break
 		}
-		if time.Now().After(deadline) {
-			return nil, errors.New("session: lock timeout")
+		if ctx.Err() != nil {
+			return nil, errSessionLockTimeout
 		}
-		time.Sleep(5 * time.Millisecond)
+		timer := time.NewTimer(sessionLockRetryPeriod)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, errSessionLockTimeout
+		case <-timer.C:
+		}
 	}
+	l := &sessionDistLock{
+		store:         ls,
+		key:           key,
+		token:         token,
+		ttl:           ttl,
+		renewInterval: m.lockRenewInterval(),
+		opTimeout:     m.effectiveLockOpTimeout(),
+		stop:          make(chan struct{}),
+		done:          make(chan struct{}),
+	}
+	go l.heartbeat()
+	return l.unlock, nil
 }
 
 // lockFor acquires the per-session local mutex and returns its unlock function.
