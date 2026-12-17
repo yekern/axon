@@ -52,25 +52,6 @@ func (m *memoryQueue) deliver(topic string, msg *Message) {
 	}
 }
 
-// cloneMessage copies a Message (and its mutable slices/maps) so concurrent
-// subscribers never share state on retry/attempt increments.
-func cloneMessage(msg *Message) *Message {
-	if msg == nil {
-		return nil
-	}
-	cp := *msg
-	if msg.Body != nil {
-		cp.Body = append([]byte(nil), msg.Body...)
-	}
-	if msg.Headers != nil {
-		cp.Headers = make(map[string]string, len(msg.Headers))
-		for k, v := range msg.Headers {
-			cp.Headers[k] = v
-		}
-	}
-	return &cp
-}
-
 func (m *memoryQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
 	o := resolveConsumeOptions(opts)
 	if o.Concurrency < 1 {

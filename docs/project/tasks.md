@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T116 已完成,T117-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T117 已完成,T118-T122 待实施。
 
 ### 任务分类总览
 
@@ -1373,7 +1373,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`queue/{queue.go,drivers.go,retry.go,redis.go,database.go,sync.go,memory.go,*_test.go}`、`queue/contract/*`、`docs/architecture/queue.md`
 - **依赖**：T108
 - **验收线**：`go test ./queue ./bootstrap -count=1` 与 `-race` 全绿；核心 redis/database/sync 行为、retry/DLQ/延迟/lease/Probe 语义不回归；public facade/alias 编译兼容；核心文件达到门禁。
-- **回归测试**：Redis Streams、database lease/retry/DLQ、sync、message envelope、Publish/Consume options、Ping/Close/context、生产校验、T96 probe；**状态**:未开始
+- **回归测试**:Redis Streams、database lease/retry/DLQ、sync、message envelope、Publish/Consume options、Ping/Close/context、生产校验、T96 probe;**状态**:已实现
 
 ### T118 `queue` 可选外部队列驱动子包化（P3）
 - **来源**：T99 的细粒度 build tag 仍将 RocketMQ/RabbitMQ/NSQ 实现放在 queue 包；T90 真实验收已覆盖本地 broker，但 driver 体量与 SDK 依赖应彻底可选。

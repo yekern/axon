@@ -1,7 +1,7 @@
 # 消息队列（Queue）
 
 > 状态：已确认｜日期：2026-12-16
-> 关联代码：`queue/`
+> 关联代码：`queue/{queue.go,drivers.go,retry.go,compat.go,production.go,redis*.go,database*.go,sync.go,memory.go}`、`queue/contract/*`、`queue/internal/retry/*`、`queue/drivers/*`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
 
@@ -127,3 +127,4 @@ poll_interval = "100ms"
 - T90 真实外部依赖验收：RabbitMQ/NSQ/RocketMQ Docker Compose 实际执行与驱动修复（NSQ 手动 requeue/MaxInFlight、RocketMQ first-offset/早 rebalance/DLQ `_dlq`），S3 兼容存储真实往返验证；Probe fail-closed 与未覆盖范围继续记录
 - T96 外部队列 Probe 收口：RocketMQ 默认 `probe_mode=unverified` fail-closed，显式 opt-in `nameserver` TCP 可达性探测并带诊断；NSQ Probe 覆盖全部配置 nsqd producer 建连/Nop 写入边界；production 警告与文档区分本地实连回归与跨机故障注入未验证
 - T79 统一 Lease/Fencing 原语：database queue 增加 `locked_epoch` 写入/校验 fencing，心跳复用 `lease.Heartbeat`。
+- T117 queue contract 与核心拆分：公共接口/Message/Options/Driver/Deps/Outcome 迁入 `queue/contract` 并通过 alias 保持 `queue.*` 兼容；`Process`/Publish/Consume 选项解析与消息 clone 迁入 `queue/internal/retry`；Redis delay/inflight 与 Database worker/lease 按职责拆文件；公开 Queue/Probe/Retry/DLQ/生产校验与 custom driver 注入不变。
