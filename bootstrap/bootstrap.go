@@ -399,7 +399,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
 		return fmt.Errorf("bootstrap: queue: %w", err)
 	}
-	q, err := queue.New(cfg.Queue, rc, opts.QueueDrivers...)
+	q, err := queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.QueueDrivers...)
 	if err != nil {
 		return fmt.Errorf("bootstrap: queue: %w", err)
 	}

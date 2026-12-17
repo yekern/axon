@@ -8,6 +8,7 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/queue"
 )
 
 func newMigrateCmd(boot func() (*axon.Application, error)) *cobra.Command {
@@ -58,7 +59,17 @@ func runMigrate(app *axon.Application, connection string, rollback bool) error {
 	if rollback {
 		return database.RollbackMigration(db, "./migrations")
 	}
-	return database.RunMigrations(db, "./migrations")
+	if err := database.RunMigrations(db, "./migrations"); err != nil {
+		return err
+	}
+	// Framework-managed schema for the database queue driver (idempotent,
+	// respects queue.database.table). Rollback never drops queue data.
+	if cfg := app.Config(); cfg != nil && cfg.Queue.Driver == "database" {
+		if err := queue.EnsureDatabaseQueueTable(app.DB(), cfg.Queue.Database.Table); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func hasName(names []string, name string) bool {

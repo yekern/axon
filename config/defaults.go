@@ -83,6 +83,8 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("queue.retry_max", 3)
 	v.SetDefault("queue.redis.stream", "events")
 	v.SetDefault("queue.redis.group", "app-consumer")
+	v.SetDefault("queue.database.table", "queue_jobs")
+	v.SetDefault("queue.database.poll_interval", "100ms")
 	v.SetDefault("queue.rocketmq.endpoint", "")
 	v.SetDefault("queue.rocketmq.access_key", "")
 	v.SetDefault("queue.rocketmq.secret_key", "")

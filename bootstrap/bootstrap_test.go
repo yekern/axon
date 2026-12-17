@@ -24,6 +24,7 @@ import (
 	"github.com/yekern/axon/config"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/support"
@@ -527,6 +528,50 @@ func TestBootstrapHTTPClient(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"from":"external"`) || !strings.Contains(w.Body.String(), `"code":0`) {
 		t.Fatalf("GET /ext body = %s", w.Body.String())
 	}
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapDatabaseQueue(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.Queue.Driver = "database"
+			cfg.Queue.Database.PollInterval = 10 * time.Millisecond
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	q := app.Queue()
+	if q == nil {
+		t.Fatal("Queue is nil")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan string, 1)
+	go func() {
+		_ = q.Consume(ctx, "bootstrap.events", "g", func(_ context.Context, m *queue.Message) error {
+			got <- string(m.Body)
+			return nil
+		})
+	}()
+	if err := q.Publish(ctx, "bootstrap.events", &queue.Message{ID: "1", Body: []byte("hello")}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	select {
+	case body := <-got:
+		if body != "hello" {
+			t.Fatalf("body = %q", body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("database queue message not delivered")
+	}
+	cancel()
 	bootstrap.RunCloseHooks()
 }
 

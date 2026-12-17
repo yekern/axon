@@ -1,14 +1,23 @@
 package config
 
+import "time"
+
 // QueueConfig holds the message-queue backend settings.
 type QueueConfig struct {
-	Driver      string           `mapstructure:"driver"` // redis|rocketmq|rabbitmq|nsq
-	Concurrency int              `mapstructure:"concurrency"`
-	RetryMax    int              `mapstructure:"retry_max"`
-	Redis       RedisQueueConfig `mapstructure:"redis"`
-	RocketMQ    RocketMQConfig   `mapstructure:"rocketmq"`
-	RabbitMQ    RabbitMQConfig   `mapstructure:"rabbitmq"`
-	NSQ         NSQConfig        `mapstructure:"nsq"`
+	Driver      string              `mapstructure:"driver"` // redis|database|sync|rocketmq|rabbitmq|nsq
+	Concurrency int                 `mapstructure:"concurrency"`
+	RetryMax    int                 `mapstructure:"retry_max"`
+	Redis       RedisQueueConfig    `mapstructure:"redis"`
+	Database    QueueDatabaseConfig `mapstructure:"database"`
+	RocketMQ    RocketMQConfig      `mapstructure:"rocketmq"`
+	RabbitMQ    RabbitMQConfig      `mapstructure:"rabbitmq"`
+	NSQ         NSQConfig           `mapstructure:"nsq"`
+}
+
+// QueueDatabaseConfig holds the database-backed queue settings.
+type QueueDatabaseConfig struct {
+	Table        string        `mapstructure:"table"`
+	PollInterval time.Duration `mapstructure:"poll_interval"`
 }
 
 // RedisQueueConfig holds the Redis Streams queue settings.

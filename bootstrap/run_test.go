@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/seed"
 )
 
@@ -133,6 +137,49 @@ func TestSeedCmd(t *testing.T) {
 	bootErr := func() (*axon.Application, error) { return nil, errors.New("boot boom") }
 	if err := run(bootErr, "seed"); err == nil || !strings.Contains(err.Error(), "boot boom") {
 		t.Fatalf("boot error = %v", err)
+	}
+}
+
+func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+
+	mgr, err := database.NewManager(config.DatabaseConfig{
+		Default: "main",
+		Connections: map[string]config.DatabaseConnection{
+			"main": {Driver: "sqlite", Database: ":memory:"},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if err := mgr.Validate(context.Background()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	cfg := &config.Config{Queue: config.QueueConfig{
+		Driver:   "database",
+		Database: config.QueueDatabaseConfig{Table: "mig_queue_jobs"},
+	}}
+	app := axon.NewApplication("test", "0.0.0")
+	app.SetConfig(cfg)
+	app.SetDatabase(mgr)
+	if err := runMigrate(app, "", false); err != nil {
+		t.Fatalf("runMigrate: %v", err)
+	}
+	if !app.DB().Migrator().HasTable("mig_queue_jobs") {
+		t.Fatal("runMigrate did not ensure the database queue table")
 	}
 }
 
