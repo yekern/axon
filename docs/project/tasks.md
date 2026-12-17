@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待按优先级实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)与阶段 9 Bootstrap 拆分(T101-T107)已排期,待实施。
 
 ### 任务分类总览
 
@@ -1194,3 +1194,77 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **依赖**：T95
 - **验收线**：`go test ./bootstrap ./crypt -count=1` 与 `go test -race ./bootstrap ./crypt -count=1` 全绿；模拟尾部半行/分段中断可明确恢复或拒绝且不会静默丢失中间记录；rollback 跨批校验和既有测试保持通过。
 - **回归测试**：尾部半行恢复、中间损坏拒绝、分段/重命名失败补偿、重复/乱序/字段不匹配、dry-run/幂等/续跑/生产 guard 不回归；**状态**:未开始
+
+---
+
+## 阶段 9 · Bootstrap 架构拆分规划（T101–T107）
+
+> 设计依据：[docs/architecture/bootstrap.md](../architecture/bootstrap.md)。目标是把当前约 8522 行的 `bootstrap` 包按职责拆为薄公共 facade + 7 个内部包，保留全部公开 API、启动顺序、close hook 所有权、多 Application 语义和 CLI 行为。禁止把能力包合并进 `bootstrap`，禁止内部包反向 import 公共 `bootstrap`，也不引入 DI 容器/隐式反射装配。任务是依赖顺序执行，不要求与阶段 8 的 T96-T100 混合提交。
+
+### 优先级总览
+
+| 任务 | 等级 | 目标包/边界 | 主题 | 依赖 |
+|---|---|---|---|---|
+| T101 | **P2** | `bootstrap/options` + public facade 基线 | Options 类型独立、公共 API 兼容清单、拆分前基线与依赖门禁 | 无 |
+| T102 | **P2** | `bootstrap/internal/runtime` | active app/epoch/boot lock/serving Gin mode/fallback lifecycle 收口 | T101 |
+| T103 | **P2** | `bootstrap/internal/configcheck` + `bootstrap/internal/routerwire` | 配置安全校验、Router/健康/静态/API docs runtime 汇聚 | T102 |
+| T104 | **P2/P3** | `bootstrap/internal/assemble` | 412 行能力装配拆为显式阶段方法，full/minimal 共享关闭契约 | T103 |
+| T105 | **P2/P3** | `bootstrap/internal/bootflow` | 启动 profile 调度、logger/tracing 实例、Providers/Seal/失败回滚编排 | T104 |
+| T106 | **P3** | `bootstrap/internal/cli` + `bootstrap/internal/reencrypt` | CLI 命令层与 720 行 reencrypt 域独立出公共包 | T105 |
+| T107 | **P3** | `bootstrap` facade / tests / docs | 测试分层、facade 薄化、复杂度与依赖门禁、文档收口 | T106 |
+
+### T101 公共 Options 与 bootstrap facade 基线（P2）
+- **来源**：`bootstrap/options.go` 定义 99 行公共入口配置，当前被装配、CLI、bootflow 等所有逻辑共用；拆分前需要锁定外部公共 API 和 Options 类型身份，避免内部包迁移改变调用方编译兼容。
+- **行为**：新增 `bootstrap/options` 包承载 `Options` 定义，公共 `bootstrap.Options` 使用类型别名保持 composite literal/赋值/函数签名兼容；在 `docs/architecture/bootstrap.md` 固化目标 DAG/包职责/复杂度门禁；新增公共 facade 编译基线测试与拆分前 `wc -l`/`go list -deps ./bootstrap`/`go list -deps ./cmd` 度量记录；不改变任何运行时行为。
+- **候选文件**：`bootstrap/options.go`、`bootstrap/options/options.go`、`bootstrap/facade_test.go`、`docs/architecture/bootstrap.md`、`docs/architecture/core-architecture.md`、`docs/README.md`、`scripts/measure-minimal.sh`（或新 `scripts/measure-bootstrap.sh`）
+- **依赖**：无（建议先于阶段 8 任务执行或独立执行）
+- **验收线**：`go test ./bootstrap ./cmd -count=1` 全绿；`clients`仍可写 `bootstrap.Options{...}` 且所有原公开函数签名不变；公共包不再需要 import `bootstrap` 内部实现即可使用 Options 类型；度量基线入文档。
+- **回归测试**：Options 字段/类型别名编译、原有 bootstrap CLI/生成项目编译、拆分前后依赖文件列表对比；**状态**:未开始
+
+### T102 Runtime 生命周期与 serving Gin mode 收口（P2）
+- **来源**：`bootstrap/bootstrap.go` 同时持有 `bootMu`、`globalEpoch`、`globalOwnershipMu`、`activeMu/activeApp`、`servingMu/servingApps`、`fallbackApp` 及 package shims/wrapper，锁和生命周期所有权混在启动主流程中。
+- **行为**：新增 `bootstrap/internal/runtime`，集中管理 boot 串行锁、全局 epoch/ownership、active Application、fallback lifecycle、package shim 目标选择、serving app 与 Gin mode 冲突检测；公共 `bootstrap.OnClose/RegisterProbe/RunCloseHooks/RunProbes` 仅做薄委托；保留 T73/T80/T92 的失败回滚、多 Application 隔离和 `gin mode is process-global` 错误语义；禁止任何包级新全局锁回流 facade。
+- **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/lifecycle.go`、`bootstrap/internal/runtime/{registry.go,serving.go,shims.go,*_test.go}`、`bootstrap/t92_gin_test.go`、`bootstrap/bootstrap_test.go`、`bootstrap/regression_test.go`
+- **依赖**：T101
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/runtime -count=1` 与 `-race` 全绿；失败启动恢复、多应用交替关闭、并发 Bootstrap 串行、Gin serving mode 冲突测试全通过；公共 API 无变化。
+- **回归测试**：activeApp/epoch/fallback 委托、并发 Bootstrap、失败回滚、包级 shim 忽略已关闭 app、双应用 logger/tracing 关闭隔离、Gin mode 冲突；**状态**:未开始
+
+### T103 配置安全校验与 Router wire 边界（P2）
+- **来源**：`bootstrap.go` 混有 `validateConfig`/trusted proxies/`validateRoutes`/`createRouter`/`finalizeRouter`/健康检查/静态文件/API docs runtime；配置安全和 HTTP 装配职责没有独立边界。
+- **行为**：新增 `bootstrap/internal/configcheck`（production/安全/配置段校验、trusted proxies、API docs 配置校验，保留所有错误文本与边界）；新增 `bootstrap/internal/routerwire`（Router 创建、固定中间件顺序、auth/perm 工厂注入、WebSocket/i18n/validator/service injector、health 路由、API docs runtime、route materialize/validate、静态文件 root-safe handler）；装配默认值通过小型显式结构/参数传递，不依赖 `internal/assemble`，不反向 import public bootstrap；保持 Router/middleware 行为完全一致。
+- **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/apidocs.go`、`bootstrap/internal/configcheck/*`、`bootstrap/internal/routerwire/*`、`bootstrap/*_test.go`、`docs/architecture/core-architecture.md`
+- **依赖**：T102
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/configcheck ./bootstrap/internal/routerwire ./router ./middleware -count=1` 与 `-race` 全绿；现有配置错误文本、API docs 生产禁用、静态目录逃逸、路由契约/健康检查测试不回归；Router 不 import 能力装配包。
+- **回归测试**：production 安全校验、API docs 配置/注册、中间件顺序、服务注入器、Raw+Auth 拒绝、路由冲突、/healthz /readyz、静态 root/symlink；**状态**:未开始
+
+### T104 能力装配器阶段化（P2/P3）
+- **来源**：`bootstrap.go:753` 的 `assemble` 约 412 行，连续构造 cipher/cookie/database/redis/cache/auth/filesystem/httpclient/queue/event/i18n/validator/captcha/sms/mail/session/view/cron/websocket/notifier 并穿插 Options 分支、错误返回、close hook 与 tracing/event 绑定，难以局部理解与修改。
+- **行为**：新增 `bootstrap/internal/assemble`；按依赖顺序拆为显式阶段方法（`setupCipherCookie`、`setupDatabaseRedisCache`、`setupAuthFilesystem`、`setupHTTPQueueEvent`、`setupMessaging`、`setupRealtime`），由 `Assembler.Run()` 固定顺序调用；`assembleMinimal` 迁入同包 `minimal.go`；装配结果通过小型 `Result`/`Defaults` 值结构返回给 bootflow/routerwire；保留 Options 注入跳过默认构造、同名组件关闭、queue tracing 时机、close hook LIFO 与所有注释约定；不引入容器或反射。
+- **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/internal/assemble/*`、`bootstrap/options/options.go`、`bootstrap/followup_test.go`、`bootstrap/regression_test.go`、`bootstrap/ondemand_test.go`、`docs/architecture/bootstrap.md`
+- **依赖**：T103
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/assemble -count=1` 与 `-race` 全绿；Options 注入身份、默认构造跳过、close hook 顺序、partial boot 失败清理、queue/event/notifier 绑定测试全部通过；`assemble` 入口不再存在 400 行级单函数。
+- **回归测试**：全核心与非核心 Options 注入、能力构造依赖顺序、失败关闭清理、minimal profile、queue tracing/event dispatcher/notifier dedup、on-demand 关闭能力；**状态**:未开始
+
+### T105 Bootflow 启动编排与公共 facade 薄化（P2/P3）
+- **来源**：`bootstrapWithProfile` 约 293 行，混有配置加载/Configure、logger/tracing instance 安装、runtime activate/serving、assemble、Providers、Seal、失败回滚与 tracing/logger ownership；拆分内部边界后仍需一个清晰编排器承载完整启动事务。
+- **行为**：新增 `bootstrap/internal/bootflow` 负责 profile 调度（full/minimal）、配置加载与 ConfigSections、Application 作用域与环境、logger/tracing per-App 实例安装与关闭回滚、runtime activate/restore、调用 assemble/routerwire、Providers/Seal/路由 materialize、失败路径按全局 epoch 恢复；公共 `bootstrap.Bootstrap`（及 minimal profile 入口）只做薄 facade 委托；删除旧 `bootstrapWithProfile` 巨函数，不改变启动步骤编号/顺序和错误语义。
+- **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/internal/bootflow/{flow.go,config_load.go,logger_trace.go,providers.go,*_test.go}`、`bootstrap/t92_test.go`、`bootstrap/bootstrap_test.go`、`docs/architecture/bootstrap.md`
+- **依赖**：T104
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/bootflow -count=1` 与 `-race` 全绿；失败启动全局快照恢复、多 Application logger/tracing 隔离、tracing 实例关闭、SealCore/Providers/Seal 边界、完整与 minimal profile 行为不回归；`bootstrap.go` 不再包含装配/路由器/校验大段实现。
+- **回归测试**：配置失败/Configure 失败/Provider 失败回滚、双应用 timezone/cipher/database/logger/tracing/cron 隔离、Gin mode serving 冲突、minimal CLI 命令；**状态**:未开始
+
+### T106 CLI 命令层与 reencrypt 独立域拆分（P3）
+- **来源**：`run.go/serve.go/migrate.go/seed.go/keygen.go/routes.go/apidocs.go` 与启动 facade 混在同一包；`reencrypt.go` 720 行（Cobra + 批量事务 + JSONL 备份 + rollback）属于独立加密迁移工具，直接放大 bootstrap 包。
+- **行为**：新增 `bootstrap/internal/cli`，全部内建命令、lazy boot、afterLoad、teardown wrapping、serve 优雅关闭通过显式 `cli.Params`/boot 回调注入，`internal/cli` 不 import public `bootstrap` 或 `internal/bootflow`；新增 `bootstrap/internal/reencrypt`，迁移全部 reencrypt command/engine/journal/rollback 与测试，保留 T95 的 pre-commit fsync、截断补偿、rollback 校验、production `--force` 与 `--dry-run`；公共 `bootstrap.Run/NewRootCommand` 保持原签名委托 CLI；删除旧 `reencrypt.go`。
+- **候选文件**：`bootstrap/run.go`、`bootstrap/serve.go`、`bootstrap/migrate.go`、`bootstrap/seed.go`、`bootstrap/keygen.go`、`bootstrap/routes.go`、`bootstrap/apidocs.go`、`bootstrap/reencrypt.go`、`bootstrap/internal/cli/*`、`bootstrap/internal/reencrypt/*`、`bootstrap/run_test.go`、`bootstrap/reencrypt_test.go`、`docs/architecture/core-architecture.md`
+- **依赖**：T105
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/cli ./bootstrap/internal/reencrypt ./cmd -count=1` 与 `-race` 全绿；`bootstrap.Run/NewRootCommand`/所有内建 CLI 参数、lazy boot、业务命令 teardown、migrate/seed production guard、reencrypt 全部行为不回归；`bootstrap` 包不再包含批量事务/rollback/rollback journal 实现。
+- **回归测试**：CLI 命令注册/参数/lazy boot/teardown、migrate/seed/keygen/routes/docs、serve lifecycle/SIGTERM、reencrypt 幂等/rollback/备份失败/生产 guard、生成项目 CLI 编译；**状态**:未开始
+
+### T107 测试分层、依赖门禁与文档收口（P3）
+- **来源**：`bootstrap_test.go` 1763 行、`followup_test.go` 641 行、`run_test.go` 631 行、`reencrypt_test.go` 620 行按历史任务堆积；拆分内部包后若不做测试分层与依赖门禁，后续仍可能重新膨胀或形成反向 import。
+- **行为**：按包/职责拆分测试（facade 契约、runtime 生命周期、configcheck、routerwire、assemble、bootflow、cli、reencrypt），保留所有行为断言与 mocks；删除迁移后遗留的重复 helper/死代码；增加依赖图自动化断言：所有 `bootstrap/internal/*` 禁止 import public `bootstrap`，`bootstrap` facade 不承载装配/CLI/校验实现，`bootstrap` 单文件/单函数规模达到文档门禁；更新 `docs/architecture/bootstrap.md`、`core-architecture.md`、`framework-overview.md` 的目录/度量/完成状态；`scripts/measure-bootstrap.sh`（或专门脚本）记录拆分前后行数、包依赖、二进制变化。
+- **候选文件**：`bootstrap/**/*_test.go`（拆分后各包测试）、`bootstrap/**/deps_test.go`、`docs/architecture/bootstrap.md`、`docs/architecture/core-architecture.md`、`docs/architecture/framework-overview.md`、`scripts/measure-bootstrap.sh`、`docs/project/tasks.md`、`docs/README.md`
+- **依赖**：T106
+- **验收线**：`go test ./... -count=1`、`go test -race ./... -count=1`、`go vet ./...` 全绿；`go build ./...` 与 `go build -tags axon_core ./...` 通过；`go test ./bootstrap/...` 全绿；内部包反向 import 检查通过；默认/最小生成项目 `go mod tidy && go build ./... && go test ./...` 通过；拆分行数/依赖度量记录入文档，无公共 API 破坏。
+- **回归测试**：公共 facade 编译与行为契约、各内部包单元测试、依赖 DAG 断言、生成项目默认/最小构建、全量 race、CLI/reencrypt 行为回归；**状态**:未开始

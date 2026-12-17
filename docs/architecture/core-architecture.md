@@ -4,6 +4,7 @@
 > 关联代码：`app.go`、`support/`、`bootstrap/`、`router/`、`http/`、`cmd/`
 > 契约：[framework-overview.md](framework-overview.md) §6
 > 取代：无｜被取代：无
+> 拆分实施：见 [bootstrap.md](bootstrap.md)（T101–T107 目标内部包边界与迁移门禁）
 
 框架的贯穿性骨架：包分层、组合根、扁平装配、生命周期、Context/路由封装、统一响应与 CLI。鉴权见 [auth.md](auth.md)，全局中间件见 [middleware.md](middleware.md)。
 
