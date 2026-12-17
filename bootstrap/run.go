@@ -53,6 +53,7 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 		newMigrateRollbackCmd(boot),
 		newRoutesCmd(boot),
 		newKeygenCmd(),
+		newSeedCmd(boot),
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).

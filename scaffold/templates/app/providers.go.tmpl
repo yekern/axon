@@ -1,6 +1,11 @@
 package app
 
-import "github.com/yekern/axon"
+import (
+	_ "{{.Module}}/database/factories"
+	_ "{{.Module}}/database/seeders"
+
+	"github.com/yekern/axon"
+)
 
 // Providers lists the business providers that run after the framework built-ins
 // are assembled (core-architecture §3). Add your assembly funcs here.

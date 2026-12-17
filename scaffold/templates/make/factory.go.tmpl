@@ -1,6 +1,19 @@
 package factories
 
-// {{.TypeName}}Factory 定义 {{.TypeName}} 模型的工厂。
-// TODO(T28): 用 factory.Define 定义 + gofakeit 填充字段。
-func {{.TypeName}}Factory() {
+import (
+	"github.com/brianvoe/gofakeit/v7"
+
+	"github.com/yekern/axon/factory"
+)
+
+// {{.TypeName}}Factory registers the "{{.FileName}}" factory definition.
+// Replace map[string]any with your model type (e.g. internal/models.{{.TypeName}})
+// and the placeholder fields with the real ones.
+func init() {
+	factory.Define("{{.FileName}}", func(f *gofakeit.Faker) map[string]any {
+		return map[string]any{
+			"name":  f.Name(),
+			"email": f.Email(),
+		}
+	})
 }

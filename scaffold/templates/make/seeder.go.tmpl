@@ -1,10 +1,19 @@
 package seeders
 
-// {{.TypeName}}Seeder 是 {{.TypeName}} 的数据填充器。
-// TODO(T28): 实现 Seeder 接口。
+import (
+	"context"
+
+	"github.com/yekern/axon/seed"
+)
+
+// {{.TypeName}}Seeder seeds {{.FileName}} data.
 type {{.TypeName}}Seeder struct{}
 
-// Run 执行填充。
-func (s *{{.TypeName}}Seeder) Run() error {
+// Run implements seed.Seeder.
+func (s *{{.TypeName}}Seeder) Run(ctx context.Context) error {
 	return nil
+}
+
+func init() {
+	seed.Register("{{.FileName}}", &{{.TypeName}}Seeder{})
 }

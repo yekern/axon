@@ -27,6 +27,7 @@ func TestGenerate(t *testing.T) {
 		"app/providers.go", "app/routes.go", "app/middleware.go", "app/configure.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models",
+		"database/factories/factories.go", "database/seeders/seeders.go",
 		"migrations", "views",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
@@ -49,6 +50,16 @@ func TestGenerate(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(dir, "main.go"))
 	if !strings.Contains(string(b), `"example.com/demo/app"`) {
 		t.Errorf("main.go missing module import: %s", b)
+	}
+	// app/providers.go links factories/seeders so their init() registrations run.
+	b, _ = os.ReadFile(filepath.Join(dir, "app/providers.go"))
+	for _, want := range []string{
+		`_ "example.com/demo/database/factories"`,
+		`_ "example.com/demo/database/seeders"`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("app/providers.go missing %q:\n%s", want, b)
+		}
 	}
 
 	// secrets live in the gitignored .env, not the tracked config.toml

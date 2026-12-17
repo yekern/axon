@@ -69,8 +69,42 @@ func TestMakeFactory(t *testing.T) {
 	if err := Make(dir, "factory", "User", ""); err != nil {
 		t.Fatalf("Make factory: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "database/factories/user.go")); err != nil {
+	b, err := os.ReadFile(filepath.Join(dir, "database/factories/user.go"))
+	if err != nil {
 		t.Fatalf("factory file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package factories",
+		"factory.Define(\"user\"",
+		"*gofakeit.Faker",
+		"f.Name()",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("user.go missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestMakeSeeder(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "seeder", "User", ""); err != nil {
+		t.Fatalf("Make seeder: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "database/seeders/user.go"))
+	if err != nil {
+		t.Fatalf("seeder file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package seeders",
+		"type UserSeeder struct{}",
+		"func (s *UserSeeder) Run(ctx context.Context) error",
+		"seed.Register(\"user\", &UserSeeder{})",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("user.go missing %q:\n%s", want, got)
+		}
 	}
 }
 

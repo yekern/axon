@@ -2,9 +2,22 @@ package bootstrap
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/seed"
 )
+
+type testSeedFunc func(context.Context) error
+
+func (f testSeedFunc) Run(ctx context.Context) error { return f(ctx) }
 
 func TestGenerateKeys(t *testing.T) {
 	appKey, err := generateAppKey()
@@ -32,10 +45,94 @@ func TestNewRootCommandSubcommands(t *testing.T) {
 	for _, c := range root.Commands() {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"serve", "migrate", "migrate:rollback", "routes:list", "key:generate"} {
+	for _, want := range []string{"serve", "migrate", "migrate:rollback", "routes:list", "key:generate", "seed"} {
 		if !names[want] {
 			t.Fatalf("missing subcommand %q", want)
 		}
+	}
+}
+
+func TestSeedCmd(t *testing.T) {
+	const name = "users"
+	var runs atomic.Int32
+	seed.Register(name, testSeedFunc(func(context.Context) error {
+		runs.Add(1)
+		return nil
+	}))
+	localBoot := func() (*axon.Application, error) {
+		return axon.NewApplication("test", "0.0.0"), nil
+	}
+	prodBoot := func() (*axon.Application, error) {
+		app := axon.NewApplication("test", "0.0.0")
+		app.SetEnv("production")
+		return app, nil
+	}
+	run := func(boot func() (*axon.Application, error), args ...string) error {
+		root := &cobra.Command{Use: "axon", SilenceUsage: true, SilenceErrors: true}
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.AddCommand(newSeedCmd(boot))
+		root.SetArgs(args)
+		return root.Execute()
+	}
+
+	// Local --only runs the selected seeder through cobra flag parsing.
+	if err := run(localBoot, "seed", "--only", name); err != nil {
+		t.Fatalf("seed --only: %v", err)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("runs = %d, want 1", runs.Load())
+	}
+
+	// Production requires --force.
+	if err := run(prodBoot, "seed", "--only", name); err == nil ||
+		!strings.Contains(err.Error(), "production") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("production seed error = %v", err)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("production guard still ran seeder: %d", runs.Load())
+	}
+	if err := run(prodBoot, "seed", "--only", name, "--force"); err != nil {
+		t.Fatalf("production seed --force: %v", err)
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("runs after --force = %d, want 2", runs.Load())
+	}
+
+	// Explicit blank --only must not fall back to a full run.
+	if err := run(localBoot, "seed", "--only", ""); err == nil || !strings.Contains(err.Error(), "non-empty") {
+		t.Fatalf("blank --only error = %v", err)
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("blank --only ran seeder: %d", runs.Load())
+	}
+
+	// --help and invalid flags must not boot the app.
+	booted := false
+	spyBoot := func() (*axon.Application, error) {
+		booted = true
+		return localBoot()
+	}
+	if err := run(spyBoot, "seed", "--help"); err != nil {
+		t.Fatalf("seed --help: %v", err)
+	}
+	if booted {
+		t.Fatal("seed --help should not boot")
+	}
+	if err := run(spyBoot, "seed", "--bogus"); err == nil {
+		t.Fatal("invalid flag should error")
+	}
+	if booted {
+		t.Fatal("invalid flag should not boot")
+	}
+
+	// Unknown --only and boot errors propagate.
+	if err := run(localBoot, "seed", "--only", "nope"); err == nil || !strings.Contains(err.Error(), "unknown seeder") {
+		t.Fatalf("unknown only error = %v", err)
+	}
+	bootErr := func() (*axon.Application, error) { return nil, errors.New("boot boom") }
+	if err := run(bootErr, "seed"); err == nil || !strings.Contains(err.Error(), "boot boom") {
+		t.Fatalf("boot error = %v", err)
 	}
 }
 
