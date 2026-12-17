@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T138 已排期,待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123 已完成,T124-T138 待实施。
 
 ### 任务分类总览
 
@@ -1452,7 +1452,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`auth/jwt.go`、`auth/auth_test.go`、`auth/regression_test.go`、新增 `auth/refresh_lock_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
 - **依赖**：T69、T70、T79
 - **验收线**：`go test ./auth ./cache -count=1` 与 `-race` 全绿；慢/失联 `AtomicLockStore` 下并发 Refresh + RevokeAll 不产生激活 refresh token；持有 refresh lock 时 `cache.Clear` 保留 lock；公开 API 编译与现有 refresh/reuse 测试不回归。
-- **回归测试**：并发 Sign/Refresh/RevokeAll、慢 cache/lock 超时、renew 失权、`cache.Clear` 保留 refresh lock、现有 token 轮换/重放/错误文本。**状态**:未开始
+- **回归测试**：并发 Sign/Refresh/RevokeAll、慢 cache/lock 超时、renew 失权、`cache.Clear` 保留 refresh lock、现有 token 轮换/重放/错误文本。**状态**:已实现
 
 ### T124 `websocket` Redis bus 订阅失败与断线重连可靠性（必须修复 · P1）
 - **来源**：第二轮审查 C-01；第一轮 P1-04。

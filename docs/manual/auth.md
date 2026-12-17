@@ -165,4 +165,5 @@ curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me  # 200,�
 - `custom guard` 的权限缓存与 Identity.Guard 绑定,不同账号体系相同 UserID 不会串权限。
 - 修改密钥会使旧 access token 失效;轮换密钥时旧 refresh token 也需重新登录。
 - refresh token 是一族一轮换的 single-use token;重放已消费的旧 refresh 会撤销该族全部 refresh(含最新一代),请确保客户端串行刷新并持久化最新 token。
+- refresh 并发锁使用统一的 `lease` + `Heartbeat`（默认 10s TTL，失权取消当前临界区 context）；锁 key 位于 `axon:refresh:` 命名空间，`cache.Clear` 会保留在途锁。
 - `Revoke`/`RevokeAll` 只撤销 refresh family;已签发 access token 仍在 `exp` 前有效,生产环境请将 `ttl` 设为可接受的短窗口。

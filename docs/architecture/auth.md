@@ -78,7 +78,7 @@ var ErrAuthorizerUnavailable = errors.New("auth: permission check unavailable")
 - **provider 超时边界**：默认单次 provider 调用 2s，可通过 `(*RBACAuthorizer).SetProviderTimeout(d)` 配置（非正值恢复默认）；同时尊重调用方 ctx 的更短 deadline/取消。即使 provider 忽略 ctx 阻塞，超时 goroutine 边界仍返回不可用。
 - **多租户范围**：`Authorizer.Check`/`CheckContext` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
 - **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误；`BumpVersion()`/`InvalidateAll()` 提供全量失效（后者递增 version 并删除 `perm:` 前缀，删除错误上抛）。
-- **refresh 并发**：`Sign`、`Refresh`（消费旧 token + 同族签发）与 `RevokeAll`（`Revoke` 同样加锁）按用户串行化（`AtomicLockStore` 跨实例锁，缺失时进程内锁），避免强制下线/登出与刷新竞争留下有效 refresh token 或产生跨实例复用窗口。
+- **refresh 并发**：`Sign`、`Refresh`（消费旧 token + 同族签发）与 `RevokeAll`（`Revoke` 同样加锁）按用户串行化；内置 `AtomicLockStore` 使用统一 `lease.Lease` + `Heartbeat`（锁 key `axon:refresh:lock:<guard>:<encoded-user>`，位于 `cache.KeyPrefixRefresh` 保留命名空间，`cache.Clear` 不会删除在途锁），acquire/renew/release 均有界，失权会取消当前临界区 context 并返回失权错误；缺失 `AtomicLockStore` 时回退进程内互斥锁。避免强制下线/登出与刷新竞争留下有效 refresh token 或产生跨实例复用窗口。
 - **单请求去重**：`Check` 结果经 `Context.HasScope/AddScope`（[core-architecture.md](core-architecture.md) §4.1）缓存，同一请求重复校验直接命中（由 `middleware.Require` 维护）。
 
 ## 6. 鉴权 / 权限中间件

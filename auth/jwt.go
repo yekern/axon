@@ -15,6 +15,7 @@ import (
 
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/lease"
 	"github.com/yekern/axon/support"
 )
 
@@ -29,6 +30,18 @@ const (
 // can delete every family for a user and reuse detection can delete one family.
 const refreshKeyPrefix = cache.KeyPrefixRefresh
 
+// refreshLockKeyPrefix is inside KeyPrefixRefresh so cache.Clear preserves
+// in-flight auth serialization locks along with refresh-token state.
+const refreshLockKeyPrefix = refreshKeyPrefix + "lock:"
+
+const (
+	defaultRefreshLockTTL        = 10 * time.Second
+	defaultRefreshLockWait       = 5 * time.Second
+	defaultRefreshLockOpTimeout  = 5 * time.Second
+	defaultRefreshCacheOpTimeout = 5 * time.Second
+	refreshLockRetryPeriod       = 5 * time.Millisecond
+)
+
 // JWTManager signs and validates HS-family JWTs (algorithm whitelist) and
 // manages refresh tokens in the shared cache (auth.md §3–4).
 type JWTManager struct {
@@ -40,6 +53,11 @@ type JWTManager struct {
 	ttl        time.Duration
 	refreshTTL time.Duration
 	cache      cache.CacheInterface
+
+	refreshLockTTL        time.Duration
+	refreshLockWait       time.Duration
+	refreshLockOpTimeout  time.Duration
+	refreshCacheOpTimeout time.Duration
 }
 
 // SetCache replaces the refresh-token/revocation cache backend. Bootstrap calls
@@ -101,6 +119,11 @@ func NewJWTManager(guard string, cfg config.JWTGuardConfig, c cache.CacheInterfa
 		ttl:        ttl,
 		refreshTTL: refreshTTL,
 		cache:      c,
+
+		refreshLockTTL:        defaultRefreshLockTTL,
+		refreshLockWait:       defaultRefreshLockWait,
+		refreshLockOpTimeout:  defaultRefreshLockOpTimeout,
+		refreshCacheOpTimeout: defaultRefreshCacheOpTimeout,
 	}, nil
 }
 
@@ -145,9 +168,9 @@ func (m *JWTManager) Sign(identity *support.Identity) (access, refresh string, e
 	if identity == nil || identity.UserID == "" {
 		return "", "", errors.New("auth: identity with a UserID is required")
 	}
-	err = m.withUserLock(identity.UserID, func() error {
+	err = m.withUserLock(identity.UserID, func(ctx context.Context) error {
 		var serr error
-		access, refresh, serr = m.issuePairLocked(identity, "")
+		access, refresh, serr = m.issuePairLocked(ctx, identity, "")
 		return serr
 	})
 	if err != nil {
@@ -160,7 +183,7 @@ func (m *JWTManager) Sign(identity *support.Identity) (access, refresh string, e
 // token under the given family. An empty family starts a new login family;
 // Refresh passes the consumed token's family so rotation stays in that family.
 // Callers must hold withUserLock for identity.UserID (except internal use).
-func (m *JWTManager) issuePairLocked(identity *support.Identity, familyID string) (access, refresh string, err error) {
+func (m *JWTManager) issuePairLocked(ctx context.Context, identity *support.Identity, familyID string) (access, refresh string, err error) {
 	if identity == nil || identity.UserID == "" {
 		return "", "", errors.New("auth: identity with a UserID is required")
 	}
@@ -177,7 +200,9 @@ func (m *JWTManager) issuePairLocked(identity *support.Identity, familyID string
 	if err != nil {
 		return "", "", err
 	}
-	if err := m.cache.Set(context.Background(), m.refreshKey(identity.UserID, familyID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
+	setCtx, cancel := m.cacheContext(ctx)
+	defer cancel()
+	if err := m.cache.Set(setCtx, m.refreshKey(identity.UserID, familyID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
 		return "", "", fmt.Errorf("auth: store refresh: %w", err)
 	}
 	return access, refresh, nil
@@ -253,13 +278,12 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 		return "", "", err
 	}
 	family := c.Family
-	err = m.withUserLock(c.Subject, func() error {
-		ctx := context.Background()
+	err = m.withUserLock(c.Subject, func(ctx context.Context) error {
 		if family == "" {
 			// Backward compatibility for a refresh token minted before families:
 			// consume the legacy key and start a new family for its successor.
 			legacyKey := refreshKeyPrefix + m.guard + ":" + encodeComponent(c.Subject) + ":" + c.ID
-			ok, cerr := m.consumeRefresh(ctx, legacyKey)
+			ok, cerr := m.consumeRefreshBounded(ctx, legacyKey)
 			if cerr != nil {
 				// Cache backend failure: do not mistake it for a revoked token.
 				return cerr
@@ -268,10 +292,10 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 				return errors.New("auth: refresh token revoked or expired")
 			}
 			var serr error
-			access, newRefresh, serr = m.issuePairLocked(c.identity(m.guard), "")
+			access, newRefresh, serr = m.issuePairLocked(ctx, c.identity(m.guard), "")
 			return serr
 		}
-		ok, cerr := m.consumeRefresh(ctx, m.refreshKey(c.Subject, family, c.ID))
+		ok, cerr := m.consumeRefreshBounded(ctx, m.refreshKey(c.Subject, family, c.ID))
 		if cerr != nil {
 			// Cache backend failure: do NOT treat it as a real miss and do not
 			// revoke the family on a transient outage.
@@ -280,13 +304,13 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 		if !ok {
 			// True cache miss: the token was already consumed/revoked, so this
 			// is replay; revoke the whole family.
-			if derr := m.cache.DeleteByPrefix(ctx, m.refreshFamilyPrefix(c.Subject, family)); derr != nil {
+			if derr := m.deletePrefixBounded(ctx, m.refreshFamilyPrefix(c.Subject, family)); derr != nil {
 				return fmt.Errorf("auth: refresh token reuse detected (family revoke failed: %w)", derr)
 			}
 			return errors.New("auth: refresh token reuse or revocation detected")
 		}
 		var serr error
-		access, newRefresh, serr = m.issuePairLocked(c.identity(m.guard), family)
+		access, newRefresh, serr = m.issuePairLocked(ctx, c.identity(m.guard), family)
 		return serr
 	})
 	if err != nil {
@@ -320,12 +344,11 @@ func (m *JWTManager) Revoke(refreshToken string) error {
 	if err != nil {
 		return err
 	}
-	return m.withUserLock(c.Subject, func() error {
-		ctx := context.Background()
+	return m.withUserLock(c.Subject, func(ctx context.Context) error {
 		if c.Family == "" {
-			return m.cache.Delete(ctx, refreshKeyPrefix+m.guard+":"+encodeComponent(c.Subject)+":"+c.ID)
+			return m.deleteKeyBounded(ctx, refreshKeyPrefix+m.guard+":"+encodeComponent(c.Subject)+":"+c.ID)
 		}
-		return m.cache.DeleteByPrefix(ctx, m.refreshFamilyPrefix(c.Subject, c.Family))
+		return m.deletePrefixBounded(ctx, m.refreshFamilyPrefix(c.Subject, c.Family))
 	})
 }
 
@@ -333,8 +356,8 @@ func (m *JWTManager) Revoke(refreshToken string) error {
 // (force logout). The guard name in the prefix keeps guards isolated. It shares
 // the per-user serialization lock with Sign and Refresh.
 func (m *JWTManager) RevokeAll(userID string) error {
-	return m.withUserLock(userID, func() error {
-		return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
+	return m.withUserLock(userID, func(ctx context.Context) error {
+		return m.deletePrefixBounded(ctx, refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
 	})
 }
 
@@ -343,33 +366,115 @@ func (m *JWTManager) RevokeAll(userID string) error {
 var refreshLocalMu sync.Mutex
 
 // withUserLock serializes Sign, refresh rotation and force-revocation for one
-// user. Built-in cache backends implement AtomicLockStore, extending the
-// exclusion across app instances.
-func (m *JWTManager) withUserLock(userID string, fn func() error) error {
+// user. Built-in cache backends implement AtomicLockStore; the cross-instance
+// lock uses the unified lease primitive so long critical sections renew their
+// lease and observe ownership loss instead of relying on a fixed TTL.
+func (m *JWTManager) withUserLock(userID string, fn func(context.Context) error) error {
 	ls, ok := m.cache.(cache.AtomicLockStore)
 	if !ok {
 		refreshLocalMu.Lock()
 		defer refreshLocalMu.Unlock()
-		return fn()
+		return fn(context.Background())
 	}
-	key := "axon:refresh-lock:" + m.guard + ":" + encodeComponent(userID)
-	token := uuid.NewString()
-	ctx := context.Background()
-	deadline := time.Now().Add(5 * time.Second)
+	key := refreshLockKeyPrefix + m.guard + ":" + encodeComponent(userID)
+	leaseTTL := positiveDuration(m.refreshLockTTL, defaultRefreshLockTTL)
+	opTimeout := positiveDuration(m.refreshLockOpTimeout, defaultRefreshLockOpTimeout)
+	l := lease.New(ls, key, leaseTTL, lease.WithOpTimeout(opTimeout))
+
+	acquireCtx, cancelAcquire := context.WithTimeout(context.Background(), positiveDuration(m.refreshLockWait, defaultRefreshLockWait))
+	defer cancelAcquire()
 	for {
-		acquired, err := ls.SetNX(ctx, key, token, 10*time.Second)
+		acquired, err := l.Acquire(acquireCtx)
 		if err != nil {
+			if acquireCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return errors.New("auth: refresh lock timeout")
+			}
 			return fmt.Errorf("auth: refresh lock unavailable: %w", err)
 		}
 		if acquired {
-			defer func() { _, _ = ls.CompareAndDelete(context.WithoutCancel(ctx), key, token) }()
-			return fn()
+			break
 		}
-		if time.Now().After(deadline) {
+		if acquireCtx.Err() != nil {
 			return errors.New("auth: refresh lock timeout")
 		}
-		time.Sleep(5 * time.Millisecond)
+		timer := time.NewTimer(refreshLockRetryPeriod)
+		select {
+		case <-acquireCtx.Done():
+			timer.Stop()
+			return errors.New("auth: refresh lock timeout")
+		case <-timer.C:
+		}
 	}
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	hb := l.StartHeartbeat(context.Background(), lease.HeartbeatHooks{
+		OnLost: func(error) { cancelRun() },
+	})
+	fnErr := fn(runCtx)
+	cancelRun()
+	hb.Stop()
+	if lostErr := hb.Err(); lostErr != nil || l.Lost() {
+		if lostErr == nil {
+			lostErr = lease.ErrLost
+		}
+		lostErr = fmt.Errorf("auth: refresh lock lost: %w", lostErr)
+		if fnErr == nil {
+			return lostErr
+		}
+		if errors.Is(fnErr, lease.ErrLost) {
+			return fnErr
+		}
+		return errors.Join(lostErr, fnErr)
+	}
+	relCtx, relCancel := context.WithTimeout(context.Background(), opTimeout)
+	released, relErr := l.Release(relCtx)
+	relCancel()
+	if relErr != nil {
+		if fnErr != nil {
+			return fnErr
+		}
+		return fmt.Errorf("auth: refresh lock release: %w", relErr)
+	}
+	if !released {
+		lostErr := fmt.Errorf("auth: refresh lock lost: %w", lease.ErrLost)
+		if fnErr == nil {
+			return lostErr
+		}
+		return errors.Join(lostErr, fnErr)
+	}
+	return fnErr
+}
+
+func positiveDuration(v, fallback time.Duration) time.Duration {
+	if v > 0 {
+		return v
+	}
+	return fallback
+}
+
+func (m *JWTManager) cacheContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, positiveDuration(m.refreshCacheOpTimeout, defaultRefreshCacheOpTimeout))
+}
+
+func (m *JWTManager) consumeRefreshBounded(ctx context.Context, key string) (bool, error) {
+	opCtx, cancel := m.cacheContext(ctx)
+	defer cancel()
+	return m.consumeRefresh(opCtx, key)
+}
+
+func (m *JWTManager) deletePrefixBounded(ctx context.Context, prefix string) error {
+	opCtx, cancel := m.cacheContext(ctx)
+	defer cancel()
+	return m.cache.DeleteByPrefix(opCtx, prefix)
+}
+
+func (m *JWTManager) deleteKeyBounded(ctx context.Context, key string) error {
+	opCtx, cancel := m.cacheContext(ctx)
+	defer cancel()
+	return m.cache.Delete(opCtx, key)
 }
 
 // refreshFamilyPrefix namespaces one refresh-token family by guard + user +
