@@ -196,6 +196,42 @@ func TestOwnerGuard(t *testing.T) {
 	}
 }
 
+func TestAcquireReuseAfterExpiryRotatesOwnership(t *testing.T) {
+	ctx := context.Background()
+	c, mr := newRedisCache(t)
+	l := lock.New(c, "reuse-key", 200*time.Millisecond)
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("Acquire = %v, %v", ok, err)
+	}
+	mr.FastForward(250 * time.Millisecond)
+	// Expired remotely while this instance still tracks an active acquisition:
+	// a same-instance re-Acquire must not silently take over with the old token.
+	if ok, err := l.Acquire(ctx); err != nil || ok {
+		t.Fatalf("re-Acquire while locally held = %v, %v; want false", ok, err)
+	}
+	other := lock.New(c, "reuse-key", time.Second)
+	if ok, err := other.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("other Acquire = %v, %v", ok, err)
+	}
+	// Releasing the stale acquisition fails and ends local ownership without
+	// touching the new holder's token.
+	if ok, err := l.Release(ctx); err != nil || ok {
+		t.Fatalf("stale Release = %v, %v; want false", ok, err)
+	}
+	if ok, err := other.Renew(ctx); err != nil || !ok {
+		t.Fatalf("new holder Renew = %v, %v", ok, err)
+	}
+	_, _ = other.Release(ctx)
+	// After Release ended the stale acquisition, the same instance can acquire
+	// with a freshly generated owner token.
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("Acquire after release = %v, %v", ok, err)
+	}
+	if ok, err := l.Release(ctx); err != nil || !ok {
+		t.Fatalf("Release = %v, %v", ok, err)
+	}
+}
+
 func TestDo(t *testing.T) {
 	ctx := context.Background()
 	c := newMemoryCache(t)

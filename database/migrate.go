@@ -273,6 +273,18 @@ func (m Migrator) Fresh(ctx context.Context) (int, error) {
 	if err := m.validateDir(); err != nil {
 		return 0, err
 	}
+	// Preflight the complete migration set BEFORE dropping any tables: an
+	// empty/duplicate/invalid migrations directory must never wipe a database.
+	provider, err := m.provider(ctx)
+	if errors.Is(err, errNoMigrations) {
+		return 0, errors.New("database: fresh: no migration files; refusing to drop tables")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if _, err := provider.Status(ctx); err != nil {
+		return 0, fmt.Errorf("database: fresh preflight: %w", err)
+	}
 	if err := dropAllTables(ctx, m.DB); err != nil {
 		return 0, fmt.Errorf("database: fresh: %w", err)
 	}

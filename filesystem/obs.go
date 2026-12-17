@@ -34,7 +34,9 @@ func newOBS(d config.StorageDisk) (Storage, error) {
 	}
 	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(d.Endpoint), "https://"), "http://"), "/")
 	client, err := obs.New(d.AccessKey, d.SecretKey, "https://"+host,
-		obs.WithHttpClient(newCloudHTTPClient()),
+		// Let the SDK construct its client so redirect signing/CheckRedirect
+		// semantics stay intact while reusing the framework's bounded transport.
+		obs.WithHttpTransport(newCloudTransport()),
 		obs.WithConnectTimeout(10),
 		obs.WithHeaderTimeout(30),
 		obs.WithSocketTimeout(30),

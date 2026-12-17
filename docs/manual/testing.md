@@ -13,7 +13,7 @@
 
 `testutil.NewApp(t, opts...)` 构造轻量 HTTP harness(不运行完整 bootstrap/providers):
 
-- 选项:`WithConfig(cfg)`(router base URL、max body、注入 `"config"` KV)、`WithMiddleware(mws...)`、`WithAuthFactory(authFactory, permFactory...)`(覆盖鉴权/权限工厂,默认允许已注入 identity 的请求通过权限检查)。
+- 选项:`WithConfig(cfg)`(router base URL、max body、注入 `support.ConfigKey`(`"axon:config"`) KV)、`WithMiddleware(mws...)`、`WithAuthFactory(authFactory, permFactory...)`(覆盖鉴权/权限工厂,默认允许已注入 identity 的请求通过权限检查)。
 - 请求级:`WithAuth(id)` 注入 `*support.Identity` 绕过 JWT、`WithHeader(k,v)`、`WithJSON(body)`。
 - `app.Router` 可直接注册路由。
 

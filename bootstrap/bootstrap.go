@@ -252,7 +252,9 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	}
 	if defaults.notifier != nil && app.Notifier() == defaults.notifier {
 		defaults.notifier.Rebind(app.Mailer(), app.SMS(), app.WebSocket(), app.Queue())
-		defaults.notifier.SetDedupStore(app.Cache(), 0)
+		if !defaults.notifier.DedupConfigured() {
+			defaults.notifier.SetDedupStore(app.Cache(), 0)
+		}
 	}
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
@@ -676,7 +678,6 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// notification orchestrator (mail/sms/websocket + queue for async; cache
 	// backing per-channel delivery dedup is rebound after providers).
 	defaultNotifier := notification.New(app.Mailer(), app.SMS(), wsMgr, app.Queue())
-	defaultNotifier.SetDedupStore(app.Cache(), 0)
 	app.SetNotifier(defaultNotifier)
 	if defaults != nil {
 		defaults.notifier = defaultNotifier
@@ -738,14 +739,14 @@ func finalizeRouter(app *axon.Application) error {
 	// Per-request service injection (core-architecture §4.1): bootstrap provides
 	// the injector that stores resolved singletons into the request KV.
 	r.SetServices(func(c *router.Context) {
-		c.Set("db", app.DB())
-		c.Set("cache", app.Cache())
-		c.Set("redis", app.Redis())
-		c.Set("logger", app.Logger())
-		c.Set("config", app.Config())
-		c.Set(string(support.AuthorizerKey), app.Authorizer())
-		c.Set(string(support.CookieKey), app.Cookie())
-		c.Set("view", app.View())
+		c.Set(support.DBKey, app.DB())
+		c.Set(support.CacheKey, app.Cache())
+		c.Set(support.RedisKey, app.Redis())
+		c.Set(support.LoggerKey, app.Logger())
+		c.Set(support.ConfigKey, app.Config())
+		c.Set(support.AuthorizerKey, app.Authorizer())
+		c.Set(support.CookieKey, app.Cookie())
+		c.Set(support.ViewKey, app.View())
 	})
 
 	registerHealthRoutes(r)

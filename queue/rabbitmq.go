@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -136,15 +137,24 @@ func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 	}
 
 	if o.Delay > 0 {
-		// Per-message TTL + DLX: a per-topic delay queue dead-letters to the
-		// live queue. Using the message Expiration avoids conflicting queue
-		// declarations when callers use different delays on the same topic.
+		// Queue-level TTL per distinct delay bucket avoids RabbitMQ head-of-line
+		// blocking when messages with different delays share a topic: buckets
+		// are all at the head with the same TTL and expire independently.
 		dlx := q.dlxName(topic)
 		if err := ch.ExchangeDeclare(dlx, "direct", true, false, false, false, nil); err != nil {
 			return err
 		}
-		delayQ := topic + ".delay"
+		ms := o.Delay.Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		const maxTTLms = int64(1<<31 - 1)
+		if ms > maxTTLms {
+			return fmt.Errorf("queue: rabbitmq delay %s exceeds max supported %dms", o.Delay, maxTTLms)
+		}
+		delayQ := fmt.Sprintf("%s.delay.%d", topic, ms)
 		if _, err := ch.QueueDeclare(delayQ, true, false, false, false, amqp.Table{
+			"x-message-ttl":             int32(ms),
 			"x-dead-letter-exchange":    dlx,
 			"x-dead-letter-routing-key": topic,
 		}); err != nil {
@@ -156,11 +166,7 @@ func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 				return err
 			}
 		}
-		ms := o.Delay.Milliseconds()
-		if ms < 1 {
-			ms = 1
-		}
-		return q.publish(ctx, ch, q.exchange, delayQ, msg, strconv.FormatInt(ms, 10))
+		return q.publish(ctx, ch, q.exchange, delayQ, msg, "")
 	}
 
 	routingKey := o.RoutingKey
@@ -171,6 +177,11 @@ func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 }
 
 func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handler Handler, opts ...ConsumeOption) error {
+	o := resolveConsumeOptions(opts)
+	conc := o.Concurrency
+	if conc < 1 {
+		conc = 1
+	}
 	ch, err := q.conn.Channel()
 	if err != nil {
 		return fmt.Errorf("queue: rabbitmq channel: %w", err)
@@ -180,48 +191,71 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 	if err := q.declareTopology(ch, topic); err != nil {
 		return err
 	}
-
+	if err := ch.Qos(conc, 0, false); err != nil {
+		return fmt.Errorf("queue: rabbitmq qos: %w", err)
+	}
 	msgs, err := ch.Consume(topic, group, false, false, false, false, nil)
 	if err != nil {
 		return fmt.Errorf("queue: rabbitmq consume: %w", err)
 	}
 
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case d, ok := <-msgs:
-			if !ok {
-				return errors.New("queue: rabbitmq delivery channel closed")
-			}
-			msg := &Message{
-				ID:        d.MessageId,
-				Body:      d.Body,
-				Headers:   stringTable(d.Headers),
-				Timestamp: d.Timestamp,
-				Attempts:  intTable(d.Headers, "x-attempts"),
-			}
-			outcome, _ := Process(ctx, msg, handler, q.retryMax)
-			switch outcome {
-			case Ack:
-				_ = d.Ack(false)
-			case Retry:
-				msg.Attempts++
-				if err := q.publish(ctx, ch, q.exchange, topic, msg, ""); err != nil {
-					// Requeue the original when the retry copy cannot be written.
-					_ = d.Nack(false, true)
-					continue
-				}
-				_ = d.Ack(false)
-			case DeadLetter:
-				if err := q.publish(ctx, ch, q.exchange, topic+".dlq", msg, ""); err != nil {
-					_ = d.Nack(false, true)
-					continue
-				}
-				_ = d.Ack(false)
-			}
-		}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var errOnce sync.Once
+	var workerErr error
+	fail := func(err error) {
+		errOnce.Do(func() { workerErr = err })
+		cancel()
 	}
+	for i := 0; i < conc; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case d, ok := <-msgs:
+					if !ok {
+						fail(errors.New("queue: rabbitmq delivery channel closed"))
+						return
+					}
+					msg := &Message{
+						ID:        d.MessageId,
+						Body:      d.Body,
+						Headers:   stringTable(d.Headers),
+						Timestamp: d.Timestamp,
+						Attempts:  intTable(d.Headers, "x-attempts"),
+					}
+					outcome, _ := Process(runCtx, msg, handler, q.retryMax)
+					switch outcome {
+					case Ack:
+						_ = d.Ack(false)
+					case Retry:
+						msg.Attempts++
+						if err := q.publish(runCtx, ch, q.exchange, topic, msg, ""); err != nil {
+							// Requeue the original when the retry copy cannot be written.
+							_ = d.Nack(false, true)
+							continue
+						}
+						_ = d.Ack(false)
+					case DeadLetter:
+						if err := q.publish(runCtx, ch, q.exchange, topic+".dlq", msg, ""); err != nil {
+							_ = d.Nack(false, true)
+							continue
+						}
+						_ = d.Ack(false)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if workerErr != nil {
+		return workerErr
+	}
+	return ctx.Err()
 }
 
 func (q *rabbitMQQueue) Close() error { return q.conn.Close() }

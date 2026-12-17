@@ -4,6 +4,7 @@ package websocket
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -28,9 +29,10 @@ type Manager struct {
 	instanceID     string
 	allowedOrigins []string
 
-	mu    sync.RWMutex
-	conns map[*Connection]struct{}
-	rooms map[string]map[*Connection]struct{}
+	mu     sync.RWMutex
+	closed bool
+	conns  map[*Connection]struct{}
+	rooms  map[string]map[*Connection]struct{}
 
 	closeOnce sync.Once
 }
@@ -94,6 +96,12 @@ func (m *Manager) checkOrigin(r *http.Request) bool {
 // Upgrade upgrades the HTTP request to a WebSocket connection and registers
 // it. The caller runs Run to start the pumps.
 func (m *Manager) Upgrade(w http.ResponseWriter, r *http.Request, id *support.Identity) (*Connection, error) {
+	m.mu.RLock()
+	closed := m.closed
+	m.mu.RUnlock()
+	if closed {
+		return nil, errors.New("websocket: manager closed")
+	}
 	var responseHeader http.Header
 	if proto := m.selectAuthSubprotocol(r); proto != "" {
 		responseHeader = http.Header{"Sec-Websocket-Protocol": []string{proto}}
@@ -103,7 +111,10 @@ func (m *Manager) Upgrade(w http.ResponseWriter, r *http.Request, id *support.Id
 		return nil, err
 	}
 	c := newConnection(wsConn, m, id)
-	m.register(c)
+	if !m.register(c) {
+		c.close()
+		return nil, errors.New("websocket: manager closed")
+	}
 	return c, nil
 }
 
@@ -190,10 +201,14 @@ func (m *Manager) SendToUser(userID string, data []byte) {
 	m.deliver(Message{User: userID, Data: data})
 }
 
-func (m *Manager) register(c *Connection) {
+func (m *Manager) register(c *Connection) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
 	m.conns[c] = struct{}{}
-	m.mu.Unlock()
+	return true
 }
 
 func (m *Manager) unregister(c *Connection) {
@@ -267,12 +282,13 @@ func (m *Manager) ConnCount() int {
 // Close disconnects every connection and closes the bus (graceful shutdown).
 func (m *Manager) Close() {
 	m.closeOnce.Do(func() {
-		m.mu.RLock()
+		m.mu.Lock()
+		m.closed = true
 		conns := make([]*Connection, 0, len(m.conns))
 		for c := range m.conns {
 			conns = append(conns, c)
 		}
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		for _, c := range conns {
 			c.close()
 		}

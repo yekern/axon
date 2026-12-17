@@ -173,6 +173,9 @@ func validateAPIDocsConfig(cfg *config.Config) error {
 		if jsURL == "" {
 			return errors.New("api_docs.scalar_js_url is required when api_docs.ui=scalar")
 		}
+		if strings.HasPrefix(jsURL, "//") || strings.Contains(jsURL, "\\") {
+			return fmt.Errorf("api_docs.scalar_js_url %q must be a site-local path or http(s) URL", jsURL)
+		}
 		if !strings.HasPrefix(jsURL, "/") && !strings.HasPrefix(jsURL, "https://") && !strings.HasPrefix(jsURL, "http://") {
 			return fmt.Errorf("api_docs.scalar_js_url %q must be a path or http(s) URL", jsURL)
 		}

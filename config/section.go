@@ -43,6 +43,7 @@ type Section[T any] struct {
 	defaults    T
 	validator   func(T) error
 	description string
+	needsClone  bool
 }
 
 // SectionSpec is implemented by *Section[T]. Applications typically collect
@@ -59,8 +60,9 @@ type SectionSpec interface {
 // (validated during Load). Defaults must be a struct value.
 func NewSection[T any](name string, defaults T) *Section[T] {
 	return &Section[T]{
-		name:     strings.ToLower(strings.TrimSpace(name)),
-		defaults: defaults,
+		name:       strings.ToLower(strings.TrimSpace(name)),
+		defaults:   defaults,
+		needsClone: typeNeedsClone(reflect.TypeOf((*T)(nil)).Elem()),
 	}
 }
 
@@ -94,11 +96,14 @@ func (s *Section[T]) Name() string {
 // SectionName implements SectionSpec.
 func (s *Section[T]) SectionName() string { return s.Name() }
 
-// Defaults returns the Go-level default value for the section.
+// Defaults returns a copy of the Go-level default value for the section.
 func (s *Section[T]) Defaults() T {
 	if s == nil {
 		var zero T
 		return zero
+	}
+	if s.needsClone {
+		return cloneValue(s.defaults).(T)
 	}
 	return s.defaults
 }
@@ -133,15 +138,42 @@ func (s *Section[T]) Get(cfg *Config) (T, error) {
 	if !ok {
 		return zero, fmt.Errorf("config: section %q has unexpected type %T (want %T)", s.name, raw, zero)
 	}
+	if s.needsClone {
+		return cloneValue(v).(T), nil
+	}
 	return v, nil
+}
+
+// ensureLoaded verifies this handle targets a section loaded on cfg with the
+// same concrete type, preventing a mismatched Section[T] handle from being
+// used to Set/Temp/Reset/Watch another section with the same name.
+func (s *Section[T]) ensureLoaded(cfg *Config) error {
+	var zero T
+	if s == nil || cfg == nil {
+		return fmt.Errorf("config: nil section or config")
+	}
+	raw, _, ok, err := cfg.lookupSection(s.name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("config: section %q is not registered on this config", s.name)
+	}
+	if _, ok := raw.(T); !ok {
+		return fmt.Errorf("config: section %q has unexpected type %T (want %T)", s.name, raw, zero)
+	}
+	return nil
 }
 
 // Set installs a persistent runtime override for the section. The value must
 // pass the section validator. Reset clears runtime overrides and returns to
 // the merged config/default value.
 func (s *Section[T]) Set(cfg *Config, value T) error {
-	if s == nil || cfg == nil {
-		return fmt.Errorf("config: nil section or config")
+	if err := s.ensureLoaded(cfg); err != nil {
+		return err
+	}
+	if s.needsClone {
+		value = cloneValue(value).(T)
 	}
 	if err := validateSectionValue(s, value); err != nil {
 		return err
@@ -152,11 +184,14 @@ func (s *Section[T]) Set(cfg *Config, value T) error {
 // SetTemp installs a temporary runtime override that expires after ttl and
 // falls back to the persistent runtime override or merged config value.
 func (s *Section[T]) SetTemp(cfg *Config, value T, ttl time.Duration) error {
-	if s == nil || cfg == nil {
-		return fmt.Errorf("config: nil section or config")
+	if err := s.ensureLoaded(cfg); err != nil {
+		return err
 	}
 	if ttl <= 0 {
 		return fmt.Errorf("config: section %q ttl must be positive", s.name)
+	}
+	if s.needsClone {
+		value = cloneValue(value).(T)
 	}
 	if err := validateSectionValue(s, value); err != nil {
 		return err
@@ -166,8 +201,8 @@ func (s *Section[T]) SetTemp(cfg *Config, value T, ttl time.Duration) error {
 
 // Reset removes both persistent and temporary runtime overrides for the section.
 func (s *Section[T]) Reset(cfg *Config) error {
-	if s == nil || cfg == nil {
-		return fmt.Errorf("config: nil section or config")
+	if err := s.ensureLoaded(cfg); err != nil {
+		return err
 	}
 	return cfg.resetSection(s.name)
 }
@@ -179,9 +214,16 @@ func (s *Section[T]) Watch(cfg *Config, fn func(SectionChange[T])) (func(), erro
 	if s == nil || cfg == nil || fn == nil {
 		return nil, fmt.Errorf("config: nil section, config or watcher")
 	}
+	if err := s.ensureLoaded(cfg); err != nil {
+		return nil, err
+	}
 	return cfg.watchSection(s.name, func(ch sectionChange) {
 		oldVal, _ := ch.old.(T)
 		newVal, _ := ch.new.(T)
+		if s.needsClone {
+			oldVal = cloneValue(oldVal).(T)
+			newVal = cloneValue(newVal).(T)
+		}
 		fn(SectionChange[T]{
 			Section:      s.name,
 			Old:          oldVal,
@@ -212,9 +254,13 @@ func (s *Section[T]) decodeSection(raw map[string]any) (any, error) {
 	}
 	var out T
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		Result:           &out,
-		TagName:          "mapstructure",
-		DecodeHook:       mapstructure.ComposeDecodeHookFunc(mapstructure.StringToTimeDurationHookFunc(), mapstructure.StringToSliceHookFunc(",")),
+		Result:  &out,
+		TagName: "mapstructure",
+		DecodeHook: mapstructure.ComposeDecodeHookFunc(
+			mapstructure.StringToTimeDurationHookFunc(),
+			mapstructure.StringToSliceHookFunc(","),
+			mapstructure.TextUnmarshallerHookFunc(),
+		),
 		WeaklyTypedInput: true,
 		ErrorUnused:      true,
 		Squash:           true,

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yekern/axon/config"
 )
@@ -117,10 +118,10 @@ func TestKodo(t *testing.T) {
 	if got := k.URL(context.Background(), "k.txt"); got != "" {
 		t.Fatalf("kodo URL without domain = %q, want empty", got)
 	}
-	if _, err := k.SignedURL(context.Background(), "k.txt", 60); err == nil {
+	if _, err := k.SignedURL(context.Background(), "k.txt", 60*time.Second); err == nil {
 		t.Fatal("kodo SignedURL without domain succeeded, want error")
 	}
-	if _, err := k.UploadURL(context.Background(), "k.txt", 60); !errors.Is(err, ErrUnsupported) {
+	if _, err := k.UploadURL(context.Background(), "k.txt", 60*time.Second); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("kodo UploadURL err = %v, want ErrUnsupported", err)
 	}
 	// missing bucket is a config error
@@ -132,7 +133,7 @@ func TestKodo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newKodo with domain: %v", err)
 	}
-	signed, err := kd.SignedURL(context.Background(), "a b.txt", 60)
+	signed, err := kd.SignedURL(context.Background(), "a b.txt", 60*time.Second)
 	if err != nil || !strings.HasPrefix(signed, "https://cdn.example.com/") || !strings.Contains(signed, "a%20b.txt") {
 		t.Fatalf("kodo signed URL = %q, %v", signed, err)
 	}

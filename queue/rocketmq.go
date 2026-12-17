@@ -23,15 +23,24 @@ type rocketMQQueue struct {
 	endpoint      string
 	producerGroup string
 	consumerGroup string
+	accessKey     string
+	secretKey     string
 	retryMax      int
 }
 
 func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
-	p, err := rocketmq.NewProducer(
+	producerOpts := []producer.Option{
 		producer.WithNameServer(primitive.NamesrvAddr{cfg.RocketMQ.Endpoint}),
 		producer.WithGroupName(cfg.RocketMQ.ProducerGroup),
 		producer.WithRetry(cfg.RetryMax),
-	)
+	}
+	if cfg.RocketMQ.AccessKey != "" || cfg.RocketMQ.SecretKey != "" {
+		producerOpts = append(producerOpts, producer.WithCredentials(primitive.Credentials{
+			AccessKey: cfg.RocketMQ.AccessKey,
+			SecretKey: cfg.RocketMQ.SecretKey,
+		}))
+	}
+	p, err := rocketmq.NewProducer(producerOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("queue: rocketmq producer: %w", err)
 	}
@@ -43,6 +52,8 @@ func newRocketMQ(cfg config.QueueConfig) (*rocketMQQueue, error) {
 		endpoint:      cfg.RocketMQ.Endpoint,
 		producerGroup: cfg.RocketMQ.ProducerGroup,
 		consumerGroup: cfg.RocketMQ.ConsumerGroup,
+		accessKey:     cfg.RocketMQ.AccessKey,
+		secretKey:     cfg.RocketMQ.SecretKey,
 		retryMax:      cfg.RetryMax,
 	}, nil
 }
@@ -69,6 +80,9 @@ func (q *rocketMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 		pm = pm.WithTag(o.Tag)
 	}
 	if o.Delay > 0 {
+		if o.Delay > rocketMQDelayLevels[len(rocketMQDelayLevels)-1] {
+			return fmt.Errorf("%w: rocketmq delay %s exceeds maximum %s", ErrUnsupported, o.Delay, rocketMQDelayLevels[len(rocketMQDelayLevels)-1])
+		}
 		pm = pm.WithDelayTimeLevel(rocketMQDelayLevel(o.Delay))
 	}
 	if msg.ID != "" {
@@ -85,11 +99,27 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 	if group == "" {
 		group = q.consumerGroup
 	}
-	c, err := rocketmq.NewPushConsumer(
+	o := resolveConsumeOptions(opts)
+	if o.Concurrency < 1 {
+		o.Concurrency = 1
+	}
+	maxReconsume := q.retryMax
+	if maxReconsume < 0 {
+		maxReconsume = 0
+	}
+	consumerOpts := []consumer.Option{
 		consumer.WithGroupName(group),
 		consumer.WithNameServer(primitive.NamesrvAddr{q.endpoint}),
-		consumer.WithMaxReconsumeTimes(int32(q.retryMax)),
-	)
+		consumer.WithMaxReconsumeTimes(int32(maxReconsume)),
+		consumer.WithConsumeGoroutineNums(o.Concurrency),
+	}
+	if q.accessKey != "" || q.secretKey != "" {
+		consumerOpts = append(consumerOpts, consumer.WithCredentials(primitive.Credentials{
+			AccessKey: q.accessKey,
+			SecretKey: q.secretKey,
+		}))
+	}
+	c, err := rocketmq.NewPushConsumer(consumerOpts...)
 	if err != nil {
 		return fmt.Errorf("queue: rocketmq consumer: %w", err)
 	}

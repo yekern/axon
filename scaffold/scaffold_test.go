@@ -291,4 +291,9 @@ func TestGenerate(t *testing.T) {
 			t.Errorf(".env missing %q:\n%s", want, env)
 		}
 	}
+	if info, err := os.Stat(filepath.Join(dir, ".env")); err != nil {
+		t.Fatalf("stat .env: %v", err)
+	} else if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf(".env permissions = %o, want 600", perm)
+	}
 }

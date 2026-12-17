@@ -64,7 +64,8 @@ err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
 ```
 
 - `Consume` 阻塞直到 `ctx` 取消;应在信号优雅退出上下文(生成项目 `worker` 命令已处理)。
-- 每次投递尝试次数:redis 使用 XAUTOCLAIM 回收 pending,rabbitmq 使用 TTL 延迟队列+DLX,NSQ/RocketMQ 使用 broker 重投。
+- 每次投递尝试次数:各驱动统一由 `queue.Process` 按 `retry_max` 控制并在耗尽后写 `<topic>.dlq`(`retry_max <= 0` 表示首次失败即死信,不会无限重试);redis 消息自带框架 `Attempts` 计数并用 XAUTOCLAIM 回收失联 pending(本进程处理中的消息有心跳续期/跳过,超长 handler 不会被同进程消费者抢占),rabbitmq 用队列级 TTL 延迟桶 + DLX(不同延迟不互相阻塞),NSQ/RocketMQ 使用 broker 重投计数。
+- 并发:`WithConcurrency(n)` 对 redis/database/memory/rabbitmq/nsq/rocketmq 均生效(NSQ 设置 MaxInFlight,RabbitMQ 设置 Qos 并起 n 个 worker,RocketMQ 设置消费 goroutine 数)。
 - Redis 延迟消息由 ZSET(唯一 token)+payload HASH 存储,发布与到期迁移用 Lua 脚本原子完成,不会因相同载荷合并或迁移中断丢失。
 - 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
 
@@ -104,7 +105,7 @@ go run . worker
 ```
 
 - 生成项目:`internal/jobs/{registry,demo}.go`、`app/console/worker.go`、`examples/queue_event.go`。
-- 框架测试:`go test ./queue` 覆盖驱动重试/死信/延迟/并发/毒消息。
+- 框架测试:`go test ./queue` 覆盖 redis/database/sync/memory mock 的重试、死信、延迟、并发与毒消息,以及流程策略/边界;真实 broker/云 SDK 路径仅做构造与选项单测,生产前按所选 broker 做集成验证。
 
 ## 6. 注意
 

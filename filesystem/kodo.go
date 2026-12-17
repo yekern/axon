@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/qiniu/go-sdk/v7/auth"
+	qiniuclient "github.com/qiniu/go-sdk/v7/client"
 	"github.com/qiniu/go-sdk/v7/storage"
 
 	"github.com/yekern/axon/config"
@@ -39,11 +40,13 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 	mac := auth.New(d.AccessKey, d.SecretKey)
 	cfg := storage.NewConfig()
 	cfg.UseHTTPS = true // Kodo is HTTPS-only; use_ssl is ignored (storage.md §3)
+	httpClient := newCloudHTTPClient()
+	clt := &qiniuclient.Client{Client: httpClient}
 	return &kodoStorage{
 		mac:      mac,
-		manager:  storage.NewBucketManager(mac, cfg),
-		uploader: storage.NewFormUploader(cfg),
-		client:   newCloudHTTPClient(),
+		manager:  storage.NewBucketManagerEx(mac, cfg, clt),
+		uploader: storage.NewFormUploaderEx(cfg, clt),
+		client:   httpClient,
 		bucket:   d.Bucket,
 		domain:   normalizeDomain(d.Domain),
 	}, nil

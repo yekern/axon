@@ -44,7 +44,7 @@ func (c *Context) FailWithData(err *http.Error, data any) {
 	resp := http.ErrorEnvelope(err, c.RequestID(), data)
 	// Localize via MsgID; on a missing translation key c.T returns the key
 	// itself, so fall back to Error.Message (core §5).
-	if err.MsgID != "" && c.router.i18n != nil {
+	if err.MsgID != "" && c.router != nil && c.router.i18n != nil {
 		if msg := c.T(err.MsgID); msg != err.MsgID {
 			resp.Message = msg
 		}

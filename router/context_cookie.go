@@ -9,7 +9,7 @@ import (
 // nil when no cookie manager is installed. Pass c.Context when calling manager
 // methods: c.Cookies().Set(c.Context, "name", "value", cookie.WithMaxAge(60)).
 func (c *Context) Cookies() *cookie.Manager {
-	v, ok := c.Get(string(support.CookieKey))
+	v, ok := c.Get(support.CookieKey)
 	if !ok {
 		return nil
 	}

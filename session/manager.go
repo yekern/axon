@@ -219,8 +219,16 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error {
 	if gc == nil {
 		return nil
 	}
-	if s.isDestroyed() || s.isInvalid() {
+	if s.isDestroyed() {
+		// Explicit Destroy by this request: clear the browser cookie.
 		m.clearCookie(gc)
+		return nil
+	}
+	if s.isInvalid() {
+		// The loaded session vanished because another request rotated or
+		// destroyed it. Never emit a deletion cookie here: that would clobber
+		// the newer cookie written by the concurrent request.
+		m.removeCookieHeader(gc)
 		return nil
 	}
 	m.writeCookie(gc, s.ID())

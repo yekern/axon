@@ -2,6 +2,7 @@ package event
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"sync"
@@ -128,6 +129,12 @@ func (d *Dispatcher) Emit(ctx context.Context, e Event) error {
 // ids are preserved) because the caller's request context is canceled as soon
 // as the handler returns, before the worker necessarily runs the job.
 func (d *Dispatcher) EmitAsync(ctx context.Context, e Event) {
+	if e == nil {
+		if d.onError != nil {
+			d.onError(errors.New("event: nil event"))
+		}
+		return
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	} else {

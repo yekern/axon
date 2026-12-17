@@ -99,10 +99,10 @@ go mod tidy
 
 生成结果包括：
 
-- `main.go`：`bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure})`
+- `main.go`：`bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure, ConfigSections: appconfig.Sections()})`
 - `.env` 与 `.env.example`：`axon new` 自动生成随机 `AXON_APP_KEY` 和 `AXON_JWT_GUARDS_DEFAULT_SECRET`；`.env` 已 gitignore
 - `config.toml`：完整注释版配置（默认值可运行）
-- `app/`（ServiceProvider/路由/命令/中间件/代码级配置）、`internal/`（handler/service/model/repository/事件/任务等）、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`
+- `config/`（`config.go` 注册表 + `payment.go` 示例类型化配置段）、`app/`（ServiceProvider/路由/命令/中间件/代码级配置）、`internal/`（handler/service/model/repository/事件/任务等）、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`
 - `README.md`：生成项目自己的命令与 `axon make` 速查
 
 查看生成内容：

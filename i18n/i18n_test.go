@@ -53,6 +53,14 @@ func TestPlural(t *testing.T) {
 	if got := m.T(ctx, "cats", "Count", 1); got != "1 cat" {
 		t.Fatalf("plural(one) = %q", got)
 	}
+	for _, n := range []any{int32(1), uint(1), uint64(1), float64(1), "1"} {
+		if got := m.T(ctx, "cats", "Count", n); got != "1 cat" {
+			t.Fatalf("plural(%T=%v) = %q, want 1 cat", n, n, got)
+		}
+	}
+	if got := m.T(ctx, "cats", "Count", float64(3)); got != "3 cats" {
+		t.Fatalf("plural(float64 3) = %q", got)
+	}
 }
 
 func TestTemplateDataStringMap(t *testing.T) {

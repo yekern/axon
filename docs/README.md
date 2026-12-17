@@ -28,6 +28,7 @@
 - [reviews/2026-12-17-cursor-pagination/report.md](reviews/2026-12-17-cursor-pagination/report.md) — 完善分页(offset 加固 + 游标/keyset 分页)快照（2026-12-17，只读）
 - [reviews/2026-12-17-api-docs-scalar/report.md](reviews/2026-12-17-api-docs-scalar/report.md) — API 文档(OpenAPI 3 + Scalar UI)实现快照（2026-12-17，只读）
 - [reviews/2026-12-17-merged-config/report.md](reviews/2026-12-17-merged-config/report.md) — 类型化配置段与多文件合并重构快照（2026-12-17，只读）
+- [reviews/2026-12-17-feature-slice-review/report.md](reviews/2026-12-17-feature-slice-review/report.md) — 按功能切片审查与整体链路审查快照（2026-12-17，只读）
 
 ## 能力设计（architecture/）
 

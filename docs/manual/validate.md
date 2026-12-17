@@ -17,12 +17,12 @@ dir = "./locales"
 ```
 
 - validator 由 bootstrap 创建并注入 `Context`(带字段级翻译器);`app.Validator()` 可获取手动使用。
-- 错误消息键约定:`validation.required`、`validation.min`、`validation.max`、`validation.email` 等;在 `locales/<lang>.toml` 中维护。生成项目已带 `required`/`min` 示例。
+- 错误消息键约定:`validation.required`、`validation.min`、`validation.max`、`validation.email` 等;在 `locales/<lang>.toml` 中维护。生成项目已带 `required`/`min`/`max`/`email` 示例。
 
 ## 2. 请求绑定 + 校验(推荐)
 
 ```go
-// internal/requests/echo.go
+// internal/requests/echo.go(示例;生成模板当前只含 Message,Email 为可选扩展)
 type EchoRequest struct {
     Message string `json:"message" form:"message" validate:"required,min=1,max=200"`
     Email   string `json:"email" form:"email" validate:"omitempty,email"`
@@ -36,7 +36,7 @@ func (r *EchoRequest) Bind(c *router.Context) bool {
 func (h *Handler) Echo(c *router.Context) {
     var in requests.EchoRequest
     if !in.Bind(c) {
-        return // BindAndValidate 已写入 422/400 统一错误信封
+        return // BindAndValidate 已写入 422/413 统一错误信封
     }
     c.Success(map[string]any{"echo": in.Message})
 }
@@ -45,7 +45,7 @@ func (h *Handler) Echo(c *router.Context) {
 行为:
 
 - `c.BindAndValidate(obj)`:
-  - `ShouldBind` 失败(JSON 格式/类型错误/body 超限)→ 超限返回 413 `ErrPayloadTooLarge`,其他返回 400 `ErrBadRequest`;
+  - `ShouldBind` 失败(JSON 格式/类型错误/body 超限)→ 超限返回 413 `ErrPayloadTooLarge`,其他返回 422 `ErrBadRequest`(框架 `ErrBadRequest` 统一映射 422);
   - 字段校验失败 → 422 统一错误信封 `code=10001`,`data` 为 `字段名 -> 本地化消息`(按当前 `c.Lang()` 翻译);
   - 成功返回 `true`。
 - 生成:`axon make request CreateUser --fields "email:string name:string"` -> `internal/requests/create_user.go`(自动 `validate:"required"`,支持 `time.Time` 自动补 import)。
@@ -54,9 +54,9 @@ func (h *Handler) Echo(c *router.Context) {
 
 ```go
 v := app.Validator()
-errs := v.Struct(in) // map[string]string(字段名 -> 翻译后消息);空表示通过
+errs := v.Struct(in) // []validate.FieldError;len==0 表示通过
 if len(errs) > 0 {
-    c.FailWithData(http.ErrBadRequest, errs)
+    c.FailWithData(http.ErrBadRequest, v.Translate(errs, c.Lang())) // 字段名 -> 本地化消息,HTTP 422
     return
 }
 ```

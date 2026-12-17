@@ -63,7 +63,7 @@ func TestContextView(t *testing.T) {
 	r := newTestRouter(t)
 	r.SetI18n(trans)
 	r.SetServices(func(ctx *Context) {
-		ctx.Set("view", renderer)
+		ctx.Set(support.ViewKey, renderer)
 		ctx.Set(string(support.SessionKey), sm)
 	})
 	r.GET("/users/:id", func(ctx *Context) { ctx.String(http.StatusOK, "user") }).Name("user.show")
@@ -121,7 +121,7 @@ func TestContextView(t *testing.T) {
 
 	// Session-less render: csrf resolves to an empty string without panicking.
 	rNoSess := newTestRouter(t)
-	rNoSess.SetServices(func(ctx *Context) { ctx.Set("view", renderer) })
+	rNoSess.SetServices(func(ctx *Context) { ctx.Set(support.ViewKey, renderer) })
 	rNoSess.GET("/nose", func(ctx *Context) { ctx.Render("nose", nil) })
 	w = doRequest(t, rNoSess, "GET", "/nose")
 	if w.Code != http.StatusOK || w.Body.String() != "<html>[]</html>" {
@@ -135,7 +135,7 @@ func TestContextView(t *testing.T) {
 		t.Fatalf("GET /noview = %d, want 500", w.Code)
 	}
 	rNilView := newTestRouter(t)
-	rNilView.SetServices(func(ctx *Context) { ctx.Set("view", (*view.Renderer)(nil)) })
+	rNilView.SetServices(func(ctx *Context) { ctx.Set(support.ViewKey, (*view.Renderer)(nil)) })
 	rNilView.GET("/nilview", func(ctx *Context) { ctx.Render("home", nil) })
 	if w = doRequest(t, rNilView, "GET", "/nilview"); w.Code != http.StatusInternalServerError {
 		t.Fatalf("GET /nilview = %d, want 500", w.Code)
@@ -146,7 +146,7 @@ func TestContextViewCSRFRotatesAfterRegenerate(t *testing.T) {
 	_, sm, renderer := setupViewTest(t)
 	r := newTestRouter(t)
 	r.SetServices(func(ctx *Context) {
-		ctx.Set("view", renderer)
+		ctx.Set(support.ViewKey, renderer)
 		ctx.Set(string(support.SessionKey), sm)
 	})
 	r.GET("/regenerate", func(ctx *Context) {
@@ -179,7 +179,7 @@ func TestContextViewConcurrent(t *testing.T) {
 	r := newTestRouter(t)
 	r.SetI18n(trans)
 	r.SetServices(func(ctx *Context) {
-		ctx.Set("view", renderer)
+		ctx.Set(support.ViewKey, renderer)
 		ctx.Set(string(support.SessionKey), sm)
 	})
 	r.GET("/c/:id", func(ctx *Context) {

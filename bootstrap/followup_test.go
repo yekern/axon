@@ -89,6 +89,41 @@ func TestBootstrapUserRateLimitCoversAuthFailures(t *testing.T) {
 	}
 }
 
+func TestBootstrapUserRateLimitRunsAfterCSRFForAuthRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.RateLimit = config.RateLimitConfig{
+				Enabled: true, Driver: "memory", Requests: 1, Window: "1m", KeyBy: "user",
+			}
+			return nil
+		},
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().POST("/api/protected", func(c *router.Context) {
+				c.Success(c.Identity().UserID)
+			}).Auth()
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	h := app.Router().Handler()
+	// Missing bearer token on an unsafe .Auth() route must reach AuthRequired
+	// (401) and the user/ip-fallback limiter (429) instead of CSRF 403.
+	for i, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/protected", nil))
+		if w.Code != want {
+			t.Fatalf("unsafe protected request %d = %d, want %d (body=%s)", i, w.Code, want, w.Body.String())
+		}
+	}
+}
+
 type countingCache struct {
 	cache.CacheInterface
 	mu   sync.Mutex

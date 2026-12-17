@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -48,7 +49,7 @@ func currentStrategy() string {
 }
 
 // nextSnowflake returns a distributed-unique, roughly time-ordered ID.
-func nextSnowflake() uint64 {
+func nextSnowflake() (uint64, error) {
 	id := snowNodeID.Load()
 	snowMu.Lock()
 	defer snowMu.Unlock()
@@ -63,12 +64,20 @@ func nextSnowflake() uint64 {
 	}
 	// Guard against wall-clock rollback: snowflake's generator has no rollback
 	// protection and would otherwise repeat IDs or emit non-monotonic IDs.
+	// Only the 12-bit sequence field may advance; incrementing the whole ID
+	// would eventually carry into the node bits and impersonate another node.
+	const seqMask uint64 = 1<<12 - 1
 	next := uint64(snowNode.Generate().Int64())
 	if next <= lastSnowID {
-		next = lastSnowID + 1
+		high := lastSnowID &^ seqMask
+		seq := lastSnowID & seqMask
+		if seq >= seqMask {
+			return 0, errors.New("database: snowflake sequence exhausted during clock rollback")
+		}
+		next = high | (seq + 1)
 	}
 	lastSnowID = next
-	return next
+	return next, nil
 }
 
 // Model is the base class for business models: uint64 primary key, created/
@@ -88,7 +97,11 @@ type Model struct {
 // it skips, letting the DB auto-increment. An explicit ID is never overridden.
 func (m *Model) BeforeCreate(tx *gorm.DB) error {
 	if m.ID == 0 && currentStrategy() == "snowflake" {
-		m.ID = nextSnowflake()
+		id, err := nextSnowflake()
+		if err != nil {
+			return err
+		}
+		m.ID = id
 	}
 	return nil
 }

@@ -23,7 +23,7 @@ type Identity struct {
 }
 ```
 
-context key 常量（`support.IdentityKey`、`support.SessionKey`、`support.ScopesKey`、`support.I18nKey`、`support.ValidateKey` 等）也放 `support/`。
+context key 常量（`support.IdentityKey`、`support.SessionKey`、`support.CookieKey`、`support.NoCSRFKey`、`support.AuthorizerKey`、`support.ViewKey`、`support.ConfigKey` 等）也放 `support/`；`support.ContextKey` 是 `string` 别名且常量统一带 `axon:` 前缀，callsite 直接传常量即可。
 
 ## 3. JWTManager（签发 / 解析 / 校验）
 
@@ -54,7 +54,7 @@ func (m *JWTManager) RevokeAll(userID string) error           // 强制下线
 - access token 短 TTL（`jwt.ttl`，如 2h）；refresh token 长 TTL（`jwt.refresh_ttl`，如 30 天），存共享 cache（key `axon:refresh:<guard>:<encoded-user>:<jti>`，TTL=refresh_ttl）。
 - **刷新**：`Refresh` 校验签名且缓存中存在 → 原子消费旧 refresh 并签发新 access + 新 refresh（轮换，旧 refresh 失效）；`Refresh` 与 `RevokeAll` 按用户串行化。
 - **登出**：`Revoke` 从缓存删对应 refresh；access 到 `exp` 自然失效（不维护服务端黑名单）。
-- **强制下线**：`RevokeAll(userID)` 删该用户全部 guard 的 refresh——改密/封号场景；`InvalidateUser` 失效权限缓存并返回错误。
+- **强制下线**：`RevokeAll(userID)` 删该用户在当前 guard 的全部 refresh token——改密/封号场景需对需要下线的 guard 逐一调用；`InvalidateUser` 按用户前缀失效全部 guard 的权限缓存并返回错误。
 
 ## 5. Authorizer / RBAC（权限）
 
@@ -79,28 +79,14 @@ type Authorizer interface {
 由 Router 按 `Route.Auth/Permissions` 自动插入（[core-architecture.md](core-architecture.md) §4.3）；实现经 `Router.SetAuthFactories` 由 bootstrap 注入 `middleware.AuthRequired/Require`。**构造函数注入依赖，不访问 `c.app`**：
 
 ```go
-// middleware/auth.go
-func AuthRequired(jwt *auth.JWTManager) router.HandlerFunc {
-    return func(c *router.Context) {
-        token := bearer(c.Request)
-        id, err := jwt.Parse(token)
-        if err != nil { c.Fail(http.ErrUnauthorized); return }
-        c.Set(support.IdentityKey, id)   // 写入 KV，c.Identity() 读取
-        c.Next()
-    }
-}
-func Require(authz auth.Authorizer, perms []string) router.HandlerFunc {
-    return func(c *router.Context) {
-        if c.HasScope(strings.Join(perms, ",")) { c.Next(); return }
-        id := c.Identity()
-        if id == nil || !authz.Check(id, perms) {
-            c.Fail(http.ErrForbidden); return
-        }
-        c.AddScope(strings.Join(perms, ","))
-        c.Next()
-    }
-}
+// middleware/auth.go (简化签名)
+func AuthRequired(guards *auth.GuardRegistry, guard string, onFailure ...func(*router.Context) bool) router.MiddlewareFunc
+func AuthOptional(guards *auth.GuardRegistry, guard string) router.MiddlewareFunc
+func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc
 ```
+
+- `AuthRequired` 用 `guards.Get(guard)` 解析 token；失败调用可选 `onFailure`(返回 false 时仍强制 `c.Abort()` 停止后续 handler)；成功 `c.Set(support.IdentityKey, id)` 并 `c.Next()`。
+- `Require` 逐个权限码查询 `Context.HasScope(perm)`，校验通过后对**每个** perm 调用 `AddScope`，使后续更小子集权限检查直接命中请求级缓存。`c.Set(support.IdentityKey, id)`/`c.Get` 直接使用常量（`support.ContextKey` 为 string 别名）。
 
 ## 7. 授权策略 Policy（资源级授权）
 

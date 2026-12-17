@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -302,9 +303,16 @@ func (c *databaseCache) SetNX(ctx context.Context, key, value string, ttl time.D
 	if res.Error != nil {
 		return false, fmt.Errorf("cache: database SetNX: %w", res.Error)
 	}
+	// MySQL ON DUPLICATE KEY UPDATE may report an affected row for an unchanged
+	// existing row when clientFoundRows=true. Verify ownership by reading back
+	// the stored payload instead of trusting RowsAffected alone.
 	if res.RowsAffected > 0 {
-		c.sweep(ctx)
-		return true, nil
+		if held, verr := c.setNXHeld(ctx, key, payload); verr != nil {
+			return false, fmt.Errorf("cache: database SetNX verify: %w", verr)
+		} else if held {
+			c.sweep(ctx)
+			return true, nil
+		}
 	}
 	now = time.Now()
 	upd := c.db.WithContext(ctx).Table(c.table).
@@ -313,7 +321,26 @@ func (c *databaseCache) SetNX(ctx context.Context, key, value string, ttl time.D
 	if upd.Error != nil {
 		return false, fmt.Errorf("cache: database SetNX takeover: %w", upd.Error)
 	}
-	return upd.RowsAffected > 0, nil
+	if upd.RowsAffected <= 0 {
+		return false, nil
+	}
+	held, err := c.setNXHeld(ctx, key, payload)
+	if err != nil {
+		return false, fmt.Errorf("cache: database SetNX takeover verify: %w", err)
+	}
+	return held, nil
+}
+
+func (c *databaseCache) setNXHeld(ctx context.Context, key string, payload []byte) (bool, error) {
+	var rows []cacheEntry
+	now := time.Now()
+	err := c.db.WithContext(ctx).Table(c.table).
+		Where("cache_key = ? AND (expires_at IS NULL OR expires_at > ?)", key, now).
+		Limit(1).Find(&rows).Error
+	if err != nil {
+		return false, err
+	}
+	return len(rows) == 1 && bytes.Equal(rows[0].Payload, payload), nil
 }
 
 func (c *databaseCache) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {

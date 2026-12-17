@@ -27,4 +27,15 @@ func TestMaskBoundariesAndCredentialKeys(t *testing.T) {
 	if got := Mask("phone=13800138000"); strings.Contains(got, "13800138000") {
 		t.Fatalf("phone key value not masked: %q", got)
 	}
+	for _, raw := range []string{
+		"client_secret=TOP_SECRET",
+		"auth_token=TOP_SECRET",
+		"session_token=TOP_SECRET",
+		"user_password='TOP_SECRET'",
+		"X-Auth-Token: TOP_SECRET",
+	} {
+		if out := Mask(raw); strings.Contains(out, "TOP_SECRET") {
+			t.Fatalf("compound credential not masked: %q -> %q", raw, out)
+		}
+	}
 }

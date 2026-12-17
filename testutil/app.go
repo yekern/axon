@@ -27,7 +27,7 @@ type appOptions struct {
 }
 
 // WithConfig supplies the app config (used for router base URL, request body
-// limit, and injected into the request KV as "config").
+// limit, and injected into the request KV as support.ConfigKey).
 func WithConfig(cfg *config.Config) Option {
 	return func(o *appOptions) { o.cfg = cfg }
 }
@@ -94,7 +94,7 @@ func NewApp(t *testing.T, opts ...Option) *App {
 	if o.cfg != nil {
 		cfg := o.cfg
 		r.SetMaxBodyBytes(cfg.Server.MaxBodyBytes)
-		r.SetServices(func(c *router.Context) { c.Set("config", cfg) })
+		r.SetServices(func(c *router.Context) { c.Set(support.ConfigKey, cfg) })
 	}
 	// Inject the WithAuth identity for every route (including .Perm()-only
 	// routes where the auth factory never runs); auth factories only enforce

@@ -220,6 +220,40 @@ func TestMigrateFresh(t *testing.T) {
 	}
 }
 
+func TestMigrateFreshPreflightBeforeDrop(t *testing.T) {
+	db := openMigrateTestDB(t)
+	if err := db.Exec("CREATE TABLE keep_me (id INTEGER PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Empty migrations directory must fail before dropping any table.
+	empty := database.Migrator{DB: db, Dir: t.TempDir()}
+	if _, err := empty.Fresh(ctx); err == nil || !strings.Contains(err.Error(), "no migration files") {
+		t.Fatalf("empty Fresh = %v, want no migration files", err)
+	}
+	if !db.Migrator().HasTable("keep_me") {
+		t.Fatal("empty Fresh dropped existing tables")
+	}
+
+	// Duplicate migration versions must fail provider preflight before drop.
+	dupDir := t.TempDir()
+	for _, name := range []string{"00001_a.sql", "00001_b.sql"} {
+		if err := os.WriteFile(filepath.Join(dupDir, name), []byte(
+			"-- +goose Up\nCREATE TABLE dup_users (id INTEGER PRIMARY KEY);\n-- +goose Down\nDROP TABLE dup_users;\n",
+		), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dup := database.Migrator{DB: db, Dir: dupDir}
+	if _, err := dup.Fresh(ctx); err == nil {
+		t.Fatal("duplicate-version Fresh should fail")
+	}
+	if !db.Migrator().HasTable("keep_me") {
+		t.Fatal("duplicate-version Fresh dropped existing tables before preflight")
+	}
+}
+
 func TestMigrateNoTransaction(t *testing.T) {
 	dir := t.TempDir()
 	// VACUUM cannot run inside a transaction, so this migration fails if goose

@@ -28,15 +28,17 @@ const ownerBytes = 16
 // ordinary cache key with the same name cannot overwrite or clear a held lock.
 const lockKeyPrefix = "axon:lock:"
 
-// Lock is a named mutual-exclusion primitive with a TTL and a random owner
-// token. Renew and Release verify the owner token, so a holder whose lock
-// expired and was taken over can neither extend nor delete the new owner's lock.
+// Lock is a named mutual-exclusion primitive with a TTL. A fresh owner token
+// is generated for every successful Acquire and Renew/Release are bound to
+// that acquisition; callers sharing one *Lock across concurrent holders are
+// serialized locally (a second Acquire while held returns false).
 type Lock struct {
-	store    cache.AtomicLockStore
-	name     string
-	ttl      time.Duration
-	owner    string
-	ownerErr error
+	mu    sync.Mutex
+	store cache.AtomicLockStore
+	name  string
+	ttl   time.Duration
+	held  bool
+	owner string
 }
 
 // New builds a lock for name with ttl. The cache backend must implement
@@ -49,12 +51,6 @@ func New(c cache.CacheInterface, name string, ttl time.Duration) *Lock {
 		if store, ok := c.(cache.AtomicLockStore); ok && !isNil(store) {
 			l.store = store
 		}
-	}
-	owner, err := crypt.Random(ownerBytes)
-	if err != nil {
-		l.ownerErr = err
-	} else {
-		l.owner = owner
 	}
 	return l
 }
@@ -87,9 +83,6 @@ func (l *Lock) validate() error {
 	if l.ttl <= 0 {
 		return errors.New("lock: ttl must be positive")
 	}
-	if l.ownerErr != nil {
-		return fmt.Errorf("lock: owner token: %w", l.ownerErr)
-	}
 	return nil
 }
 
@@ -102,7 +95,25 @@ func (l *Lock) Acquire(ctx context.Context) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.store.SetNX(ctx, lockKeyPrefix+l.name, l.owner, l.ttl)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held {
+		// Refuse re-acquire on the same instance while an acquisition is still
+		// active locally: a stale holder must not silently take ownership of a
+		// later acquisition's token.
+		return false, nil
+	}
+	owner, err := crypt.Random(ownerBytes)
+	if err != nil {
+		return false, fmt.Errorf("lock: owner token: %w", err)
+	}
+	ok, err := l.store.SetNX(ctx, lockKeyPrefix+l.name, owner, l.ttl)
+	if err != nil || !ok {
+		return ok, err
+	}
+	l.owner = owner
+	l.held = true
+	return true, nil
 }
 
 // Renew extends the lock TTL only when the stored owner token still matches
@@ -113,6 +124,11 @@ func (l *Lock) Renew(ctx context.Context) (bool, error) {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.held {
+		return false, nil
 	}
 	return l.store.CompareAndRenew(ctx, lockKeyPrefix+l.name, l.owner, l.ttl)
 }
@@ -126,7 +142,19 @@ func (l *Lock) Release(ctx context.Context) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.store.CompareAndDelete(ctx, lockKeyPrefix+l.name, l.owner)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.held {
+		return false, nil
+	}
+	ok, err := l.store.CompareAndDelete(ctx, lockKeyPrefix+l.name, l.owner)
+	if err == nil {
+		// Even a failed compare (lost ownership) ends this local acquisition,
+		// allowing a later Acquire to rotate to a fresh token.
+		l.held = false
+		l.owner = ""
+	}
+	return ok, err
 }
 
 // Do acquires the lock, runs fn while a background heartbeat renews the lock,

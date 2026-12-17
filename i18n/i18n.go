@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
+	"strconv"
 
 	"github.com/BurntSushi/toml"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
@@ -110,18 +112,60 @@ func templateData(args []any) map[string]any {
 	return m
 }
 
-// pluralCount extracts the plural quantity from the "Count" key.
-func pluralCount(data map[string]any) (int, bool) {
+// pluralCount extracts the plural quantity from the "Count" key and normalizes
+// it to types accepted by go-i18n (signed integers or decimal/string operands).
+func pluralCount(data map[string]any) (any, bool) {
 	if data == nil {
-		return 0, false
+		return nil, false
 	}
 	switch v := data["Count"].(type) {
 	case int:
 		return v, true
+	case int8:
+		return int64(v), true
+	case int16:
+		return int64(v), true
+	case int32:
+		return int64(v), true
 	case int64:
-		return int(v), true
+		return v, true
+	case uint:
+		return normalizeUint(uint64(v)), true
+	case uint8:
+		return int64(v), true
+	case uint16:
+		return int64(v), true
+	case uint32:
+		return int64(v), true
+	case uint64:
+		return normalizeUint(v), true
+	case float32:
+		return normalizeFloat(float64(v)), true
+	case float64:
+		return normalizeFloat(v), true
+	case string:
+		if _, err := strconv.ParseFloat(v, 64); err == nil {
+			return v, true
+		}
 	}
-	return 0, false
+	return nil, false
+}
+
+func normalizeUint(v uint64) any {
+	if v <= math.MaxInt64 {
+		return int64(v)
+	}
+	return strconv.FormatUint(v, 10)
+}
+
+func normalizeFloat(v float64) any {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	if v == math.Trunc(v) && v >= math.MinInt64 && v <= math.MaxInt64 {
+		return int64(v)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 func appendUnique(s []string, v string) []string {

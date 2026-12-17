@@ -10,7 +10,7 @@ import (
 // the request KV by middleware.Session and loads/creates the session for the
 // request cookie; repeated calls within one request return the same Session.
 func (c *Context) Session() *session.Session {
-	v, ok := c.Get(string(support.SessionKey))
+	v, ok := c.Get(support.SessionKey)
 	if !ok {
 		return nil
 	}

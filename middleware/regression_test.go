@@ -3,7 +3,6 @@ package middleware_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -26,10 +25,10 @@ func TestSessionInFlightRequestDoesNotResurrectRotatedCookie(t *testing.T) {
 		c.String(http.StatusOK, s.ID())
 	})
 	r.GET("/slow", func(c *router.Context) {
-		s := c.Session()
+		_ = c.Session()
 		close(started)
 		<-release
-		c.String(http.StatusOK, s.ID())
+		c.Status(http.StatusNoContent)
 	})
 	r.GET("/rotate", func(c *router.Context) {
 		s := c.Session()
@@ -103,12 +102,8 @@ func TestSessionInFlightRequestDoesNotResurrectRotatedCookie(t *testing.T) {
 	}
 	respB.Body.Close()
 	for _, ck := range respB.Cookies() {
-		if ck.Name == "axon_session" && ck.Value == oldCookie.Value {
-			t.Fatalf("in-flight response re-set stale session cookie: %v", respB.Cookies())
-		}
-		if ck.Name == "axon_session" && ck.Value == "" && !strings.Contains(oldCookie.Value, ck.Value) {
-			// A deletion for the old cookie would also clobber the rotated one.
-			t.Fatalf("in-flight response emitted clearing cookie: %v", respB.Cookies())
+		if ck.Name == "axon_session" {
+			t.Fatalf("in-flight response emitted session cookie %q: %v", ck.Value, respB.Cookies())
 		}
 	}
 

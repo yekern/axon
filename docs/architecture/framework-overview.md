@@ -82,7 +82,7 @@
 | 能力使用手册(配置/用法/示例) | [manual/README.md](../manual/README.md) | 按能力拆分多篇文档,覆盖全部能力 |
 | 日志（gorm/gin 适配 + 轮转） | [logger.md](logger.md) | Q-8 |
 | 文件存储（6 驱动） | [storage.md](storage.md) | Q-7 |
-| 消息队列（4 驱动） | [queue.md](queue.md) | Q-9 |
+| 消息队列（6 驱动：redis/database/sync/rocketmq/rabbitmq/nsq） | [queue.md](queue.md) | Q-9 |
 | 事件系统 | [event.md](event.md) | Q-10 |
 | 加解密（应用密钥） | [crypt.md](crypt.md) | Q-11 |
 | 本地化 | [i18n.md](i18n.md) | Q-12 |
@@ -229,17 +229,17 @@ type JWTGuardConfig struct {
 - 派生关系：`local`/`dev` → `gin.SetMode(DebugMode)`；`production` → `ReleaseMode`。日志 preset、AutoMigrate、log 驱动是否放行按此表；敏感脱敏（`logger.Mask`）在各环境始终开启。
 - `app.env` 是唯一事实源，不再维护独立的 `debug/release` 开关；各能力（[logger.md](logger.md)、[database.md](database.md)、[sms.md](sms.md)、[mail.md](mail.md)）按 `app.env` 判断。
 
-**默认值机制（覆盖合并）**：框架内置默认值用**代码级**注册——`config.defaults()` 逐叶子键 `viper.SetDefault`（struct tag 兜底），**不做运行时合并的「默认配置文件」**，避免代码与文件两套默认值源漂移。用户 `config.toml` 只写要改的键，未写的键落到代码默认值（浅合并）；`AXON_` 环境变量再覆盖一层。密钥类配置支持环境变量/文件引用，不进仓库。
+**默认值机制（覆盖合并）**：框架内置默认值用**代码级**注册——`config.defaults()` 逐叶子键 `viper.SetDefault`（struct tag 兜底）；用户 `config.toml` 只写要改的键，未写的键落到代码默认值（浅合并），`AXON_` 环境变量再覆盖一层。文件里的 `${VAR}` 占位符在合并环境变量前展开，`AXON_*` 值按字面生效。业务配置段(见 [config-system.md](config-system.md))在生成项目 `config/*.go` 定义类型/默认值/校验，按 `默认值 < config.toml [section] < <section>.toml < AXON_<SECTION>_* < 运行时 Section.Set/SetTemp` 合并，未注册段/未知 key 启动报错。
 
-加载顺序（优先级低→高）：代码默认值 → `config.toml`（`--config` 指定路径）→ `AXON_` 环境变量。
+加载顺序（优先级低→高）：代码默认值 → `config.toml`（`--config` 指定路径）→ `.env`/进程环境 `AXON_*` → `bootstrap.Options.Configure` → 业务配置段合并/运行时覆盖。
 
 > 注意：部分覆盖仅对**叶子键**生效——用户只写 `[storage.disks.local] driver = "local"` 时，该盘其它字段由代码默认值兜底；默认值必须逐叶子键 `SetDefault`，否则会被零值覆盖。
 
-**全量示例**：下方这份 `config.toml` 覆盖全部配置段与主要键（云厂商子键见对应能力文档）；脚手架模板（[scaffold.md](scaffold.md)）生成项目时复制为 `config.toml`，它只做「配置段发现 + 默认值注释」，**不参与运行时合并**。
+**全量示例**：下方这份 `config.toml` 覆盖全部配置段与主要键（云厂商子键见对应能力文档）；脚手架模板（[scaffold.md](scaffold.md)）生成完整注释版 `config.toml`，它是运行时配置的真实来源（覆盖代码默认值），并支持业务段 `<section>.toml` 分文件合并。
 
-**热更新**：首版**不支持**运行时热更新——日志级别、JWT、cache/queue driver、限流阈值等变更均需重启生效；`--config` 仅指定配置文件路径（格式固定 TOML）。需要热更新时另立项。
+**热更新**：框架内置静态配置(日志级别、JWT、cache/queue driver 等)仍要求重启生效；业务类型化配置段可通过 `Section.Set` / `SetTemp` / `Watch` 做进程内运行时覆盖与 TTL 自动回退（`config-system.md`）。Viper `WatchConfig` 未启用，不热替换整棵 `Config`。
 
-**多实例部署前提**：session / 验证码 / 权限缓存 / 队列共享 / 定时任务锁依赖 `[cache] driver=redis` 与 `[redis]`；`memory`/`ristretto` 后端仅单实例。生产多实例部署时须 `[cache] driver=redis`、`[ratelimit] driver=redis`、`[cron]` 启锁配 Redis；`app.env=production` 下对「memory cache + 敏感共享能力」做启动期告警/拒绝。
+**多实例部署前提**：session / 验证码 / 权限缓存 / 队列共享 / 定时任务锁依赖共享 `[cache] driver=redis` 或 `database`（database 需迁移 cache 表）；`memory`/`ristretto` 后端仅单实例。生产多实例部署时须共享 cache（`redis`/`database`）、`[ratelimit] driver=redis`、`[cron]` 启锁配共享 cache；`app.env=production` 下对「memory cache + 敏感共享能力」做启动期告警/拒绝。
 
 全量 `config.toml` 示例：
 
@@ -363,7 +363,7 @@ bucket = "my-bucket"
 access_key = "AKIA..."
 secret_key = "..."
 use_ssl = true                  # AWS/公网 HTTPS；本地 MinIO 可设 false
-acl = "private"                 # private | public-read
+# S3 不支持逐对象 ACL；访问控制请用 bucket policy（acl 留空）
 domain = ""                     # 可选：自定义绑定域名/CDN
 
 [storage.disks.oss]
@@ -580,7 +580,7 @@ description = ""
 | Q-6 | 配置格式 | TOML（服务器 vim 编辑 YAML 易缩进/格式出错；viper 原生支持 toml） | 本节 §6 |
 | Q-7 | 文件存储 | local + S3 + OSS / COS / OBS / Kodo，`Storage` 接口 + 多盘 | [storage.md](storage.md) |
 | Q-8 | 日志 | 统一 `logger` 包：业务/gorm/gin 三处同出口，按日 + 按大小轮转 | [logger.md](logger.md) |
-| Q-9 | 消息队列 | 自建 `Queue` 接口 + 4 驱动，统一重试与死信 | [queue.md](queue.md) |
+| Q-9 | 消息队列 | 自建 `Queue` 接口 + 6 驱动（redis/database/sync/rocketmq/rabbitmq/nsq），统一重试与死信 | [queue.md](queue.md) |
 | Q-10 | 事件系统 | 自研进程内 `Dispatcher`（worker pool + panic 恢复 + 队列桥接） | [event.md](event.md) |
 | Q-11 | 加解密 | `app.key` + AES-256-GCM + bcrypt 密码哈希(独立于 app.key) + gorm `Encrypted` | [crypt.md](crypt.md) |
 | Q-12 | 本地化 | go-i18n/v2 + TOML 消息文件，错误码映射本地化 | [i18n.md](i18n.md) |

@@ -151,13 +151,14 @@ func TestBootstrapRejectsInvalidAPIDocsConfig(t *testing.T) {
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
 	for name, mutate := range map[string]func(*config.Config){
-		"invalid ui":      func(c *config.Config) { c.APIDocs.UI = "bogus" },
-		"same paths":      func(c *config.Config) { c.APIDocs.Path = c.APIDocs.SpecPath },
-		"bad spec path":   func(c *config.Config) { c.APIDocs.SpecPath = "openapi.json" },
-		"space spec path": func(c *config.Config) { c.APIDocs.SpecPath = " /openapi.json" },
-		"space docs path": func(c *config.Config) { c.APIDocs.Path = "/docs " },
-		"empty scalar js": func(c *config.Config) { c.APIDocs.ScalarJSURL = "" },
-		"bad scalar js":   func(c *config.Config) { c.APIDocs.ScalarJSURL = "javascript:alert(1)" },
+		"invalid ui":       func(c *config.Config) { c.APIDocs.UI = "bogus" },
+		"same paths":       func(c *config.Config) { c.APIDocs.Path = c.APIDocs.SpecPath },
+		"bad spec path":    func(c *config.Config) { c.APIDocs.SpecPath = "openapi.json" },
+		"space spec path":  func(c *config.Config) { c.APIDocs.SpecPath = " /openapi.json" },
+		"space docs path":  func(c *config.Config) { c.APIDocs.Path = "/docs " },
+		"empty scalar js":  func(c *config.Config) { c.APIDocs.ScalarJSURL = "" },
+		"bad scalar js":    func(c *config.Config) { c.APIDocs.ScalarJSURL = "javascript:alert(1)" },
+		"proto-rel scalar": func(c *config.Config) { c.APIDocs.ScalarJSURL = "//evil.example/standalone.js" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := bootstrap.Bootstrap(bootstrap.Options{

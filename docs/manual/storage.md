@@ -87,12 +87,12 @@ upload, err := disk.UploadURL(ctx, "uploads/new.png", 10*time.Minute)
 ## 4. 示例与验证
 
 - 生成项目:`examples/storage_http.go` 的 `StorageDemo`(默认 local 盘写文件并取 URL)。
-- 测试:`go test ./filesystem` 覆盖 local/memory mock、云盘构造与 URL(scheme 归一化)、COS Copy 转义、分页、`Disk("")`、ACL 默认值等。
+- 测试:`go test ./filesystem` 覆盖 local/memory mock、云盘构造与 URL(scheme 归一化)、local 符号链接逃逸与根目录、presign TTL 校验、`Disk("")`、生产凭据校验等;云厂商真实请求/分页/ACL 行为未做线上集成测试,以对应 SDK 契约为准。
 
 ## 5. 注意
 
 - `size` 参数对部分云盘/本地校验重要;未知长度流式上传按驱动实现处理,可能触发分片/错误。
 - S3 驱动不支持逐对象 ACL(`disk.acl` 或 `WithACL` 非空会返回错误),请使用 bucket policy 或其它驱动。
-- `URL` 只在有公开 endpoint/domain 时有意义;私有文件用 `SignedURL`。
+- `URL` 只在有公开 endpoint/domain 时有意义;私有文件用 `SignedURL`;`SignedURL`/`UploadURL` 的 TTL 必须在 `[1s, 7天]` 内(小于 1 秒会被拒绝,避免被各 SDK 截断为 0 或默认值)。
 - OSS/COS/OBS/Kodo 凭据为空时在本地构造为 `memory` mock(便于本地/测试),不要把 mock 误用于生产;S3 不退化 mock,需要 endpoint/bucket,生产环境要求凭据(access_key/secret_key)。
 - 云盘客户端 transport 设置 dial/TLS/响应头超时与连接池上限(不设整体超时以支持流式传输);`public/` 静态文件 wrapper 会解析符号链接并拒绝指向根目录外的文件。

@@ -227,14 +227,13 @@ func (g *generator) structFields(t reflect.Type) ([]fieldInfo, error) {
 				return fmt.Errorf("field %s.%s: %w", rt.Name(), sf.Name, err)
 			}
 			required := applyValidate(schema, sf.Tag.Get("validate"))
-			if desc := strings.TrimSpace(sf.Tag.Get("doc")); desc != "" {
-				schema["description"] = desc
-			}
+			desc := strings.TrimSpace(sf.Tag.Get("doc"))
+			var example any
 			if ex := strings.TrimSpace(sf.Tag.Get("example")); ex != "" {
-				schema["example"] = exampleValue(fieldType, ex)
+				example = exampleValue(fieldType, ex)
 			}
+			schema = annotateSchema(schema, desc, example)
 			_ = opts
-			desc, _ := schema["description"].(string)
 			candidates[name] = append(candidates[name], fieldCandidate{
 				depth:  depth,
 				tagged: parsedName != "",
@@ -358,17 +357,16 @@ func (g *generator) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 				return fmt.Errorf("query field %s.%s: %w", rt.Name(), sf.Name, err)
 			}
 			required := applyValidate(schema, sf.Tag.Get("validate"))
-			if desc := strings.TrimSpace(sf.Tag.Get("doc")); desc != "" {
-				schema["description"] = desc
-			}
+			desc := strings.TrimSpace(sf.Tag.Get("doc"))
+			var example any
 			if ex := strings.TrimSpace(sf.Tag.Get("example")); ex != "" {
-				schema["example"] = exampleValue(sf.Type, ex)
+				example = exampleValue(sf.Type, ex)
 			}
+			schema = annotateSchema(schema, desc, example)
 			if seen[name] {
 				continue
 			}
 			seen[name] = true
-			desc, _ := schema["description"].(string)
 			out = append(out, fieldInfo{Name: name, Description: desc, Required: required, Schema: schema})
 		}
 		return nil
@@ -607,8 +605,30 @@ func applyBound(schema map[string]any, typeName, key, val string) {
 			schema["minProperties"] = n
 		case "max", "lte":
 			schema["maxProperties"] = n
+		case "len":
+			schema["minProperties"] = n
+			schema["maxProperties"] = n
 		}
 	}
+}
+
+// annotateSchema applies description/example metadata. OpenAPI 3.0 Reference
+// Objects ignore sibling properties, so a $ref schema is wrapped in allOf
+// before annotations are attached.
+func annotateSchema(schema map[string]any, desc string, example any) map[string]any {
+	if desc == "" && example == nil {
+		return schema
+	}
+	if _, isRef := schema["$ref"]; isRef {
+		schema = map[string]any{"allOf": []any{schema}}
+	}
+	if desc != "" {
+		schema["description"] = desc
+	}
+	if example != nil {
+		schema["example"] = example
+	}
+	return schema
 }
 
 func convertEnumValue(typeName, raw string) any {

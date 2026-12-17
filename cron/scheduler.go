@@ -55,10 +55,11 @@ type Scheduler struct {
 	activeMu sync.Mutex
 	active   map[string]bool // local in-flight guard per job name
 
-	lifeMu    sync.Mutex // serializes Start/Stop, job context, and running
-	running   bool
-	jobCtx    context.Context
-	jobCancel context.CancelFunc
+	lifeMu     sync.Mutex // serializes Start/Stop, job context, and running
+	running    bool
+	generation uint64
+	jobCtx     context.Context
+	jobCancel  context.CancelFunc
 }
 
 // jobLease is a per-job leader lease held across scheduled runs. The holder is
@@ -250,6 +251,7 @@ func (s *Scheduler) Start() {
 	if s.jobCtx == nil || s.jobCtx.Err() != nil {
 		s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
 	}
+	s.generation++
 	s.cron.Start()
 	s.running = true
 	s.logger.Info("cron: scheduler started")
@@ -259,29 +261,33 @@ func (s *Scheduler) Start() {
 // safe to call when never started and more than once.
 func (s *Scheduler) Stop() {
 	s.lifeMu.Lock()
+	if !s.running {
+		s.closeLeases()
+		s.lifeMu.Unlock()
+		return
+	}
 	// Cancel in-flight job contexts so cooperative jobs stop promptly instead
 	// of making shutdown wait for their full natural duration.
 	if s.jobCancel != nil {
 		s.jobCancel()
 	}
-	wasRunning := s.running
-	var wait context.Context
-	if wasRunning {
-		wait = s.cron.Stop()
-		s.running = false
-	}
+	s.generation++
+	gen := s.generation
+	wait := s.cron.Stop()
+	s.running = false
 	// Release the lifecycle lock before waiting: in-flight jobs may call
 	// Running() (or Start/Stop) and would otherwise deadlock with Stop.
 	s.lifeMu.Unlock()
-	if wasRunning {
-		<-wait.Done()
-	}
-	// Release leader leases after in-flight jobs finish so another instance
-	// only takes over once the old holder is truly done.
-	s.closeLeases()
-	if wasRunning {
+	<-wait.Done()
+	s.lifeMu.Lock()
+	if s.generation == gen {
+		// Release leader leases after in-flight jobs finish so another
+		// instance only takes over once the old holder is truly done. If Start
+		// ran concurrently, generation advanced and its new leases stay intact.
+		s.closeLeases()
 		s.logger.Info("cron: scheduler stopped")
 	}
+	s.lifeMu.Unlock()
 }
 
 func (s *Scheduler) closeLeases() {
@@ -365,12 +371,12 @@ func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptio
 		base = context.Background()
 	}
 
+	if !s.beginLocalRun(name) {
+		s.logger.Debug("cron: job skipped, previous run still active", zap.String("job", name))
+		return
+	}
+	defer s.endLocalRun(name)
 	if s.lockTTL > 0 {
-		if !s.beginLocalRun(name) {
-			s.logger.Debug("cron: job skipped, previous run still active", zap.String("job", name))
-			return
-		}
-		defer s.endLocalRun(name)
 		lease, ok, err := s.acquireLease(name, base)
 		if err != nil {
 			s.logger.Error("cron: acquire lock", zap.String("job", name), zap.Error(err))

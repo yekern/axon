@@ -53,7 +53,7 @@ v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
 ```
 
 - 自定义复杂类型存入 redis/database 前需在业务初始化时 `gob.Register(MyStruct{})`。
-- `Get` 返回的 `map` 等为反序列化副本;修改后需重新 `Set`。
+- `redis`/`database` 后端 `Get` 返回反序列化副本;`memory`/`ristretto` 返回存储值的引用,修改 map/slice 会影响缓存内容且可能产生并发读写竞争——请把缓存值视为只读,更新时整体 `Set` 新值。
 
 ## 3. 分布式锁
 

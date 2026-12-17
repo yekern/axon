@@ -23,7 +23,7 @@ func (r *Renderer) Render(w io.Writer, name string, data any) error
 
 - **集中加载**：`New` 解析 `[view] dir` 下全部模板，`Render(name, data)` 按模板名执行。
 - **布局**：走 Go 惯用 `{{define "base"}}…{{template "content" .}}…{{end}}` + 各页 `{{define "content"}}`，**不做 Blade 式继承引擎**（保持轻量、可调试）。
-- **Context 接入**：`c.Render(name, data)`（`router/context_view.go`）——读 KV 的 `view.Renderer` 渲染到响应；渲染失败走 Recovery（返回 `ErrInternal`）。
+- **Context 接入**：`c.Render(name, data)`（`router/context_view.go`）——读 KV `support.ViewKey` 的 `*view.Renderer` 缓冲渲染到响应；无 renderer/渲染失败直接把 `ErrInternal` 500 信封写出（并记录错误），不依赖 Recovery。
 - **模板函数**（构造 Renderer 时注册，来自各能力）：
   - `t(msgID)` → i18n 翻译当前语言（[i18n.md](i18n.md)）
   - `url(name, params)` → 具名路由 URL（[core-architecture.md](core-architecture.md) §4.4）

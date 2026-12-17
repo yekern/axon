@@ -189,7 +189,7 @@ Viper 本身提供 `WatchConfig`/`OnConfigChange`，但框架当前**不启用�
 [app]
 name = "demo"
 env = "local"                       # local | dev | production
-key = "${AXON_APP_KEY}"             # base64(32 bytes)，来自 .env
+key = "${AXON_APP_KEY}"             # base64(32 bytes)，来自 .env；所有环境启动必填
 timezone = "UTC"
 id_strategy = "snowflake"           # snowflake | auto
 snowflake_node = 1                  # 0..1023；多实例必须不同
@@ -204,6 +204,12 @@ database = "storage/app.db"
 
 [redis]
 addr = "127.0.0.1:6379"             # 当前 bootstrap 启动会 Ping 校验
+
+[jwt]
+default = "default"
+
+[jwt.guards.default]
+secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
 ```
 
 ## 3. 配置段总览
@@ -215,7 +221,7 @@ addr = "127.0.0.1:6379"             # 当前 bootstrap 启动会 Ping 校验
 | `name` | `axon` | 应用名；日志/worker group/默认 tracer service_name 等使用 |
 | `env` | `local` | `local` / `dev` / `production`；production 触发日志 preset 与安全校验 |
 | `url` | `""` | 对外 base URL（URL 生成器、绝对 URL、签名 URL）；建议生产显式设置 |
-| `key` | `""` | 加密主密钥，`base64:` + 32 字节；生成项目从 `${AXON_APP_KEY}` 注入；生产必填 |
+| `key` | `""` | 加密主密钥，`base64:` + 32 字节；生成项目从 `${AXON_APP_KEY}` 注入；**所有环境启动必填** |
 | `timezone` | `UTC` | 进程时区（启动时应用）；`cron.timezone` 为空时 cron 跟随它 |
 | `id_strategy` | `snowflake` | `snowflake`（`database.Model` 雪花 ID）或 `auto`（数据库自增） |
 | `snowflake_node` | `1` | 0..1023；**多实例必须唯一**（同一毫秒/节点会碰撞） |

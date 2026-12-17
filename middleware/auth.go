@@ -29,13 +29,14 @@ func AuthRequired(guards *auth.GuardRegistry, guard string, onFailure ...func(*r
 		id, err := m.Parse(bearer(c.Request))
 		if err != nil {
 			if failCheck != nil && !failCheck(c) {
+				c.Abort()
 				return
 			}
 			c.Fail(http.ErrUnauthorized)
 			c.Abort()
 			return
 		}
-		c.Set(string(support.IdentityKey), id)
+		c.Set(support.IdentityKey, id)
 		c.Next()
 	}
 }
@@ -47,7 +48,7 @@ func AuthOptional(guards *auth.GuardRegistry, guard string) router.MiddlewareFun
 	return func(c *router.Context) {
 		if token := bearer(c.Request); token != "" {
 			if id, err := m.Parse(token); err == nil {
-				c.Set(string(support.IdentityKey), id)
+				c.Set(support.IdentityKey, id)
 			}
 		}
 		c.Next()
@@ -57,9 +58,15 @@ func AuthOptional(guards *auth.GuardRegistry, guard string) router.MiddlewareFun
 // Require returns middleware that checks the identity satisfies perms (all-of).
 // Results are deduped per request via Context scopes; failure is 403.
 func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
-	key := strings.Join(perms, ",")
 	return func(c *router.Context) {
-		if c.HasScope(key) {
+		allCached := len(perms) > 0
+		for _, perm := range perms {
+			if !c.HasScope(perm) {
+				allCached = false
+				break
+			}
+		}
+		if allCached {
 			c.Next()
 			return
 		}
@@ -69,7 +76,9 @@ func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
 			c.Abort()
 			return
 		}
-		c.AddScope(key)
+		for _, perm := range perms {
+			c.AddScope(perm)
+		}
 		c.Next()
 	}
 }

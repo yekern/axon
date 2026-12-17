@@ -58,7 +58,7 @@ func (h *HomeHandler) Index(c *router.Context) {
 
 ## 3. Vite 使用
 
-- 开启后,模板中 `asset` / `vite` 相关入口按 `build_dir/manifest.json` 解析带 hash 的产物;dev 模式按 `hot_file` 指向的 HMR 地址加载。
+- 开启后,模板中 `asset` / `vite` 相关入口优先读取 `<public_dir>/<build_dir>/.vite/manifest.json`(兼容 `build_dir/manifest.json` 回退)解析带 hash 的产物;dev 模式按 `hot_file` 指向的 HMR 地址加载。
 - 生成项目 `public/` 已存在并由 serve 层静态 wrapper 挂载;`views/home.html`/`prefs.html` 默认不依赖 Vite,保持零构建可运行。
 - 完整 manifest 读取/失效策略见 [vite.md](../architecture/vite.md)。
 

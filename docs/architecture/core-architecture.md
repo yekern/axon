@@ -170,49 +170,47 @@ func Run(opts Options) error
 
 ### 4.1 请求级 Context
 
-嵌入 `*gin.Context`，共享整条中间件链的同一实例。**不持有 `*Application`**，请求态经 gin KV store（`c.Set/c.Get/c.MustGet`，随嵌入提升）注入；类型定义与 `support.ContextKey` 常量在 `support` 包。
+嵌入 `*gin.Context`，共享整条中间件链的同一实例。**不持有 `*Application`**，请求态经 gin KV store 注入；`support.ContextKey` 是 `string` 类型别名，常量统一使用保留前缀 `axon:`，业务可直接 `c.Set(support.IdentityKey, ...)` / `c.Get(support.IdentityKey)`。
 
 ```go
 // router/context.go
 type Context struct {
-    *gin.Context              // 保留 gin 全部能力（含 Set/Get/MustGet KV）
-    mu      sync.Mutex
-    reqID   string
-    data    map[string]any     // 请求级临时数据
-    scopes  []string           // 本次请求已通过的权限码（缓存，避免重复校验）
+    *gin.Context          // 保留 gin 全部能力（含 Set/Get/MustGet KV）
+    router  *Router       // 反查 i18n/validator/baseURL；pool 复用时重置
+    mu      sync.Mutex    // 保护 scopes
+    scopes  []string      // 本次请求已通过的权限码（缓存，避免重复校验）
 }
 
-// 核心方法（T4 交付，只依赖 gin + support）
-func (c *Context) RequestID() string
-func (c *Context) Identity() *support.Identity   // 读 KV；未认证返回 nil
-func (c *Context) HasScope(perm string) bool     // 本请求是否已通过某权限（去重）
-func (c *Context) AddScope(perm string)          // 记录已通过的权限
-func (c *Context) QueryInt(key) (int, error)
-func (c *Context) QueryIntDefault(key, def int) int
-func (c *Context) QueryInt64(key) (int64, error)
-func (c *Context) ParamInt64(key) (int64, error)
-func (c *Context) QueryBool(key) (bool, error)
+// 核心方法（只依赖 gin + support/logger）
+func (c *Context) RequestID() string             // logger.FromRequestID(c.Request.Context())
+func (c *Context) Identity() *support.Identity   // 读 support.IdentityKey；未认证返回 nil
+func (c *Context) HasScope(perm string) bool
+func (c *Context) AddScope(perm string)
+func (c *Context) QueryInt/QueryIntDefault/QueryInt64/ParamInt64/QueryBool
 func (c *Context) Input(key) string              // query → body → 路径 按序命中
-func (c *Context) URL() *URLGenerator            // 具名路由（§4.4）
+func (c *Context) URL() *URLGenerator            // nil-router 安全，未绑定 router 时 To 返回 error
 func (c *Context) RedirectToRoute(name string, params map[string]string)
 ```
 
-`mountContext`（链首工厂中间件）创建并挂载唯一 `*Context`，用 `sync.Pool` 复用，并把已解析的**服务单例**以 KV 注入（由 bootstrap 提供注入器）：
+`mountContext`（链首工厂中间件）创建并挂载唯一 `*Context`，用 `sync.Pool` 复用（`defer Put` 在 `ctx.reset(c)` 之后注册，注入器 panic 也不会泄漏 Context），并把已解析的**服务单例**以 KV 注入（由 bootstrap 提供注入器）：
 
 ```go
 func (r *Router) mountContext() gin.HandlerFunc {
     return func(c *gin.Context) {
         ctx := r.pool.Get().(*Context)
-        ctx.reset(c)
-        r.services(ctx)          // bootstrap 注入：c.Set("db", app.DB())、c.Set("cache", …) 等
-        c.Set(ctxKey, ctx)
         defer func() { r.pool.Put(ctx) }()
+        ctx.reset(c)
+        ctx.router = r
+        if r.services != nil {
+            r.services(ctx) // bootstrap: support.DBKey/CacheKey/RedisKey/LoggerKey/ConfigKey/AuthorizerKey/CookieKey/ViewKey
+        }
+        c.Set(support.ContextInstanceKey, ctx)
         c.Next()
     }
 }
 ```
 
-`r.services func(*Context)` 由 bootstrap 装配（组合根把 `app.DB()`/`app.Cache()`/`app.Logger()`/`app.Config()` 等塞进每个请求的 KV），`Context` 自身不认识这些类型。
+`r.services func(*Context)` 由 bootstrap 装配：`c.Set(support.DBKey, app.DB())`、`support.CacheKey`、`support.RedisKey`、`support.LoggerKey`、`support.ConfigKey`、`support.AuthorizerKey`、`support.CookieKey`、`support.ViewKey`；`Context` 自身不认识这些类型。`support/keys.go` 只保留实际使用的单例/请求键（无重复/废弃常量）。
 
 ### 4.2 便捷方法增量归属（Go 方法须在 router 包）
 
@@ -221,13 +219,14 @@ func (r *Router) mountContext() gin.HandlerFunc {
 | 方法 | 文件 | 归属任务 | 依赖 |
 |---|---|---|---|
 | `Success/SuccessCursor/Fail/FailWithData/Paginate/CursorPaginate` | `router/context_response.go` | T6 | http |
-| `T/Lang` | `router/context_i18n.go` | T17 | i18n（读 KV `i18n` + 语言） |
-| `BindAndValidate` | `router/context_validate.go` | T24 | validate |
-| `Session` | `router/context_session.go` | T25 | session |
-| `Render` | `router/context_view.go` | T33 | view（读 KV `view`） |
-| `Can` | `router/context_auth.go` | T36 | auth（读 KV `support.AuthorizerKey` + `support.Identity`） |
+| `T/Lang/SetLang` | `router/context_i18n.go` | T17 | i18n（`c.router.i18n` + 请求 context 语言） |
+| `BindAndValidate` | `router/context_validate.go` | T24 | validate（`c.router.validator`） |
+| `Session` | `router/context_session.go` | T25 | session（读 KV `support.SessionKey`，`Get` nil 安全） |
+| `Cookies` | `router/context_cookie.go` | T25 | cookie（读 KV `support.CookieKey`） |
+| `Render` | `router/context_view.go` | T33 | view（读 KV `support.ViewKey`） |
+| `Can` | `router/context_auth.go` | T36 | auth（读 KV `support.AuthorizerKey` + `support.IdentityKey`） |
 
-每个方法从 KV 取单例（如 `c.Session()` = `c.MustGet(support.SessionKey).(*session.Manager).From(c)`），`router` 单向 import 对应叶子包（http/i18n/validate/session 均不 import router，无环）。各任务的「文件」清单**必须包含对应的 `router/context_*.go`**，验收覆盖集成方法。
+`Session`/`Cookies`/`Render`/`Can` 从 KV 取运行时单例，未注入返回 nil/空；`T`/`BindAndValidate` 使用 Router 持有的 i18n/validator 字段（不再存在未使用的 `I18nKey`/`ValidateKey`/`ScopesKey` KV 常量）。`router` 单向 import 对应叶子包（http/i18n/validate/session 均不 import router，无环）。各任务的「文件」清单**必须包含对应的 `router/context_*.go`**，验收覆盖集成方法。
 
 ### 4.3 带元数据的路由 + 鉴权钩子
 

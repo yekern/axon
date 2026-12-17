@@ -2,6 +2,9 @@ package database_test
 
 import (
 	"testing"
+	"time"
+
+	mysqlDriver "github.com/go-sql-driver/mysql"
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/database"
@@ -14,9 +17,24 @@ func TestDSNBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mysql: %v", err)
 	}
-	wantMySQL := "root:secret@tcp(127.0.0.1:3306)/app?charset=utf8mb4&loc=Local&parseTime=True"
+	wantMySQL := "root:secret@tcp(127.0.0.1:3306)/app?loc=Local&parseTime=true&charset=utf8mb4"
 	if mysqlDSN != wantMySQL {
 		t.Fatalf("mysql DSN = %q, want %q", mysqlDSN, wantMySQL)
+	}
+	// IPv6 host and database name escaping go through mysql.Config.FormatDSN.
+	ipv6DSN, err := database.BuildDSN(config.DatabaseConnection{
+		Driver: "mysql", Host: "::1", Port: 3307, Database: "my/app?db", Username: "u", Password: "p",
+		Params: map[string]string{"parseTime": "false", "loc": "UTC"},
+	})
+	if err != nil {
+		t.Fatalf("mysql ipv6: %v", err)
+	}
+	parsed, err := mysqlDriver.ParseDSN(ipv6DSN)
+	if err != nil {
+		t.Fatalf("ParseDSN(%q): %v", ipv6DSN, err)
+	}
+	if parsed.Addr != "[::1]:3307" || parsed.DBName != "my/app?db" || parsed.ParseTime || parsed.Loc != time.UTC {
+		t.Fatalf("mysql ipv6 parsed = %+v", parsed)
 	}
 
 	pgDSN, err := database.BuildDSN(config.DatabaseConnection{

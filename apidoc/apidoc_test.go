@@ -513,3 +513,36 @@ func TestOperationIDDoesNotCollideWithExplicitNames(t *testing.T) {
 		t.Fatalf("fallback IDs = %q / %q", doc.Paths["/a-b"]["get"].OperationID, doc.Paths["/a_b"]["get"].OperationID)
 	}
 }
+
+type refInner struct {
+	Value string `json:"value"`
+}
+
+type refOuter struct {
+	Addr refInner          `json:"addr" doc:"nested address" example:"home"`
+	Meta map[string]string `json:"meta" validate:"len=2"`
+}
+
+func TestRefAnnotationsAndObjectLen(t *testing.T) {
+	doc := buildDoc(t, []router.RouteInfo{
+		{Method: http.MethodGet, Path: "/ref", Docs: router.RouteDocs{
+			Responses: []router.RouteResponseDoc{{Status: 200, Body: refOuter{}}},
+		}},
+	})
+	props := schemaProps(t, doc.Components.Schemas["refOuter"].(map[string]any))
+	addr, ok := props["addr"].(map[string]any)
+	if !ok {
+		t.Fatalf("addr schema = %#v", props["addr"])
+	}
+	if addr["description"] != "nested address" || addr["example"] != "home" {
+		t.Fatalf("addr metadata = %#v", addr)
+	}
+	allOf, ok := addr["allOf"].([]any)
+	if !ok || len(allOf) != 1 || allOf[0].(map[string]any)["$ref"] != "#/components/schemas/refInner" {
+		t.Fatalf("addr ref wrapper = %#v", addr)
+	}
+	meta := props["meta"].(map[string]any)
+	if meta["minProperties"] != 2 || meta["maxProperties"] != 2 {
+		t.Fatalf("meta object len = %#v", meta)
+	}
+}

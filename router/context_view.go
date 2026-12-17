@@ -7,15 +7,16 @@ import (
 
 	"github.com/yekern/axon/csrf"
 	axonhttp "github.com/yekern/axon/http"
+	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/view"
 )
 
 // Render renders the named view template with data and writes it as an HTML
-// response. The renderer is taken from the request KV ("view", injected by
-// bootstrap). Template failures respond with the ErrInternal envelope and log
-// the underlying error.
+// response. The renderer is taken from the request KV (support.ViewKey,
+// injected by bootstrap). Template failures respond with the ErrInternal
+// envelope and log the underlying error.
 func (c *Context) Render(name string, data any) {
-	v, ok := c.Get("view")
+	v, ok := c.Get(support.ViewKey)
 	if !ok {
 		e := *axonhttp.ErrInternal
 		e.Err = errors.New("view: renderer not configured in request KV")

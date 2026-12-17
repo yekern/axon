@@ -92,6 +92,10 @@ func (c *ristrettoCache) pruneLocked(now time.Time) {
 		if !exp.IsZero() && !exp.After(now) {
 			c.client.Del(k)
 			delete(c.keys, k)
+			continue
+		}
+		if _, ok := c.client.Get(k); !ok {
+			delete(c.keys, k)
 		}
 	}
 }
@@ -104,6 +108,10 @@ func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.
 		return fmt.Errorf("cache: ristretto rejected set for %q", key)
 	}
 	c.client.Wait()
+	if _, ok := c.client.Get(key); !ok {
+		delete(c.keys, key)
+		return fmt.Errorf("cache: ristretto dropped set for %q", key)
+	}
 	c.recordKeyLocked(key, ttl)
 	return nil
 }

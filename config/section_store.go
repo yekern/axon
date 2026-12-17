@@ -129,14 +129,20 @@ func (s *sectionStore) set(name string, value any, temporary bool, ttl time.Dura
 		newTemp[name] = sectionTemp{value: value, expiresAt: now.Add(ttl)}
 		s.temp = newTemp
 	} else {
+		// Drop an already-expired temp entry for this section before publishing
+		// the persistent override; otherwise a late timer callback would emit a
+		// duplicate temp -> runtime change after the override is already active.
+		if tv, ok := s.temp[name]; ok && !now.Before(tv.expiresAt) {
+			newTemp := cloneSectionTempMap(s.temp)
+			delete(newTemp, name)
+			s.temp = newTemp
+		}
 		newRuntime := cloneSectionAnyMap(s.runtime)
 		newRuntime[name] = value
 		s.runtime = newRuntime
 	}
 	newState := s.commitLocked()
-	if temporary {
-		s.armTimerLocked(now)
-	}
+	s.armTimerLocked(now)
 	newVal, hasNew := lookupSectionState(newState, name, now)
 	s.emitLocked(name, oldVal, hasOld, newVal, hasNew, now)
 	return nil

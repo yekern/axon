@@ -25,10 +25,14 @@ const (
 
 // Process invokes handler with panic recovery and classifies the result per
 // the retry policy: nil → Ack; error with Attempts+1 < retryMax → Retry; error
-// at/after retryMax → DeadLetter. A handler panic is converted to an error and
-// follows the same retry/dead-letter path, with the stack recorded, so it never
-// crashes the consuming goroutine (queue.md §2).
+// at/after retryMax → DeadLetter. retryMax <= 0 means no retry budget (first
+// failure is dead-lettered immediately). A handler panic is converted to an
+// error and follows the same retry/dead-letter path, with the stack recorded,
+// so it never crashes the consuming goroutine (queue.md §2).
 func Process(ctx context.Context, msg *Message, handler Handler, retryMax int) (outcome Outcome, err error) {
+	exhausted := func() bool {
+		return retryMax <= 0 || msg.Attempts+1 >= retryMax
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			stack := debug.Stack()
@@ -36,7 +40,7 @@ func Process(ctx context.Context, msg *Message, handler Handler, retryMax int) (
 				zap.Any("panic", r), zap.ByteString("stack", stack))
 			err = fmt.Errorf("queue: handler panic: %v\n%s", r, stack)
 			// A panic is a failure: classify it the same as a handler error.
-			if retryMax > 0 && msg.Attempts+1 >= retryMax {
+			if exhausted() {
 				outcome = DeadLetter
 			} else {
 				outcome = Retry
@@ -48,7 +52,7 @@ func Process(ctx context.Context, msg *Message, handler Handler, retryMax int) (
 	if err == nil {
 		return Ack, nil
 	}
-	if retryMax > 0 && msg.Attempts+1 >= retryMax {
+	if exhausted() {
 		return DeadLetter, err
 	}
 	return Retry, err

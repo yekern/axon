@@ -5,7 +5,7 @@ package database
 
 import (
 	"fmt"
-	"net/url"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
@@ -36,15 +37,36 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 		if port == 0 {
 			port = 3306
 		}
-		vals := url.Values{}
-		vals.Set("charset", "utf8mb4")
-		vals.Set("parseTime", "True")
-		vals.Set("loc", "Local")
+		cfg := mysqlDriver.NewConfig()
+		cfg.User = conn.Username
+		cfg.Passwd = conn.Password
+		cfg.Net = "tcp"
+		cfg.Addr = net.JoinHostPort(conn.Host, strconv.Itoa(port))
+		cfg.DBName = conn.Database
+		cfg.ParseTime = true
+		cfg.Loc = time.Local
+		cfg.Params = map[string]string{"charset": "utf8mb4"}
 		for k, v := range conn.Params {
-			vals.Set(k, v)
+			switch strings.ToLower(k) {
+			case "parsetime":
+				b, err := strconv.ParseBool(v)
+				if err != nil {
+					return "", fmt.Errorf("database: mysql param parseTime=%q: %w", v, err)
+				}
+				cfg.ParseTime = b
+			case "loc":
+				loc, err := time.LoadLocation(v)
+				if err != nil {
+					return "", fmt.Errorf("database: mysql param loc=%q: %w", v, err)
+				}
+				cfg.Loc = loc
+			case "charset":
+				cfg.Params["charset"] = v
+			default:
+				cfg.Params[k] = v
+			}
 		}
-		return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?%s",
-			conn.Username, conn.Password, conn.Host, port, conn.Database, vals.Encode()), nil
+		return cfg.FormatDSN(), nil
 
 	case "postgres", "postgresql":
 		if conn.Host == "" || conn.Database == "" {

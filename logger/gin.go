@@ -14,14 +14,14 @@ var (
 	// Longer alternatives are listed before shorter suffixes; the key is anchored
 	// by a non-identifier boundary in the value patterns so "design"/"assign" do
 	// not match "sign".
-	sensitiveKey = `(?:(?:[A-Za-z0-9_"'` + "`" + `\[\]]+)\.)?["'` + "`" + `\[]?(?:access_token|refresh_token|access[-_]?key|secret[-_]?key|secret[-_]?id|api[-_]?key|apikey|authorization|signature|password|passwd|pwd|secret|token|credential|cookie|sign|sig|phone|mobile)["'` + "`" + `\]]?`
+	sensitiveKey = `(?:(?:[A-Za-z0-9_"'` + "`" + `\[\]]+)\.)?["'` + "`" + `\[]?(?:[A-Za-z0-9]+[-_])*(?:access_token|refresh_token|access[-_]?key|secret[-_]?key|secret[-_]?id|api[-_]?key|apikey|authorization|signature|password|passwd|pwd|secret|token|credential|cookie|sign|sig|phone|mobile)["'` + "`" + `\]]?`
 	// Unquoted key=value (query strings, parameterized SQL `password = ?`).
 	kvMaskRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(` + sensitiveKey + `\s*=\s*)([^&\s"']+)`)
 	// Quoted SQL literals (WHERE `users`.`password` = 'secret') — defense in depth on top
 	// of ParamsFilter, which already keeps gorm SQL parameterized.
 	kvMaskQuotedRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(` + sensitiveKey + `\s*=\s*)('[^']*'|"[^"]*")`)
 	// Header-style credentials (Authorization: Bearer …, Cookie: …, X-API-Key: …).
-	headerMaskRe = regexp.MustCompile(`(?i)\b(authorization|cookie|x-api-key)\s*:\s*[^\r\n]+`)
+	headerMaskRe = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token)\s*:\s*[^\r\n]+`)
 )
 
 // Mask redacts sensitive values (credentials, tokens, phone numbers) from a

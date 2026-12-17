@@ -89,7 +89,7 @@ title = ""               # 空 = "<app.name> API"
 description = ""
 ```
 
-校验(`validateAPIDocsConfig`):启用时 `spec_path`/`path` 必须以 `/` 开头且不含空白;UI 仅 `scalar`/`none`;`path != spec_path`;`scalar` 模式要求非空且为 `/` 开头的站内路径或 `http(s)://` URL。生产模式开启时记录 warn 日志(不静默暴露)。
+校验(`validateAPIDocsConfig`):启用时 `spec_path` 必须以 `/` 开头且不含空白;UI 仅 `scalar`/`none`;`scalar` 模式下 `path` 也必须以 `/` 开头、`path != spec_path`,且 `scalar_js_url` 必须非空并为站内路径(拒绝 `//` 协议相对地址/反斜杠)或 `http(s)://` URL。生产模式开启时记录 warn 日志(不静默暴露)。
 
 ## 4. 决策
 

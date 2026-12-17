@@ -297,6 +297,43 @@ func TestListCursorSQLKeywordColumn(t *testing.T) {
 	}
 }
 
+func TestListSQLKeywordColumn(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&cursorKeyword{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := database.NewRepository[cursorKeyword](db)
+	ctx := context.Background()
+	for _, row := range []cursorKeyword{
+		{Model: database.Model{ID: 1}, Group: "b"},
+		{Model: database.Model{ID: 2}, Group: "a"},
+		{Model: database.Model{ID: 3}, Group: "c"},
+	} {
+		r := row
+		if err := repo.Create(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := repo.List(ctx, database.Query{
+		Where: map[string]any{"group": "a"},
+		Like:  map[string]string{"group": "a"},
+		Order: "group DESC",
+	})
+	if err != nil {
+		t.Fatalf("List keyword column: %v", err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Group != "a" {
+		t.Fatalf("List keyword result = %+v", res.Items)
+	}
+	if _, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 10,
+		Where: map[string]any{"group": "b"},
+		Order: "group DESC",
+	}); err != nil {
+		t.Fatalf("ListCursor keyword filter: %v", err)
+	}
+}
+
 func TestListCursorSQLiteNonUTCTimestamps(t *testing.T) {
 	database.SetIDStrategy("auto")
 	db := newTestDB(t)

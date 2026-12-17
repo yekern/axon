@@ -2,11 +2,12 @@ package event
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 
 	"go.uber.org/zap"
 
@@ -23,8 +24,12 @@ type envelope struct {
 
 // EmitQueue serializes the event and publishes it to the bridged topic; the
 // consuming side (Consume) deserializes by `type` and re-emits locally.
-// Message.ID is a hash of the body, usable as a dedup key by consumers.
+// Message.ID is unique per emission (UUID), usable as a dedup key by consumers;
+// broker redelivery preserves the same ID.
 func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
+	if e == nil {
+		return errors.New("event: nil event")
+	}
 	q, topic := d.queueBridge()
 	if q == nil {
 		return errors.New("event: queue bridge not configured (WithQueue)")
@@ -38,7 +43,7 @@ func (d *Dispatcher) EmitQueue(ctx context.Context, e Event) error {
 		return fmt.Errorf("event: marshal envelope: %w", err)
 	}
 	return q.Publish(ctx, topic, &queue.Message{
-		ID:        messageID(body),
+		ID:        uuid.NewString(),
 		Body:      body,
 		Timestamp: time.Now(),
 	})
@@ -76,8 +81,4 @@ func (d *Dispatcher) lookup(name string) (func() Event, bool) {
 	ctor, ok := d.registry[name]
 	d.mu.RUnlock()
 	return ctor, ok
-}
-
-func messageID(body []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(body))
 }

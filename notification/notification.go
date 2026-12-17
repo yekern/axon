@@ -52,8 +52,9 @@ type Notifier struct {
 	ws     wsSender
 	queue  queue.Queue
 
-	dedup    cache.CacheInterface
-	dedupTTL time.Duration
+	dedup           cache.CacheInterface
+	dedupTTL        time.Duration
+	dedupConfigured bool
 }
 
 // defaultDedupTTL bounds how long per-channel delivery markers are kept when
@@ -84,6 +85,13 @@ func (n *Notifier) SetDedupStore(store cache.CacheInterface, ttl time.Duration) 
 	}
 	n.dedup = store
 	n.dedupTTL = ttl
+	n.dedupConfigured = true
+}
+
+// DedupConfigured reports whether SetDedupStore was called explicitly (used by
+// bootstrap to avoid overwriting provider configuration with defaults).
+func (n *Notifier) DedupConfigured() bool {
+	return n != nil && n.dedupConfigured
 }
 
 // Rebind replaces the dependencies with the application's final instances.
@@ -298,6 +306,9 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 // drivers that redeliver the original broker message without mutated headers
 // (NSQ/RocketMQ): only failed channels are resent.
 func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
+	if n == nil {
+		return errors.New("notification: nil notifier")
+	}
 	if msg == nil {
 		return errors.New("notification: nil queue message")
 	}

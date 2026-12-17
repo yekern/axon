@@ -216,13 +216,14 @@ func (s *Session) Regenerate() error {
 	if !ok {
 		if !s.fresh {
 			// The stored session vanished (expired, destroyed, or rotated by a
-			// concurrent request); never mint a new ID from the stale snapshot.
+			// concurrent request); never mint a new ID from the stale snapshot
+			// and never emit a deletion cookie that could clobber the newer one.
 			s.invalid = true
 			s.pendingSet = nil
 			s.pendingDel = nil
 			s.dirty = false
 			if s.gc != nil {
-				s.manager.clearCookie(s.gc)
+				s.manager.removeCookieHeader(s.gc)
 			}
 			return errors.New("session: session invalidated")
 		}

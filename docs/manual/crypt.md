@@ -54,7 +54,7 @@ u := &models.User{Email: "a@example.com", Secret: crypt.NewEncrypted("token-valu
 db := app.DB()
 _ = db.Create(u).Error   // 写入前加密
 var got models.User
-_ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 不清空)
+_ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 将值清空为空串)
 ```
 
 - `crypt.Encrypted` 是 gorm Value/Scanner 类型,数据库存密文,Go 侧明文;可直接赋 `crypt.NewEncrypted("...")` 或在加密后再 Scan。

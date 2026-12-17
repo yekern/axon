@@ -19,7 +19,7 @@
 
 ## 2. 生成项目命令
 
-生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure})`:
+生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure, ConfigSections: appconfig.Sections()})`(业务段定义在 `config/*.go`,TOML 可写 `config.toml [section]` 或同目录 `<section>.toml`):
 
 - 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`docs:generate [--out file] [--format json]`、`key:generate`、`seed [--only a,b] [--force]`;
 - 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。

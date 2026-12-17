@@ -86,9 +86,10 @@ go run . worker
 
 ```text
 demo/
-├── main.go                    # bootstrap.Run(bootstrap.Options{Providers, Commands, Configure})
+├── main.go                    # bootstrap.Run(bootstrap.Options{Providers, Commands, Configure, ConfigSections})
 ├── go.mod / go.sum            # 依赖 github.com/yekern/axon
 ├── config.toml                # 完整注释配置（默认值可运行）
+├── config/                    # 业务类型化配置段（config.go 注册表 + payment.go 示例）
 ├── .env / .env.example        # 本地密钥（.env 已 gitignore，启动自动加载）
 ├── README.md                  # 生成项目自己的命令/make/能力速查
 ├── app/
@@ -128,11 +129,11 @@ demo/
 
 ## 配置怎么读
 
-- **加载顺序（低 → 高）**：代码默认值 → `config.toml` → `.env`/进程环境变量 `AXON_*` → `bootstrap.Options.Configure`（代码级覆盖，适合动态 map）。
+- **加载顺序（低 → 高）**：代码默认值 → `config.toml` → `.env`/进程环境变量 `AXON_*` → `bootstrap.Options.Configure`（代码级覆盖，适合动态 map）;业务配置段再合并 `config/*.go` 默认值 → `config.toml [section]` → `<section>.toml` → `AXON_<SECTION>_*` → 运行时 `Section.Set/SetTemp`（详见 [configuration.md](docs/manual/configuration.md)）。
 - **环境变量映射**：`AXON_` + 配置路径大写、`.` 替换为 `_`。例：`app.env` → `AXON_APP_ENV`；`server.port` → `AXON_SERVER_PORT`；`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`。
 - **`.env`**：启动时自动读取（不覆盖已有进程环境变量）；`config.toml` 用 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用，密钥不要提交。
 - **`--config <path>`**：覆盖默认 `./config.toml` 路径。
-- **常用段**：`[app]`、`[server]`、`[database.connections.<name>]`、`[redis]`、`[cache]`、`[jwt.guards.<name>]`、`[log]`、`[http_client]`、`[queue.*]`、`[cron]`、`[storage.disks.<name>]`、`[session]`、`[cookie]`、`[csrf]`、`[cors]`、`[ratelimit]`、`[i18n]`、`[view]`、`[vite]`、`[ws]`、`[captcha]`、`[sms]`、`[mail]`、`[tracing]`。
+- **常用段**：`[app]`、`[server]`、`[database.connections.<name>]`、`[redis]`、`[cache]`、`[jwt.guards.<name>]`、`[log]`、`[http_client]`、`[queue.*]`、`[cron]`、`[storage.disks.<name>]`、`[session]`、`[cookie]`、`[csrf]`、`[cors]`、`[ratelimit]`、`[i18n]`、`[view]`、`[vite]`、`[ws]`、`[captcha]`、`[sms]`、`[mail]`、`[tracing]`、`[api_docs]`;业务自定义段 `[payment]` 等由生成项目 `config/*.go` 注册。
 - **production 安全校验**：`app.env=production` 时自动启用 JSON/文件日志 preset（显式设置除外）、禁用 AutoMigrate、拒绝 sms/mail `log` 驱动、要求 `app.key`；`session/cookie SameSite=None` 必须配 `Secure`；CORS `*` 不能配 credentials；cron 启用且 `lock_ttl>0` 时要求共享 `redis`/`database` cache；queue `sync` 及无地址的 rocketmq/rabbitmq/nsq 被拒绝；云存储盘必须有凭据。
 
 完整配置字段、默认值、生产校验和多实例清单见 [docs/manual/configuration.md](docs/manual/configuration.md)，键名总契约见 [docs/architecture/framework-overview.md](docs/architecture/framework-overview.md) §6。

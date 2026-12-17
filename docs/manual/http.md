@@ -112,7 +112,7 @@ bootstrap 固定装配:
 3. `RequestID`:生成/透传 `X-Request-ID`,写入请求 context 供 logger 关联。
 4. `Tracing`:仅 `[tracing] enabled=true` 时插入 gin span(提取/注入 W3C traceparent)。
 5. `CORS`:预检/跨域响应头。
-6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。
+6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。已知 `Content-Length` 超限的普通路由会在此之前直接 413(不进入 CORS/Request-ID/AccessLog/Session 链,避免放大开销);未知长度由 `MaxBytesReader` 在读取时截断;`Raw()` 路由仍受 `MaxBytesReader` 限制。
 7. `Lang`:`?lang=` → `Accept-Language` → `i18n.default`。
 8. `RateLimit`(ip 维度):在 Session/CSRF 之前执行,CSRF 拒绝的匿名请求仍计入限流且被限流请求不创建 session。
 9. `Session`:加载/创建服务端 session,响应写出前同步 cookie,请求结束自动 Save。

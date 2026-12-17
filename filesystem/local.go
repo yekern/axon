@@ -190,16 +190,23 @@ func (l *local) List(_ context.Context, prefix string, limit int) ([]FileInfo, e
 		}
 	}
 	var out []FileInfo
-	// Walk the whole root and filter by string prefix (matching every other
-	// driver's semantics), not by treating prefix as a directory path.
-	err := filepath.Walk(l.dir, func(p string, fi os.FileInfo, werr error) error {
+	// Resolve a symlinked root before walking, and skip symlink entries that
+	// resolve outside the root (matching resolve()'s containment rule).
+	root, err := filepath.Abs(l.dir)
+	if err != nil {
+		return nil, err
+	}
+	if realRoot, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = realRoot
+	}
+	err = filepath.Walk(root, func(p string, fi os.FileInfo, werr error) error {
 		if werr != nil {
 			return werr
 		}
 		if fi.IsDir() {
 			return nil
 		}
-		rel, err := filepath.Rel(l.dir, p)
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
@@ -207,7 +214,19 @@ func (l *local) List(_ context.Context, prefix string, limit int) ([]FileInfo, e
 		if !strings.HasPrefix(key, prefix) {
 			return nil
 		}
-		out = append(out, FileInfo{Key: key, Size: fi.Size(), LastModified: fi.ModTime()})
+		size, mod := fi.Size(), fi.ModTime()
+		if fi.Mode()&os.ModeSymlink != 0 {
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil || !withinRoot(root, real) {
+				return nil
+			}
+			info, err := os.Stat(real)
+			if err != nil || info.IsDir() {
+				return nil
+			}
+			size, mod = info.Size(), info.ModTime()
+		}
+		out = append(out, FileInfo{Key: key, Size: size, LastModified: mod})
 		return nil
 	})
 	if err != nil {

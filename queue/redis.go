@@ -22,18 +22,24 @@ import (
 // by framework-side Attempts increment + re-add (queue.md: redis stream retry
 // count, or framework increment when the driver lacks it).
 type redisQueue struct {
-	client   *goredis.Client
-	stream   string // default stream key
-	group    string // default consumer group
-	retryMax int
+	client     *goredis.Client
+	stream     string // default stream key
+	group      string // default consumer group
+	instanceID string // distinguishes consumers across processes
+	retryMax   int
+
+	inflightMu sync.Mutex
+	inflight   map[string]map[string]struct{} // topic -> entry IDs currently being handled locally
 }
 
 func newRedisQueue(cfg config.QueueConfig, client *goredis.Client) *redisQueue {
 	return &redisQueue{
-		client:   client,
-		stream:   cfg.Redis.Stream,
-		group:    cfg.Redis.Group,
-		retryMax: cfg.RetryMax,
+		client:     client,
+		stream:     cfg.Redis.Stream,
+		group:      cfg.Redis.Group,
+		instanceID: uuid.NewString(),
+		retryMax:   cfg.RetryMax,
+		inflight:   make(map[string]map[string]struct{}),
 	}
 }
 
@@ -151,11 +157,16 @@ func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler H
 	}()
 
 	for i := 0; i < o.Concurrency; i++ {
-		wg.Add(1)
-		go func(idx int) {
+		consumer := fmt.Sprintf("%s-%s-%d", group, q.instanceID, i)
+		wg.Add(2)
+		go func() {
 			defer wg.Done()
-			q.consumeLoop(ctx, topic, group, idx, handler)
-		}(i)
+			q.inflightHeartbeat(ctx, topic, group, consumer)
+		}()
+		go func() {
+			defer wg.Done()
+			q.consumeLoop(ctx, topic, group, consumer, handler)
+		}()
 	}
 
 	<-ctx.Done()
@@ -173,8 +184,7 @@ func (q *redisQueue) ensureGroup(ctx context.Context, topic, group string) error
 	return nil
 }
 
-func (q *redisQueue) consumeLoop(ctx context.Context, topic, group string, idx int, handler Handler) {
-	consumer := fmt.Sprintf("%s-consumer-%d", group, idx)
+func (q *redisQueue) consumeLoop(ctx context.Context, topic, group, consumer string, handler Handler) {
 	lastReclaim := time.Now()
 	for {
 		select {
@@ -223,7 +233,9 @@ func (q *redisQueue) consumeLoop(ctx context.Context, topic, group string, idx i
 
 		for _, s := range streams {
 			for _, entry := range s.Messages {
+				q.markInflight(topic, entry.ID)
 				q.handleEntry(ctx, topic, group, entry, handler)
+				q.unmarkInflight(topic, entry.ID)
 			}
 		}
 	}
@@ -244,8 +256,86 @@ func (q *redisQueue) reclaimPending(ctx context.Context, topic, group, consumer 
 		return
 	}
 	for _, entry := range msgs {
+		if q.isInflight(topic, entry.ID) {
+			continue // still being handled by this process; heartbeat owns visibility
+		}
+		q.markInflight(topic, entry.ID)
 		q.handleEntry(ctx, topic, group, entry, handler)
+		q.unmarkInflight(topic, entry.ID)
 	}
+}
+
+// inflightHeartbeat renews the visibility timeout of entries currently being
+// handled locally so XAUTOCLAIM from another loop/process does not steal a
+// long-running message (default reclaim idle threshold is 30s).
+func (q *redisQueue) inflightHeartbeat(ctx context.Context, topic, group, consumer string) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ids := q.inflightIDs(topic)
+			const batch = 100
+			for i := 0; i < len(ids); i += batch {
+				end := i + batch
+				if end > len(ids) {
+					end = len(ids)
+				}
+				_ = q.client.XClaimJustID(ctx, &goredis.XClaimArgs{
+					Stream:   topic,
+					Group:    group,
+					Consumer: consumer,
+					MinIdle:  0,
+					Messages: ids[i:end],
+				}).Err()
+			}
+		}
+	}
+}
+
+func (q *redisQueue) markInflight(topic, id string) {
+	if id == "" {
+		return
+	}
+	q.inflightMu.Lock()
+	set := q.inflight[topic]
+	if set == nil {
+		set = make(map[string]struct{})
+		q.inflight[topic] = set
+	}
+	set[id] = struct{}{}
+	q.inflightMu.Unlock()
+}
+
+func (q *redisQueue) unmarkInflight(topic, id string) {
+	q.inflightMu.Lock()
+	if set := q.inflight[topic]; set != nil {
+		delete(set, id)
+	}
+	q.inflightMu.Unlock()
+}
+
+func (q *redisQueue) isInflight(topic, id string) bool {
+	q.inflightMu.Lock()
+	_, ok := q.inflight[topic][id]
+	q.inflightMu.Unlock()
+	return ok
+}
+
+func (q *redisQueue) inflightIDs(topic string) []string {
+	q.inflightMu.Lock()
+	defer q.inflightMu.Unlock()
+	set := q.inflight[topic]
+	if len(set) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(set))
+	for id := range set {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 func (q *redisQueue) handleEntry(ctx context.Context, topic, group string, entry goredis.XMessage, handler Handler) {

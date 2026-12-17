@@ -332,7 +332,7 @@
 
 ### T33 视图渲染
 
-- **行为**：`view.Renderer`（`New(dir, funcs)` 递归加载 `*.html`/`*.tmpl`；共享模板 + 每页隔离 clone 支持多页 `{{define "content"}}` 与 `{{define "base"}}`/`{{block}}` 布局；`Render(name,data)` 按模板名/文件别名执行，`RenderWith(...,*view.Request)` 提供请求态；内置函数 `t/url/csrf/method_field/asset`，调用方 funcs 可覆盖）+ `Context.Render(name, data)`（`router/context_view.go`，从 KV `"view"` 取 renderer，传入当前语言/URLGenerator/session CSRF token，缓冲后以 `text/html` 输出，渲染失败返回 `ErrInternal` 500 信封）+ assemble 在存在 `view.dir` 时装配（缺失目录跳过，API-only 应用可无视图）。
+- **行为**：`view.Renderer`（`New(dir, funcs)` 递归加载 `*.html`/`*.tmpl`；共享模板 + 每页隔离 clone 支持多页 `{{define "content"}}` 与 `{{define "base"}}`/`{{block}}` 布局；`Render(name,data)` 按模板名/文件别名执行，`RenderWith(...,*view.Request)` 提供请求态；内置函数 `t/url/csrf/method_field/asset`，调用方 funcs 可覆盖）+ `Context.Render(name, data)`（`router/context_view.go`，从 KV `support.ViewKey` 取 renderer，传入当前语言/URLGenerator/session CSRF token，缓冲后以 `text/html` 输出，渲染失败返回 `ErrInternal` 500 信封）+ assemble 在存在 `view.dir` 时装配（缺失目录跳过，API-only 应用可无视图）。
 - **文件**：`view/{render.go,view_test.go}`、`router/{context_view.go,context_view_test.go}`、`app_view.go`、`bootstrap/bootstrap.go`
 - **依赖**：T17、T4、T26（i18n/router/csrf 的模板函数）
 - **验收线**：`go test ./view -run 'TestRender|TestFuncs|TestLayout'` 与 `go test ./router -run 'TestContextView'` 全绿；`c.Render` 输出含 `{{t "xx"}}`/`{{csrf}}`/`{{url}}` 的渲染结果
@@ -340,7 +340,7 @@
 
 ### T32 testutil 测试辅助
 
-- **行为**：`testutil.NewApp(t, opts...) *App`（`App` 类型 + Go 不允许同名构造函数；轻量 router + 全局 `WithAuth` 身份注入中间件（`.Perm()`-only 路由也可见）+ 默认 auth/permission stub + `WithConfig`（base URL、config KV、`Server.MaxBodyBytes` 生效 BodyLimit）/`WithMiddleware`/`WithAuthFactory` 注入）+ `App.GET/POST/PUT/DELETE` + `Request.WithAuth/WithHeader/WithJSON/Do`（身份经 request context 注入，绕过 JWT；WithJSON 设置/保留 Content-Type）+ `Response.AssertStatus/AssertCode/JSON`（统一信封 code 字段必需，含 0）+ `TestDB(t, opts...)`（每测试唯一 sqlite shared-cache 内存库 + 单连接池防 SQLITE_LOCKED、`WithModels` AutoMigrate、`WithMigrations` 版本迁移（goose 单文件 SQL，空目录跳过）、`WithConnection` 显式覆盖、Cleanup 关闭连接）。底层 httptest；非运行时 Provider。
+- **行为**：`testutil.NewApp(t, opts...) *App`（`App` 类型 + Go 不允许同名构造函数；轻量 router + 全局 `WithAuth` 身份注入中间件（`.Perm()`-only 路由也可见）+ 默认 auth/permission stub + `WithConfig`（base URL、`support.ConfigKey` KV、`Server.MaxBodyBytes` 生效 BodyLimit）/`WithMiddleware`/`WithAuthFactory` 注入）+ `App.GET/POST/PUT/DELETE` + `Request.WithAuth/WithHeader/WithJSON/Do`（身份经 request context 注入，绕过 JWT；WithJSON 设置/保留 Content-Type）+ `Response.AssertStatus/AssertCode/JSON`（统一信封 code 字段必需，含 0）+ `TestDB(t, opts...)`（每测试唯一 sqlite shared-cache 内存库 + 单连接池防 SQLITE_LOCKED、`WithModels` AutoMigrate、`WithMigrations` 版本迁移（goose 单文件 SQL，空目录跳过）、`WithConnection` 显式覆盖、Cleanup 关闭连接）。底层 httptest；非运行时 Provider。
 - **文件**：`testutil/{app.go,request.go,response.go,db.go,testutil_test.go}`、`docs/architecture/testing.md`（构造函数名同步）
 - **依赖**：T4、T6、T3（router/响应/database）
 - **验收线**：`go test ./testutil -run 'TestApp|TestRequest|TestWithAuth|TestAssert|TestDB'` 全绿；`WithAuth` 注入身份后 `.Auth()` 路由通过、`AssertCode` 断言业务错误码

@@ -391,15 +391,11 @@ func TestInvalidatedSave(t *testing.T) {
 	if _, ok := mgr.load(oldID); ok {
 		t.Fatal("stale Save resurrected the pre-rotation session ID")
 	}
-	// The stale cookie is cleared on B's response.
-	cleared := false
+	// B must not emit a deletion cookie that could clobber the rotated one.
 	for _, h := range recB.Header().Values("Set-Cookie") {
-		if strings.Contains(h, "axon_session=") && strings.Contains(h, "Max-Age=0") {
-			cleared = true
+		if strings.Contains(h, "axon_session=") {
+			t.Fatalf("stale Save emitted a session cookie: %v", recB.Header().Values("Set-Cookie"))
 		}
-	}
-	if !cleared {
-		t.Fatalf("stale Save did not clear cookie: %v", recB.Header().Values("Set-Cookie"))
 	}
 
 	// Same guarantee after Destroy: an in-flight Save with pending changes
@@ -447,14 +443,10 @@ func TestInvalidatedSave(t *testing.T) {
 	if err := sStaleR.Regenerate(); err == nil {
 		t.Fatal("Regenerate on an invalidated session should fail")
 	}
-	clearedR := false
 	for _, h := range recStaleR.Header().Values("Set-Cookie") {
-		if strings.Contains(h, "axon_session=") && strings.Contains(h, "Max-Age=0") {
-			clearedR = true
+		if strings.Contains(h, "axon_session=") {
+			t.Fatalf("invalidated Regenerate emitted a session cookie: %v", recStaleR.Header().Values("Set-Cookie"))
 		}
-	}
-	if !clearedR {
-		t.Fatalf("invalidated Regenerate did not clear cookie: %v", recStaleR.Header().Values("Set-Cookie"))
 	}
 }
 

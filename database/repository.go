@@ -15,6 +15,7 @@ var (
 	columnNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
 	preloadNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 	orderTermRe   = regexp.MustCompile(`(?i)^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(\s+(asc|desc))?(\s+nulls\s+(first|last))?$`)
+	orderPartsRe  = regexp.MustCompile(`(?i)^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\s+(asc|desc))?(?:\s+nulls\s+(first|last))?$`)
 )
 
 // Repository is the generic CRUD base over a gorm connection. It wraps only
@@ -154,14 +155,23 @@ func (r *Repository[T]) List(ctx context.Context, q Query) (*ListResult[T], erro
 	if q.WithTrashed {
 		db = db.Unscoped()
 	}
-	for col, v := range q.Where {
-		db = db.Where(col+" = ?", v)
-	}
-	for col, v := range q.Like {
-		db = db.Where(col+" LIKE ?", "%"+v+"%")
-	}
+	db = applyWhereLike(db, q.Where, q.Like)
 	if q.Order != "" {
-		db = db.Order(q.Order)
+		for _, raw := range strings.Split(q.Order, ",") {
+			term := strings.TrimSpace(raw)
+			m := orderPartsRe.FindStringSubmatch(term)
+			if len(m) == 0 {
+				continue // already validated by validateListQuery above
+			}
+			expr := quoteRepoColumn(db, m[1])
+			if m[2] != "" {
+				expr += " " + strings.ToUpper(m[2])
+			}
+			if m[3] != "" {
+				expr += " NULLS " + strings.ToUpper(m[3])
+			}
+			db = db.Order(expr)
+		}
 	}
 	for _, p := range q.Preload {
 		db = db.Preload(p)
@@ -219,12 +229,26 @@ func validatePreloads(preloads []string) error {
 
 func applyWhereLike(db *gorm.DB, where map[string]any, like map[string]string) *gorm.DB {
 	for col, v := range where {
-		db = db.Where(col+" = ?", v)
+		db = db.Where(quoteRepoColumn(db, col)+" = ?", v)
 	}
 	for col, v := range like {
-		db = db.Where(col+" LIKE ?", "%"+v+"%")
+		db = db.Where(quoteRepoColumn(db, col)+" LIKE ?", "%"+v+"%")
 	}
 	return db
+}
+
+// quoteRepoColumn quotes each validated table/column identifier for the active
+// dialect so reserved words (e.g. "group") work on MySQL/PostgreSQL/SQLite.
+func quoteRepoColumn(db *gorm.DB, col string) string {
+	dialect := ""
+	if db != nil && db.Dialector != nil {
+		dialect = db.Dialector.Name()
+	}
+	parts := strings.Split(col, ".")
+	for i, p := range parts {
+		parts[i] = quoteIdent(dialect, p)
+	}
+	return strings.Join(parts, ".")
 }
 
 // Transaction runs fn inside a transaction. fn's ctx carries the transaction,

@@ -131,7 +131,13 @@ func (q *nsqQueue) Consume(ctx context.Context, topic, group string, handler Han
 	if group == "" {
 		group = "default"
 	}
-	c, err := nsq.NewConsumer(topic, group, q.cfg)
+	o := resolveConsumeOptions(opts)
+	if o.Concurrency < 1 {
+		o.Concurrency = 1
+	}
+	consumerCfg := *q.cfg
+	consumerCfg.MaxInFlight = o.Concurrency
+	c, err := nsq.NewConsumer(topic, group, &consumerCfg)
 	if err != nil {
 		return fmt.Errorf("queue: nsq consumer: %w", err)
 	}

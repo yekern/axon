@@ -152,6 +152,9 @@ func validateMessage(msg Message) error {
 		if strings.ContainsAny(a.Filename, "\r\n") {
 			return errors.New("mail: attachment filename contains CR/LF")
 		}
+		if strings.ContainsAny(a.ContentType, "\r\n") {
+			return errors.New("mail: attachment content type contains CR/LF")
+		}
 	}
 	return nil
 }

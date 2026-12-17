@@ -8,8 +8,8 @@
 # 需要 Redis 可连接（默认 127.0.0.1:6379）；本地框架源码开发先执行：
 # go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
 go mod tidy
-go run . migrate        # 执行 starter posts 表迁移（SQLite 默认 storage/app.db）
-go run . seed           # 运行 starter PostSeeder（写入 2 条 posts）
+go run . migrate        # 执行 starter post 表迁移（SQLite 默认 storage/app.db）
+go run . seed           # 运行 starter PostSeeder（写入 2 条 post 记录）
 go run . serve          # 启动 HTTP 服务（默认 :8080）
 ```
 
@@ -34,7 +34,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - `config/`: 业务类型化配置段（`payment.go` 示例：结构体 + 默认值 + 校验 + `init` 注册；`main.go` 传 `ConfigSections: config.Sections()`；可新增 `config/*.go`）
 - `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
 - `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n/utils）；随 `go build ./...` 编译校验，不影响运行入口
-- `database/`: `factories/` 模型工厂（starter `posts`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
+- `database/`: `factories/` 模型工厂（starter `post`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
 - `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `axon make migration` 生成）
 - `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源

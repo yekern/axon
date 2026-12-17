@@ -37,7 +37,7 @@ func (c *Context) RequestID() string {
 
 // Identity returns the authenticated principal, or nil when unauthenticated.
 func (c *Context) Identity() *support.Identity {
-	v, ok := c.Get(string(support.IdentityKey))
+	v, ok := c.Get(support.IdentityKey)
 	if !ok {
 		return nil
 	}
@@ -112,7 +112,15 @@ func (c *Context) Input(key string) string {
 
 // URL returns a URL generator bound to this request (named-route links).
 func (c *Context) URL() *URLGenerator {
-	return &URLGenerator{router: c.router, baseURL: c.router.baseURL, req: c.Request}
+	base := ""
+	if c.router != nil {
+		base = c.router.baseURL
+	}
+	var req *http.Request
+	if c.Context != nil {
+		req = c.Request
+	}
+	return &URLGenerator{router: c.router, baseURL: base, req: req}
 }
 
 // RedirectToRoute redirects (302) to a named route. On an unknown route or

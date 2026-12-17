@@ -98,8 +98,9 @@ if id == nil { c.Fail(http.ErrUnauthorized); return }
 默认 bootstrap 创建 `auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute)`——provider 为 nil 时所有权限码检查都拒绝。业务需注入自己的权限来源:
 
 ```go
-// 方式一:Options.Authorizer 注入
-opts.Authorizer = auth.NewRBACAuthorizer(app.Cache(), func(ctx context.Context, id *support.Identity) ([]string, error) {
+// 方式一:Options.Authorizer 注入(此处用独立内存缓存示例;业务可传入自己的 cache 实例)
+roleCache, _ := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: 5 * time.Minute}, nil)
+opts.Authorizer = auth.NewRBACAuthorizer(roleCache, func(ctx context.Context, id *support.Identity) ([]string, error) {
     return loadUserPermissions(ctx, id.UserID) // 返回 ["post:read", ...];"*" 表示超级管理员
 }, 0, 5*time.Minute)
 

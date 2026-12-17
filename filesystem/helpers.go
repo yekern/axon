@@ -125,8 +125,8 @@ const maxSignedTTL = 7 * 24 * time.Hour
 // validateTTL rejects non-positive or overly long presign TTLs before any SDK
 // signer converts them (avoiding truncation/overflow and unlimited lifetimes).
 func validateTTL(ttl time.Duration) error {
-	if ttl <= 0 || ttl > maxSignedTTL {
-		return fmt.Errorf("filesystem: presign ttl must be within (0, 7 days], got %s", ttl)
+	if ttl < time.Second || ttl > maxSignedTTL {
+		return fmt.Errorf("filesystem: presign ttl must be within [1s, 7 days], got %s", ttl)
 	}
 	return nil
 }

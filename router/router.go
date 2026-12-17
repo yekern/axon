@@ -17,10 +17,6 @@ import (
 	"github.com/yekern/axon/websocket"
 )
 
-// contextInstanceKey stores the *Context in the gin KV store so the wrap
-// adapters can recover it across the gin.HandlerFunc boundary.
-const contextInstanceKey = "axon:context"
-
 // Router wraps a gin.Engine with typed Context handling, route metadata and
 // fluent auth/permission chaining. Routes are recorded and materialized into
 // the engine at Build time, so the fluent chain (GET(...).Auth().Perm(...))
@@ -164,15 +160,17 @@ func (r *Router) Handler() http.Handler {
 			}
 		}()
 		if maxBody > 0 {
+			if req.Body != nil {
+				// Wrap even when Content-Length is already known oversized so
+				// Raw routes cannot read unbounded bodies.
+				req.Body = http.MaxBytesReader(w, req.Body, maxBody)
+			}
 			if req.ContentLength > maxBody {
-				// Skip pre-routing body parsers (they would waste work); the
-				// route-chain body-limit handler rejects with 413 through the
-				// normal middleware chain (CORS/request-id/access-log included).
+				// Skip pre-routing body parsers (they would waste work). The
+				// route-chain size guard rejects with 413 before global
+				// middleware (deliberately avoiding CORS/session/log work).
 				engine.ServeHTTP(w, req)
 				return
-			}
-			if req.Body != nil {
-				req.Body = http.MaxBytesReader(w, req.Body, maxBody)
 			}
 		}
 		for _, fn := range pre {
@@ -362,9 +360,11 @@ func (r *Router) add(method, path string, h HandlerFunc, groupMW []MiddlewareFun
 // → post-auth → handler.
 func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 	chain := []gin.HandlerFunc{r.mountContext()}
-	if route.noCSRF {
-		// Mark the request before global middleware runs so CSRF middleware can
-		// honor Route.NoCSRF() opt-outs (core-architecture §4.3).
+	if route.noCSRF || route.auth == AuthRequired {
+		// Mark before global middleware runs: Route.NoCSRF() opt-outs and
+		// AuthRequired routes (JWT Bearer auth cannot be forged cross-site;
+		// missing/invalid tokens must reach AuthRequired -> 401/rate-limit
+		// rather than being rejected early by CSRF -> 403).
 		chain = append(chain, func(c *gin.Context) {
 			c.Set(string(support.NoCSRFKey), true)
 		})
@@ -406,7 +406,7 @@ func (r *Router) mountContext() gin.HandlerFunc {
 		if r.services != nil {
 			r.services(ctx)
 		}
-		c.Set(contextInstanceKey, ctx)
+		c.Set(support.ContextInstanceKey, ctx)
 		c.Next()
 	}
 }
@@ -414,7 +414,7 @@ func (r *Router) mountContext() gin.HandlerFunc {
 // wrap adapts a func(*Context) to a gin.HandlerFunc.
 func (r *Router) wrap(fn func(*Context)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		fn(c.MustGet(contextInstanceKey).(*Context))
+		fn(c.MustGet(support.ContextInstanceKey).(*Context))
 	}
 }
 

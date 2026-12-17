@@ -77,20 +77,30 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 	v.SetEnvPrefix("axon")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
-
+	// Default-guard fields are otherwise undiscoverable by AutomaticEnv when
+	// the [jwt.guards.default] table is absent/commented (e.g. AXON_JWT_GUARDS_DEFAULT_ALGO).
+	for _, field := range []string{"secret", "algo", "issuer", "audience", "ttl", "refresh_ttl"} {
+		_ = v.BindEnv("jwt.guards.default." + field)
+	}
 	explicit := path != ""
 	if path == "" {
 		path = "config.toml"
 	}
-	// SetConfigType after SetConfigFile: SetConfigFile resets the type, and we
-	// force TOML regardless of the file extension (format is fixed TOML, Q-6).
-	v.SetConfigFile(path)
-	v.SetConfigType("toml")
 
-	if err := v.ReadInConfig(); err != nil {
-		// A missing default config.toml is tolerated (defaults + env still
-		// apply); an explicit path, or any parse error, is not.
-		if explicit || !os.IsNotExist(err) {
+	// Expand ${VAR} placeholders on TOML values BEFORE Viper merges AXON_*
+	// environment overrides. This keeps file-authored placeholders working for
+	// every field type (including time.Duration) while AXON_* values remain
+	// byte-for-byte literal (a secret containing "${...}" is not rewritten).
+	raw, exists, err := readTOMLIfExists(path)
+	if err != nil {
+		return nil, fmt.Errorf("config: read %s: %w", path, err)
+	}
+	if explicit && !exists {
+		return nil, fmt.Errorf("config: read %s: %w", path, os.ErrNotExist)
+	}
+	if exists {
+		expanded, _ := expandRawStrings(raw).(map[string]any)
+		if err := v.MergeConfigMap(expanded); err != nil {
 			return nil, fmt.Errorf("config: read %s: %w", path, err)
 		}
 	}

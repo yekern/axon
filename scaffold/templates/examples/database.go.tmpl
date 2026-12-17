@@ -11,7 +11,7 @@ import (
 )
 
 // CreatePostDemo persists a starter Post through the repository layer. Run
-// `go run . migrate` first so the posts table exists.
+// `go run . migrate` first so the post table exists.
 func CreatePostDemo(app *axon.Application, ctx context.Context, title, body string) (uint64, error) {
 	repo := repositories.NewPostRepository(app)
 	post := &models.Post{Title: title, Body: body}

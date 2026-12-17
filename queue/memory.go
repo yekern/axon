@@ -101,8 +101,21 @@ func (m *memoryQueue) consumeLoop(ctx context.Context, topic string, ch chan *Me
 	// bounded channel, where a full buffer would silently drop them.
 	var pending []*Message
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
 		var msg *Message
 		if len(pending) > 0 {
+			// Give cancellation a chance before every retry and apply a small
+			// backoff so a failing handler cannot spin the CPU.
+			delay := 10 * time.Millisecond
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
 			msg = pending[0]
 			pending = pending[1:]
 		} else {

@@ -83,7 +83,7 @@ Query 参数示例(见 `internal/requests/ping.go`):
 
 ```go
 type PingQuery struct {
-	Name string `form:"name" query:"name" json:"name,omitempty" validate:"max=50" doc:"Optional name to greet"`
+	Name string `form:"name" query:"name" json:"name,omitempty" doc:"Optional name to greet"`
 }
 ```
 
@@ -135,9 +135,9 @@ scalar_js_url = "/scalar/standalone.js"
 
 启用 `api_docs.enabled=true` 时启动期校验:
 
-- `spec_path`、`path` 必须以 `/` 开头且不含空白;`path != spec_path`。
+- `spec_path` 必须以 `/` 开头且不含空白;`ui="scalar"` 时 `path` 也必须以 `/` 开头且 `path != spec_path`。
 - `ui` 只能是 `scalar` 或 `none`。
-- `ui="scalar"` 时 `scalar_js_url` 必填,且必须是以 `/` 开头的站内路径或 `http(s)://` URL。
+- `ui="scalar"` 时 `scalar_js_url` 必填,且必须是站内路径(拒绝 `//` 协议相对地址与反斜杠)或 `http(s)://` URL。
 - 若文档路径与既有路由冲突,`validateRoutes` 会在启动期报重复路由错误。
 
 ## 5. 边界与约定

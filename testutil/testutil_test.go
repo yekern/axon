@@ -48,7 +48,7 @@ func TestApp(t *testing.T) {
 		t.Fatal("Config not stored")
 	}
 	app2.Router.GET("/cfg", func(c *router.Context) {
-		v, _ := c.Get("config")
+		v, _ := c.Get(support.ConfigKey)
 		gotCfg, _ := v.(*config.Config)
 		mwv, _ := c.Get("mw")
 		c.Success(map[string]any{"cfgSame": gotCfg == cfg, "mw": mwv})

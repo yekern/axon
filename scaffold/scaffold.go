@@ -152,12 +152,16 @@ func render(src, dst string, data any) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	return atomicWrite(dst, out)
+	mode := os.FileMode(0o644)
+	if filepath.Base(dst) == ".env" {
+		mode = 0o600
+	}
+	return atomicWrite(dst, out, mode)
 }
 
 // atomicWrite writes data to dst via a temp file + rename so a failed write
 // (disk full, etc.) never leaves a truncated or partial destination.
-func atomicWrite(dst string, data []byte) error {
+func atomicWrite(dst string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(dst)
 	tmp, err := os.CreateTemp(dir, ".axon-*.tmp")
 	if err != nil {
@@ -171,7 +175,7 @@ func atomicWrite(dst string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)

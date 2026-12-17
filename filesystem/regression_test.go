@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yekern/axon/config"
 )
@@ -54,6 +55,39 @@ func TestLocalRejectsSymlinkEscape(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escape.txt")); !os.IsNotExist(err) {
 		t.Fatalf("write escaped the root: %v", err)
+	}
+}
+
+func TestLocalListSymlinkRootAndEscapingEntries(t *testing.T) {
+	realRoot := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(realRoot, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(realRoot, "escape")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	linkRoot := filepath.Join(t.TempDir(), "storage-link")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	l := newLocalAt(config.StorageDisk{Driver: "local", Path: "/storage"}, "", linkRoot)
+	got, err := l.List(context.Background(), "", 100)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 1 || got[0].Key != "a.txt" {
+		t.Fatalf("List symlink root = %+v, want only a.txt", got)
+	}
+	if _, err := l.List(context.Background(), "escape/", 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newLocalAt(config.StorageDisk{Driver: "local", Path: "/storage"}, "", realRoot).
+		SignedURL(context.Background(), "a.txt", 500*time.Millisecond); err == nil {
+		t.Fatal("sub-second presign TTL should be rejected")
 	}
 }
 
