@@ -1,0 +1,68 @@
+package router
+
+import (
+	"bytes"
+	"errors"
+	nethttp "net/http"
+
+	"github.com/yekern/axon/csrf"
+	axonhttp "github.com/yekern/axon/http"
+	"github.com/yekern/axon/view"
+)
+
+// Render renders the named view template with data and writes it as an HTML
+// response. The renderer is taken from the request KV ("view", injected by
+// bootstrap). Template failures respond with the ErrInternal envelope and log
+// the underlying error.
+func (c *Context) Render(name string, data any) {
+	v, ok := c.Get("view")
+	if !ok {
+		e := *axonhttp.ErrInternal
+		e.Err = errors.New("view: renderer not configured in request KV")
+		c.Fail(&e)
+		return
+	}
+	renderer, ok := v.(*view.Renderer)
+	if !ok || renderer == nil {
+		e := *axonhttp.ErrInternal
+		e.Err = errors.New("view: renderer not configured in request KV")
+		c.Fail(&e)
+		return
+	}
+	req := &view.Request{
+		Translate: func(msgID string, args ...any) string {
+			if c.router == nil {
+				return msgID
+			}
+			return c.T(msgID, args...)
+		},
+		URL: func(route string, params map[string]string) (string, error) {
+			if c.router == nil {
+				return "", errors.New("router: no router bound")
+			}
+			return c.URL().To(route, params)
+		},
+		CSRF: c.csrfToken,
+	}
+	var buf bytes.Buffer
+	if err := renderer.RenderWith(&buf, name, data, req); err != nil {
+		e := *axonhttp.ErrInternal
+		e.Err = err
+		c.Fail(&e)
+		return
+	}
+	c.Data(nethttp.StatusOK, "text/html; charset=utf-8", buf.Bytes())
+}
+
+func (c *Context) csrfToken() string {
+	s := c.Session()
+	if s == nil {
+		return ""
+	}
+	v, ok := s.Get(csrf.SessionKey)
+	if !ok {
+		return ""
+	}
+	tok, _ := v.(string)
+	return tok
+}

@@ -22,6 +22,7 @@ import (
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/validate"
+	"github.com/yekern/axon/view"
 	"github.com/yekern/axon/websocket"
 )
 

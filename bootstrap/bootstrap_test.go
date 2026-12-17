@@ -2,6 +2,7 @@ package bootstrap_test
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -314,6 +315,116 @@ func TestBootstrapTracing(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func TestBootstrapView(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("configured", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "layout.html"), []byte(`{{define "base"}}<p>{{template "content" .}}</p>{{end}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "page.html"), []byte(`{{define "content"}}{{t "hello"}}|{{csrf}}{{end}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mr := miniredis.RunT(t)
+		cfgPath := testConfig(t, mr.Addr())
+		app, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+			Configure: func(cfg *config.Config) error {
+				cfg.View.Dir = dir
+				return nil
+			},
+			Providers: []axon.Provider{func(a *axon.Application) error {
+				a.Router().GET("/view", func(c *router.Context) { c.Render("page", nil) })
+				return nil
+			}},
+		})
+		if err != nil {
+			t.Fatalf("Bootstrap: %v", err)
+		}
+		defer bootstrap.RunCloseHooks()
+		if app.View() == nil {
+			t.Fatal("app.View() is nil")
+		}
+		w := httptest.NewRecorder()
+		app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/view", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /view = %d %s", w.Code, w.Body.String())
+		}
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("Content-Type = %q", ct)
+		}
+		prefix, suffix := "<p>你好|", "</p>"
+		body := w.Body.String()
+		if !strings.HasPrefix(body, prefix) || !strings.HasSuffix(body, suffix) {
+			t.Fatalf("GET /view body = %q", body)
+		}
+		tok := strings.TrimSuffix(strings.TrimPrefix(body, prefix), suffix)
+		if len(tok) != 64 {
+			t.Fatalf("rendered csrf token len = %d (%q), want 64", len(tok), tok)
+		}
+		if _, err := hex.DecodeString(tok); err != nil {
+			t.Fatalf("rendered csrf token is not hex: %q", tok)
+		}
+		bootstrap.RunCloseHooks()
+	})
+
+	t.Run("missing dir", func(t *testing.T) {
+		mr := miniredis.RunT(t)
+		cfgPath := testConfig(t, mr.Addr())
+		app, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+			Configure: func(cfg *config.Config) error {
+				cfg.View.Dir = filepath.Join(t.TempDir(), "does-not-exist")
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Bootstrap: %v", err)
+		}
+		defer bootstrap.RunCloseHooks()
+		if app.View() != nil {
+			t.Fatal("missing view dir should leave app.View() nil")
+		}
+		bootstrap.RunCloseHooks()
+	})
+
+	t.Run("empty dir fails", func(t *testing.T) {
+		mr := miniredis.RunT(t)
+		cfgPath := testConfig(t, mr.Addr())
+		empty := t.TempDir()
+		_, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+			Configure: func(cfg *config.Config) error {
+				cfg.View.Dir = empty
+				return nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "view") {
+			t.Fatalf("empty view dir error = %v", err)
+		}
+	})
+
+	t.Run("malformed template fails", func(t *testing.T) {
+		mr := miniredis.RunT(t)
+		cfgPath := testConfig(t, mr.Addr())
+		bad := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bad, "bad.html"), []byte("{{if}}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := bootstrap.Bootstrap(bootstrap.Options{
+			Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+			Configure: func(cfg *config.Config) error {
+				cfg.View.Dir = bad
+				return nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "view") {
+			t.Fatalf("malformed view error = %v", err)
+		}
+	})
 }
 
 func TestBootstrapHealthAndReady(t *testing.T) {

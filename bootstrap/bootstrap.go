@@ -39,6 +39,7 @@ import (
 	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/tracing"
 	"github.com/yekern/axon/validate"
+	"github.com/yekern/axon/view"
 	"github.com/yekern/axon/websocket"
 )
 
@@ -442,6 +443,21 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		r.Use(middleware.CSRF(cfg.Csrf))
 	}
 
+	// view renderer (server-side html/template; optional when the directory
+	// does not exist, e.g. API-only apps). Bootstrap injects the request-bound
+	// template context through Context.Render.
+	if cfg.View.Dir != "" {
+		if _, err := os.Stat(cfg.View.Dir); err == nil {
+			renderer, err := view.New(cfg.View.Dir, nil)
+			if err != nil {
+				return fmt.Errorf("bootstrap: view: %w", err)
+			}
+			app.SetView(renderer)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("bootstrap: view dir: %w", err)
+		}
+	}
+
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
@@ -525,6 +541,7 @@ func finalizeRouter(app *axon.Application) error {
 		c.Set("logger", app.Logger())
 		c.Set("config", app.Config())
 		c.Set(string(support.AuthorizerKey), app.Authorizer())
+		c.Set("view", app.View())
 	})
 
 	registerHealthRoutes(r)
