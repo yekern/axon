@@ -7,24 +7,32 @@
 
 ## 1. 需求
 
-跨实例互斥（定时任务防重、队列消费幂等、缓存击穿防护）。把 [cron.md](cron.md) 里已有的 `SET NX` + Lua 续期抽成通用原语，供多处复用。
+跨实例互斥（定时任务防重、队列消费幂等、缓存击穿防护）。统一由 `lease.Lease` 原语提供 owner token、TTL、有界 renew/release、心跳与失权 context；`lock.Lock` 保留兼容 API,cron/session/database queue 复用同一 lease/heartbeat 语义。
 
 ## 2. 设计
 
 ```go
-// lock/lock.go
-type Lock struct {
-    cache cache.CacheInterface  // 后端跟随框架 cache，保持一致
-    name  string
-    ttl   time.Duration
-    owner string                 // owner token（crypt.Random）
+// lease/lease.go（统一原语）
+type Store interface {
+    SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+    CompareAndRenew(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+    CompareAndDelete(ctx context.Context, key, value string) (bool, error)
 }
+func New(store Store, key string, ttl time.Duration, opts ...Option) *Lease
+func (l *Lease) Acquire(ctx context.Context) (bool, error)
+func (l *Lease) Renew(ctx context.Context) (bool, error)
+func (l *Lease) Release(ctx context.Context) (bool, error)
+func (l *Lease) Do(ctx context.Context, fn func(context.Context) error) error
+func (l *Lease) StartHeartbeat(parent context.Context, hooks HeartbeatHooks) *Heartbeat
+func (l *Lease) FencingToken() uint64
+func (l *Lease) CheckFencing(token uint64) error
+func (l *Lease) MarkLost()
+var ErrLost, ErrNotAcquired, ErrInvalid = ...
+// lock/lock.go（兼容包装）
 func New(cache cache.CacheInterface, name string, ttl time.Duration) *Lock
-func (l *Lock) Acquire(ctx context.Context) (bool, error)   // SET NX PX，成功记 owner
-func (l *Lock) Renew(ctx context.Context) (bool, error)      // Lua：校验 owner 后续期（防过期续到别人）
-func (l *Lock) Release(ctx context.Context) (bool, error)    // Lua：compare owner 后删除（不误删他人锁）
-func (l *Lock) Do(ctx context.Context, fn func() error) error // 兼容入口：短临界区；fn 无法感知失权取消
-func (l *Lock) DoContext(ctx context.Context, fn func(context.Context) error) error
+func (l *Lock) Acquire/Renew/Release/Do/DoContext(...)
+func (l *Lock) FencingToken() uint64
+func (l *Lock) CheckFencing(token uint64) error
 ```
 
 - **后端跟随框架 cache**：`[cache] driver=redis` 才有多实例互斥语义；`memory` 仅单机（启动期告警同 [session.md](session.md)）。
@@ -33,6 +41,8 @@ func (l *Lock) DoContext(ctx context.Context, fn func(context.Context) error) er
 - **心跳与失权**：`Do/DoContext` 每 `ttl/3` 续期一次。Renew 返回 false 立即失权；Renew 错误会重试，但连续失败达到完整 TTL 时同样标记失权、取消 `DoContext` 传给 `fn` 的 context，并跳过释放。
 - **`DoContext` 语义**：失权/续期超时时取消传入 `fn` 的 context 并返回 `ErrLost`（若 `fn` 同时返回错误则 `errors.Join`）；`fn` 成功但 Release 失败返回释放错误，否则 `fn` 错误优先；`fn` 成功但释放时发现失权返回 `ErrLost`；锁被占用返回 `ErrNotAcquired` 且不调用 `fn`。
 - **`Do` 限制**：保留旧的 `fn func() error` 签名，无法把失权取消传给临界区，仅适用于短临界区；可能超过 `ttl/3` 或阻塞在下游 I/O 的临界区必须使用 `DoContext`。
+- **fencing token（T79）**：每次成功 Acquire 生成递增 fencing token（默认进程内单调计数,可用 `lease.WithFencer` 注入共享持久计数器）；旧 owner/旧 token 的 `Renew`/`Release`/`CheckFencing` 均被拒绝。`Lock` 以 additive 方法暴露 `FencingToken/CheckFencing/Lost`;database queue 将 token + `locked_epoch` 一并写入/校验 SQL 条件,失权后旧 owner 的 ack/retry/DLQ 写入被拒绝。
+- **统一实现**：`lease.Lease` + `lease.Heartbeat` 提供 owner token、TTL、有界 renew/release、TTL 级续租失败/最大失败次数失权、OnLost 取消回调;`lock`、cron leader lease、session 分布式锁、database queue lease 全部复用。
 - [cron.md](cron.md) 的锁重构为使用本原语；队列消费、幂等操作复用。
 
 ## 3. 决策
@@ -40,8 +50,9 @@ func (l *Lock) DoContext(ctx context.Context, fn func(context.Context) error) er
 | 编号 | 问题 | 结论 |
 |---|---|---|
 | Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随框架 cache |
-| Q-32b | 失权与有界调用 | 心跳跟踪 lost 与 TTL 级续期失败；`DoContext` 取消临界区并返回 `ErrLost`；`Do` 仅限短临界区；继续沿用当前 lease API，统一 fencing 留未来版本 |
+| Q-32b | 失权与有界调用 | 心跳跟踪 lost 与 TTL 级续期失败；`DoContext` 取消临界区并返回 `ErrLost`；`Do` 仅限短临界区；T79 已抽出统一 `lease.Lease/Heartbeat` 并提供 fencing token |
 
 ## 4. 任务
 
 - T37 lock：`Acquire/Renew/Release/Do`（Lua + owner 校验）+ cron 重构复用。
+- T79 统一 Lease/Fencing 原语：`lease.Lease/Heartbeat` 抽取、fencing token、旧 owner 写入拒绝、lock/cron/session/database queue 迁移。

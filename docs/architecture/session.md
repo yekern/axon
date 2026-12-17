@@ -44,6 +44,7 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error
 - **TTL 滑动续期**：仅 dirty 的 `Save` 刷新过期时间；需要无修改续期时显式调用 `Session.Touch()`。
 - **并发保存语义**：单请求内多次 `Set` 合并后一次 `Save`；同一 session 的并发写用 per-session 锁串行化，后写合并（非整体覆盖），避免字段丢失；多实例共享 `redis`/`database` cache 时经 `cache.AtomicLockStore`（`SetNX` + owner 校验释放）跨进程串行化。
 
+- **统一 Lease（T79）**：跨实例 session 锁复用 `lease.Lease` + `lease.Heartbeat`（owner token、有界续租/释放、TTL 级失权），失权时解锁返回 `session: distributed lock lost` 且不执行后端删除；局部锁语义与等待上限保持不变。
 ## 2. CSRF
 
 同步令牌（synchronizer token）模式，token 存 session，恒定时间比较：

@@ -20,7 +20,7 @@ import (
 
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/lock"
+	leasepkg "github.com/yekern/axon/lease"
 )
 
 const (
@@ -83,18 +83,17 @@ type Scheduler struct {
 }
 
 // jobLease is a per-job leader lease held across scheduled runs. The holder is
-// the only instance allowed to execute the job; the lease is renewed
-// continuously until Stop or until ownership is lost. Keeping the lease across
+// the only instance allowed to execute the job; the unified lease heartbeat
+// renews continuously until Stop or ownership loss. Keeping the lease across
 // runs prevents both instances from executing the same tick sequentially when
 // a short job finishes before the other instance's slightly skewed timer fires.
 type jobLease struct {
-	lock   *lock.Lock
-	ctx    context.Context
-	cancel context.CancelFunc
-	stop   chan struct{}
-	done   chan struct{}
-	once   sync.Once
-	lost   atomic.Bool
+	lease     *leasepkg.Lease
+	heartbeat *leasepkg.Heartbeat
+	ctx       context.Context
+	cancel    context.CancelFunc
+	once      sync.Once
+	lost      atomic.Bool
 }
 
 func (s *Scheduler) leaseOpTimeout() time.Duration {
@@ -104,69 +103,25 @@ func (s *Scheduler) leaseOpTimeout() time.Duration {
 	return s.lockTTL
 }
 
-func (l *jobLease) renew(s *Scheduler, name string) {
-	defer close(l.done)
-	interval := s.lockTTL / 3
-	if interval < time.Millisecond {
-		interval = time.Millisecond
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	lastRenew := time.Now()
-	opTimeout := s.leaseOpTimeout()
-	for {
-		select {
-		case <-l.stop:
-			return
-		case <-ticker.C:
-			select {
-			case <-l.stop:
-				return
-			default:
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
-			ok, err := l.lock.Renew(ctx)
-			cancel()
-			if err == nil {
-				if ok {
-					lastRenew = time.Now()
-					continue
-				}
-				l.lost.Store(true)
-				// Stop cooperative work immediately; another instance may now
-				// own the lease.
-				l.cancel()
-				s.logger.Warn("cron: lock lost before job finished", zap.String("job", name))
-				return
-			}
-			s.logger.Warn("cron: renew lock", zap.String("job", name), zap.Error(err))
-			if time.Since(lastRenew) >= s.lockTTL {
-				// Renewal failed for a full lease TTL: the remote key has
-				// expired or may belong to another owner. Mark lost, cancel
-				// the job context, and never attempt a delete on shutdown.
-				l.lost.Store(true)
-				l.cancel()
-				s.logger.Warn("cron: lock lost after renew failures", zap.String("job", name))
-				return
-			}
-		}
-	}
-}
-
 func (l *jobLease) shutdown(s *Scheduler, name string) {
 	l.once.Do(func() {
-		close(l.stop)
-		<-l.done
-		if !l.lost.Load() {
-			ctx, cancel := context.WithTimeout(context.Background(), s.leaseOpTimeout())
-			ok, err := l.lock.Release(ctx)
-			cancel()
-			if err != nil {
-				s.logger.Warn("cron: release lock", zap.String("job", name), zap.Error(err))
-			} else if !ok {
-				l.lost.Store(true)
-				s.logger.Warn("cron: lock already lost before release", zap.String("job", name))
-			}
+		if l.heartbeat != nil {
+			l.heartbeat.Stop()
+		}
+		lost := l.lost.Load() || l.lease.Lost() || (l.heartbeat != nil && l.heartbeat.Lost())
+		if lost {
+			l.lost.Store(true)
+			l.cancel()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), s.leaseOpTimeout())
+		ok, err := l.lease.Release(ctx)
+		cancel()
+		if err != nil {
+			s.logger.Warn("cron: release lock", zap.String("job", name), zap.Error(err))
+		} else if !ok {
+			l.lost.Store(true)
+			s.logger.Warn("cron: lock already lost before release", zap.String("job", name))
 		}
 		l.cancel()
 	})
@@ -524,19 +479,33 @@ func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobL
 		stale.shutdown(s, name)
 	}
 
-	l := lock.New(s.lockCache, lockKeyPrefix+name, s.lockTTL)
+	store, ok := s.lockCache.(cache.AtomicLockStore)
+	if !ok || store == nil {
+		return nil, false, errors.New("cron: lock cache does not support atomic locks")
+	}
+	l := leasepkg.New(store, cache.KeyPrefixLock+lockKeyPrefix+name, s.lockTTL, leasepkg.WithOpTimeout(s.leaseOpTimeout()))
 	acquired, err := l.Acquire(base)
 	if err != nil || !acquired {
 		return nil, false, err
 	}
 	ctx, cancel := context.WithCancel(base)
 	nl := &jobLease{
-		lock:   l,
+		lease:  l,
 		ctx:    ctx,
 		cancel: cancel,
-		stop:   make(chan struct{}),
-		done:   make(chan struct{}),
 	}
+	nl.heartbeat = l.StartHeartbeat(ctx, leasepkg.HeartbeatHooks{
+		OnLost: func(err error) {
+			nl.lost.Store(true)
+			// Stop cooperative work immediately; another instance may now
+			// own the lease.
+			cancel()
+			s.logger.Warn("cron: lock lost before job finished", zap.String("job", name), zap.Error(err))
+		},
+		OnRenewError: func(err error) {
+			s.logger.Warn("cron: renew lock", zap.String("job", name), zap.Error(err))
+		},
+	})
 
 	var stale2 *jobLease
 	s.leasesMu.Lock()
@@ -544,6 +513,7 @@ func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobL
 		if !existing.lost.Load() && existing.ctx.Err() == nil {
 			s.leasesMu.Unlock()
 			// Another goroutine won the race inside this process; discard ours.
+			nl.heartbeat.Stop()
 			cancel()
 			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), s.leaseOpTimeout())
 			_, _ = l.Release(releaseCtx)
@@ -554,7 +524,6 @@ func (s *Scheduler) acquireLease(name string, base context.Context) (lease *jobL
 	}
 	s.leases[name] = nl
 	s.leasesMu.Unlock()
-	go nl.renew(s, name)
 	if stale2 != nil {
 		stale2.shutdown(s, name)
 	}

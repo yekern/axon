@@ -89,6 +89,7 @@ if ok, err := l.Renew(ctx); err != nil || !ok { return err } // 长任务手动�
 ```
 
 - 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 返回 `(false, nil)` 而不会误删或误续;`Do`/`DoContext` 会把释放时的 `false` 转为 `lock.ErrLost`。lost 之后不会再对后端执行删除。
+- **统一 lease/fencing（T79）**：`lease.Lease/Heartbeat` 是 lock/cron/session/database queue 共用原语；`FencingToken()` 每次成功 Acquire 递增（默认进程内单调，可用 `lease.WithFencer` 注入共享持久计数器），`CheckFencing(token)` 拒绝旧 token/已失权 owner。database queue 通过 `locked_by` + `locked_epoch` 在 SQL 更新条件中执行 fencing，旧 owner 失权后的续租/ack/重试/死信写入被拒绝。
 - 心跳每 `ttl/3` 续期一次;Renew 持续报错达到完整 TTL 也会标记 lost、取消 `DoContext` 临界区 ctx 并返回 `ErrLost`。Renew/Release 单次后端调用有界(不超过 TTL,最多 5s),不会无限阻塞。
 - `DoContext` 返回 `ErrLost` 时说明互斥保证已失效:应用应停止/回滚当前临界区并按业务幂等语义处理;`Do` 的旧签名无法取消临界区,只适合短操作。
 - 锁 key 在 cache 键空间内带 `axon:lock:` 前缀命名空间,不会与普通业务缓存键冲突。

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T78 已完成;阶段 6 后续演进任务 T79-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T79 已完成;阶段 6 后续演进任务 T80-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -831,7 +831,7 @@
 - **候选文件**：`lease/{lease.go,lease_test.go,regression_test.go}`、`lock/lock.go`、`cron/scheduler.go`、`session/manager.go`、`queue/database.go`、相关回归测试、`docs/architecture/{lock.md,cron.md,session.md,queue.md}`、`docs/manual/cache-redis-lock.md`
 - **依赖**：T37、T69
 - **验收线**：`go test ./lease ./lock ./cron ./session ./queue -count=1` 与 `go test -race ./lease ./lock ./cron ./session ./queue -count=1` 全绿；慢临界区失权立即取消；旧 owner 无法续租/释放/写入；fencing token 递增且不可回退；现有 lock/cron/session 套件不回归。
-- **回归测试**：TTL 级续租失败、并发 acquire/release、慢 handler、任务内 Stop、fencing token 旧 owner 写拒绝、数据库 lease 失权取消；**状态**：未开始
+- **回归测试**：TTL 级续租失败、并发 acquire/release、慢 handler、任务内 Stop、fencing token 旧 owner 写拒绝、数据库 lease 失权取消；**状态**：已实现
 
 ### T80 Per-Application 依赖实例化与 setter 收敛（P1）
 

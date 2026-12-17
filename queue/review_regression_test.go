@@ -437,3 +437,99 @@ func TestRedisInflightAtomicClaim(t *testing.T) {
 		t.Fatalf("atomic claim successes = %d, want 1", claimed.Load())
 	}
 }
+
+func TestDatabaseQueueFencingRejectsOldOwnerWrites(t *testing.T) {
+	q, db := testDatabaseQueue(t, 1)
+	ctx := context.Background()
+	for i, outcome := range []Outcome{Ack, Retry, DeadLetter} {
+		topic := fmt.Sprintf("fence-%d", i)
+		if err := q.Publish(ctx, topic, &Message{ID: "1", Body: []byte("x")}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		job, ok, err := q.claim(ctx, topic)
+		if err != nil || !ok {
+			t.Fatalf("claim = %v, %v, %v", job, ok, err)
+		}
+		if job.LockedBy == nil || job.LockedEpoch == 0 {
+			t.Fatalf("claimed job missing fence fields: %+v", job)
+		}
+		oldToken, oldEpoch := *job.LockedBy, job.LockedEpoch
+		if err := db.Table(q.table).Where("id = ?", job.ID).Updates(map[string]any{
+			"locked_by":    "new-owner",
+			"locked_epoch": oldEpoch + 1,
+			"locked_until": time.Now().Add(time.Minute),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		err = q.finish(ctx, job.ID, oldToken, oldEpoch, topic, &Message{ID: "1", Body: []byte("x")}, outcome)
+		if !errors.Is(err, errLeaseLost) {
+			t.Fatalf("old owner %v finish = %v, want errLeaseLost", outcome, err)
+		}
+		var row queueJob
+		if err := db.Table(q.table).Where("id = ?", job.ID).First(&row).Error; err != nil {
+			t.Fatalf("row disappeared after stale %v: %v", outcome, err)
+		}
+		if row.LockedBy == nil || *row.LockedBy != "new-owner" || row.LockedEpoch != oldEpoch+1 {
+			t.Fatalf("stale %v mutated row: %+v", outcome, row)
+		}
+		var dlq int64
+		if err := db.Table(q.table).Where("topic = ?", topic+".dlq").Count(&dlq).Error; err != nil {
+			t.Fatal(err)
+		}
+		if dlq != 0 {
+			t.Fatalf("stale %v created %d DLQ rows", outcome, dlq)
+		}
+	}
+
+	// Reclaim after expiry increments the fencing epoch monotonically.
+	topic := "fence-reclaim"
+	if err := q.Publish(ctx, topic, &Message{ID: "1", Body: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	first, ok, err := q.claim(ctx, topic)
+	if err != nil || !ok {
+		t.Fatalf("first claim = %v, %v, %v", first, ok, err)
+	}
+	if err := db.Table(q.table).Where("id = ?", first.ID).
+		Update("locked_until", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	second, ok, err := q.claim(ctx, topic)
+	if err != nil || !ok {
+		t.Fatalf("second claim = %v, %v, %v", second, ok, err)
+	}
+	if second.LockedEpoch <= first.LockedEpoch {
+		t.Fatalf("fencing epoch did not increase: first=%d second=%d", first.LockedEpoch, second.LockedEpoch)
+	}
+	if second.LockedBy == nil || first.LockedBy == nil || *second.LockedBy == *first.LockedBy {
+		t.Fatalf("reclaim did not rotate owner token: first=%+v second=%+v", first, second)
+	}
+
+	// Poisoned old-owner DLQ move is fenced too.
+	poisonTopic := "fence-poison"
+	now := time.Now()
+	if err := db.Table(q.table).Create(&queueJob{
+		Topic: poisonTopic, Payload: []byte("not-json"), AvailableAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	poison, ok, err := q.claim(ctx, poisonTopic)
+	if err != nil || !ok {
+		t.Fatalf("poison claim = %v, %v, %v", poison, ok, err)
+	}
+	if err := db.Table(q.table).Where("id = ?", poison.ID).Updates(map[string]any{
+		"locked_by": "new-owner", "locked_epoch": poison.LockedEpoch + 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := q.deadLetterPoison(ctx, poison, poisonTopic); !errors.Is(err, errLeaseLost) {
+		t.Fatalf("stale poison DLQ = %v, want errLeaseLost", err)
+	}
+	var poisonDLQ int64
+	if err := db.Table(q.table).Where("topic = ?", poisonTopic+".dlq").Count(&poisonDLQ).Error; err != nil {
+		t.Fatal(err)
+	}
+	if poisonDLQ != 0 {
+		t.Fatalf("stale poison holder created %d DLQ rows", poisonDLQ)
+	}
+}

@@ -130,6 +130,35 @@ func TestDoContextMarksLostAfterRenewErrorsReachTTL(t *testing.T) {
 	}
 }
 
+func TestLockFencingTokenIsAdditiveAndMonotonic(t *testing.T) {
+	ctx := context.Background()
+	c := newMemoryCache(t)
+	l := lock.New(c, "fence-lock", time.Minute)
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("Acquire = %v, %v", ok, err)
+	}
+	first := l.FencingToken()
+	if first == 0 || l.CheckFencing(first) != nil {
+		t.Fatalf("first fencing token = %d, check=%v", first, l.CheckFencing(first))
+	}
+	if ok, err := l.Release(ctx); err != nil || !ok {
+		t.Fatalf("Release = %v, %v", ok, err)
+	}
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("second Acquire = %v, %v", ok, err)
+	}
+	second := l.FencingToken()
+	if second <= first {
+		t.Fatalf("fencing token did not increase: %d then %d", first, second)
+	}
+	if err := l.CheckFencing(first); !errors.Is(err, lock.ErrLost) {
+		t.Fatalf("old fencing token accepted: %v", err)
+	}
+	if err := l.CheckFencing(second); err != nil {
+		t.Fatalf("current fencing token rejected: %v", err)
+	}
+}
+
 func TestRenewAndReleaseUseBoundedContext(t *testing.T) {
 	ctx := context.Background()
 	base := newMemoryCache(t)

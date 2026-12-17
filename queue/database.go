@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/lease"
 )
 
 const (
@@ -37,7 +38,8 @@ type queueJob struct {
 	Payload     []byte     `gorm:"not null"`
 	AvailableAt time.Time  `gorm:"not null;index"`
 	LockedUntil *time.Time `gorm:"index"`
-	LockedBy    *string    `gorm:"size:64;index"` // lease owner token
+	LockedBy    *string    `gorm:"size:64;index"`      // lease owner token
+	LockedEpoch uint64     `gorm:"not null;default:0"` // monotonic fencing epoch per row
 }
 
 // databaseQueue stores messages in a SQL table and polls for work. It uses a
@@ -293,36 +295,47 @@ func (q *databaseQueue) processClaimed(ctx context.Context, topic string, job *q
 	if job.LockedBy != nil {
 		token = *job.LockedBy
 	}
+	epoch := job.LockedEpoch
 	jobCtx, jobCancel := context.WithCancel(ctx)
 	defer jobCancel()
-	var lost atomic.Bool
-	stopRenew := make(chan struct{})
-	renewDone := make(chan struct{})
-	go q.renewLease(job.ID, token, jobCancel, stopRenew, renewDone, &lost)
+	// The unified lease heartbeat renews this row's DB lease with a bounded
+	// context and cancels the handler when the token/epoch stops matching.
+	hb := lease.StartHeartbeat(jobCtx, lease.HeartbeatConfig{
+		TTL:         q.lease,
+		OpTimeout:   q.renewTimeoutDuration(),
+		MaxFailures: q.renewFailLimit,
+		Renew: func(renewCtx context.Context) (bool, error) {
+			rows, err := q.updateLeaseRow(renewCtx, job.ID, token, epoch, time.Now().Add(q.lease))
+			return rows > 0, err
+		},
+		OnLost: func(error) { jobCancel() },
+	})
 	outcome, _ := Process(jobCtx, &msg, handler, q.retryMax)
-	close(stopRenew)
-	<-renewDone
-	if lost.Load() {
+	hb.Stop()
+	if hb.Lost() || hb.Err() != nil {
 		// Ownership was lost; another consumer may already own/reprocess this row.
 		// Do not ack, requeue, or dead-letter stale work over it.
 		return errLeaseLost
 	}
-	return q.finish(ctx, job.ID, token, topic, &msg, outcome)
+	return q.finish(ctx, job.ID, token, epoch, topic, &msg, outcome)
 }
 
-// deadLetterPoison moves an undecodable row to <topic>.dlq atomically.
+// deadLetterPoison moves an undecodable row to <topic>.dlq atomically, fenced
+// by both the owner token and the row's monotonic lease epoch.
 func (q *databaseQueue) deadLetterPoison(ctx context.Context, job *queueJob, topic string) error {
 	token := ""
 	if job.LockedBy != nil {
 		token = *job.LockedBy
 	}
 	return q.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Table(q.table).Where("id = ? AND locked_by = ?", job.ID, token).Delete(&queueJob{})
+		res := tx.Table(q.table).
+			Where("id = ? AND locked_by = ? AND locked_epoch = ?", job.ID, token, job.LockedEpoch).
+			Delete(&queueJob{})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return nil // lost ownership; another consumer handles it
+			return errLeaseLost // lost ownership; another consumer handles it
 		}
 		return tx.Table(q.table).Create(&queueJob{
 			Topic:       topic + ".dlq",
@@ -355,14 +368,25 @@ func (q *databaseQueue) claim(ctx context.Context, topic string) (*queueJob, boo
 	}
 	res := q.db.WithContext(ctx).Table(q.table).
 		Where("id = ? AND (locked_until IS NULL OR locked_until < ?)", job.ID, now).
-		Updates(map[string]any{"locked_until": now.Add(q.lease), "locked_by": token})
+		Updates(map[string]any{
+			"locked_until": now.Add(q.lease),
+			"locked_by":    token,
+			"locked_epoch": gorm.Expr("locked_epoch + 1"),
+		})
 	if res.Error != nil {
 		return nil, false, fmt.Errorf("queue: database lock: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return nil, false, nil // another consumer won the race
 	}
+	var claimed queueJob
+	if err := q.db.WithContext(ctx).Table(q.table).
+		Where("id = ? AND locked_by = ?", job.ID, token).
+		First(&claimed).Error; err != nil {
+		return nil, false, fmt.Errorf("queue: database lock read: %w", err)
+	}
 	job.LockedBy = &token
+	job.LockedEpoch = claimed.LockedEpoch
 	return &job, true, nil
 }
 
@@ -372,51 +396,6 @@ func newLeaseToken() (string, error) {
 		return "", fmt.Errorf("queue: lease token: %w", err)
 	}
 	return hex.EncodeToString(b), nil
-}
-
-func (q *databaseQueue) renewLease(id uint64, token string, cancelJob context.CancelFunc, stop <-chan struct{}, done chan<- struct{}, lost *atomic.Bool) {
-	defer close(done)
-	interval := q.lease / 3
-	if interval <= 0 {
-		return
-	}
-	limit := q.renewFailLimit
-	if limit <= 0 {
-		limit = defaultRenewFailLimit
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	failures := 0
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			// Renew with an independent bounded context. The consumer/parent
-			// context may already be canceled during shutdown, but lease
-			// bookkeeping must still be able to finish or report loss.
-			ctx, cancel := context.WithTimeout(context.Background(), q.renewTimeoutDuration())
-			rows, err := q.updateLeaseRow(ctx, id, token, time.Now().Add(q.lease))
-			cancel()
-			if err != nil {
-				failures++
-				if failures >= limit {
-					lost.Store(true)
-					cancelJob()
-					return
-				}
-				continue
-			}
-			if rows == 0 {
-				// The row vanished or its locked_by token changed: ownership is
-				// definitively lost, so stop the handler immediately.
-				lost.Store(true)
-				cancelJob()
-				return
-			}
-			failures = 0
-		}
-	}
 }
 
 func (q *databaseQueue) renewTimeoutDuration() time.Duration {
@@ -433,17 +412,17 @@ func (q *databaseQueue) renewTimeoutDuration() time.Duration {
 	return timeout
 }
 
-func (q *databaseQueue) updateLeaseRow(ctx context.Context, id uint64, token string, until time.Time) (int64, error) {
+func (q *databaseQueue) updateLeaseRow(ctx context.Context, id uint64, token string, epoch uint64, until time.Time) (int64, error) {
 	if q.updateLease != nil {
 		return q.updateLease(ctx, id, token, until)
 	}
 	res := q.db.WithContext(ctx).Table(q.table).
-		Where("id = ? AND locked_by = ?", id, token).
+		Where("id = ? AND locked_by = ? AND locked_epoch = ?", id, token, epoch).
 		Update("locked_until", until)
 	return res.RowsAffected, res.Error
 }
 
-func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic string, msg *Message, outcome Outcome) error {
+func (q *databaseQueue) finish(ctx context.Context, id uint64, token string, epoch uint64, topic string, msg *Message, outcome Outcome) error {
 	finCtx := ctx
 	if finCtx == nil || finCtx.Err() != nil {
 		finCtx = context.Background()
@@ -451,8 +430,12 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic stri
 	db := q.db.WithContext(finCtx).Table(q.table)
 	switch outcome {
 	case Ack:
-		if err := db.Where("id = ? AND locked_by = ?", id, token).Delete(&queueJob{}).Error; err != nil {
-			return fmt.Errorf("queue: database ack: %w", err)
+		res := db.Where("id = ? AND locked_by = ? AND locked_epoch = ?", id, token, epoch).Delete(&queueJob{})
+		if res.Error != nil {
+			return fmt.Errorf("queue: database ack: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return errLeaseLost
 		}
 		return nil
 	case Retry:
@@ -461,13 +444,17 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic stri
 		if err != nil {
 			return fmt.Errorf("queue: marshal retry: %w", err)
 		}
-		if err := db.Where("id = ? AND locked_by = ?", id, token).Updates(map[string]any{
+		res := db.Where("id = ? AND locked_by = ? AND locked_epoch = ?", id, token, epoch).Updates(map[string]any{
 			"payload":      payload,
 			"available_at": time.Now(),
 			"locked_until": nil,
 			"locked_by":    nil,
-		}).Error; err != nil {
-			return fmt.Errorf("queue: database requeue: %w", err)
+		})
+		if res.Error != nil {
+			return fmt.Errorf("queue: database requeue: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return errLeaseLost
 		}
 		return nil
 	case DeadLetter:
@@ -476,12 +463,14 @@ func (q *databaseQueue) finish(ctx context.Context, id uint64, token, topic stri
 			return fmt.Errorf("queue: marshal dead-letter: %w", err)
 		}
 		err = q.db.WithContext(finCtx).Transaction(func(tx *gorm.DB) error {
-			res := tx.Table(q.table).Where("id = ? AND locked_by = ?", id, token).Delete(&queueJob{})
+			res := tx.Table(q.table).
+				Where("id = ? AND locked_by = ? AND locked_epoch = ?", id, token, epoch).
+				Delete(&queueJob{})
 			if res.Error != nil {
 				return res.Error
 			}
 			if res.RowsAffected == 0 {
-				return nil // lost ownership; do not duplicate the DLQ row
+				return errLeaseLost // lost ownership; do not duplicate the DLQ row
 			}
 			return tx.Table(q.table).Create(&queueJob{
 				Topic:       topic + ".dlq",
