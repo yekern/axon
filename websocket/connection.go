@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
@@ -28,6 +29,9 @@ type Connection struct {
 
 	once sync.Once
 	done chan struct{}
+
+	runStarted atomic.Bool
+	runDone    chan struct{}
 }
 
 func newConnection(ws *gorilla.Conn, m *Manager, id *support.Identity) *Connection {
@@ -38,6 +42,7 @@ func newConnection(ws *gorilla.Conn, m *Manager, id *support.Identity) *Connecti
 		send:    make(chan []byte, 256),
 		rooms:   make(map[string]struct{}),
 		done:    make(chan struct{}),
+		runDone: make(chan struct{}),
 	}
 }
 
@@ -85,8 +90,22 @@ func (c *Connection) Send(data []byte) bool {
 // run starts the write pump goroutine and blocks in the read pump until the
 // connection closes.
 func (c *Connection) run() {
-	go c.writePump()
+	if !c.runStarted.CompareAndSwap(false, true) {
+		return
+	}
+	defer func() {
+		if c.runDone != nil {
+			close(c.runDone)
+		}
+	}()
+	var writeWG sync.WaitGroup
+	writeWG.Add(1)
+	go func() {
+		defer writeWG.Done()
+		c.writePump()
+	}()
 	c.readPump()
+	writeWG.Wait()
 }
 
 func (c *Connection) writePump() {

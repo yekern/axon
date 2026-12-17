@@ -159,10 +159,10 @@ func Run(opts Options) error
 
 **优雅关闭（挂接点）**：`serve` 捕获 `SIGINT`/`SIGTERM`，按序收尾：
 
-1. 停止接收新请求——HTTP `Server.Shutdown`（等待 `server.shutdown_timeout`，超时强制退出）；
-2. 逆序执行各 Provider 自注册的 `Close` hook（queue `Close`、cron `Stop`、ws 断开等在各自 Provider 里注册）；
-3. 关闭长连接——WebSocket 发关闭帧；
-4. `logger.Sync()` flush 日志。
+1. 停止接收新请求——`Router.BeginDrain()` 拒绝新请求(503)，同时并发调用 `WebSocket.CloseWithTimeout` 断开长连接并等待读写泵退出；
+2. HTTP `Server.Shutdown` 等待在途请求(最多 `server.shutdown_timeout`)；超时后取消 `BaseContext` 使所有请求 context 取消并 `Server.Close()` 强制关闭连接，再在有界 grace(`min(max(shutdown_timeout, 250ms), 2s)`)内等待 `Router.WaitActive` 覆盖的 HTTP/WS 升级 handler 退出；Session post-handler `Save` 位于 handler 内，因此一定在资源关闭前完成；
+3. 等待 WebSocket 关闭完成后，逆序执行各 Provider 自注册的 `Close` hook（ws/cache/redis/database/queue/cron 等）；
+4. `logger.Sync()` flush 日志。超过 bounded grace 仍未退出的异常 handler 按明确超时策略记录后继续清理，避免无限阻塞进程退出。
 
 关闭 hook 与 readiness probe 由**各自 `Application` 拥有**（`app.OnClose(fn)`、`app.RegisterProbe(name, fn)`、`app.RunProbes()`、`app.Close()`）；bootstrap/assemble 在构造资源时直接挂到当前 app，重复/多应用互不清空。`bootstrap.OnClose` / `bootstrap.RegisterProbe` / `bootstrap.RunCloseHooks` / `bootstrap.RunProbes` 保留为兼容入口：有活跃 app 时委托最近启动/正在启动的 `Application`，无活跃 app（例如未 boot 的业务命令）时落到独立 fallback lifecycle；多应用代码应使用 `app.*` 方法。所有 hook/probe 拒绝 nil，运行期逐个 recover panic（记录 stack）；`/readyz` 直接调用所属 `app.RunProbes()`，panic probe 作为失败项返回 503 而不击穿连接。close hooks 仍按注册逆序（LIFO）执行并消费一次。
 

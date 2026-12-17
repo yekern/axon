@@ -19,6 +19,8 @@ import (
 	"github.com/yekern/axon/support"
 )
 
+const defaultWSCloseTimeout = 2 * time.Second
+
 // Manager is the in-process hub: it tracks connections and rooms and routes
 // broadcasts (locally, or through the bus when one is configured).
 type Manager struct {
@@ -34,7 +36,8 @@ type Manager struct {
 	conns  map[*Connection]struct{}
 	rooms  map[string]map[*Connection]struct{}
 
-	closeOnce sync.Once
+	closeOnce    sync.Once
+	closeTimeout time.Duration
 }
 
 // NewManager builds the hub from WSConfig. bus may be nil (single-instance,
@@ -55,6 +58,7 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 		allowedOrigins: cfg.AllowedOrigins,
 		conns:          make(map[*Connection]struct{}),
 		rooms:          make(map[string]map[*Connection]struct{}),
+		closeTimeout:   defaultWSCloseTimeout,
 	}
 	m.upgrader = gorilla.Upgrader{
 		ReadBufferSize:   1024,
@@ -279,8 +283,20 @@ func (m *Manager) ConnCount() int {
 	return len(m.conns)
 }
 
-// Close disconnects every connection and closes the bus (graceful shutdown).
+// Close disconnects every connection and closes the bus (graceful shutdown),
+// waiting up to the manager's default close timeout for in-flight connection
+// pumps to exit.
 func (m *Manager) Close() {
+	m.CloseWithTimeout(m.closeTimeout)
+}
+
+// CloseWithTimeout disconnects every connection and closes the bus. It waits
+// for started read/write pumps to exit until timeout expires, then returns even
+// if a misbehaving connection handler is still stuck (bounded shutdown policy).
+func (m *Manager) CloseWithTimeout(timeout time.Duration) {
+	if timeout < 0 {
+		timeout = 0
+	}
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
 		m.closed = true
@@ -289,9 +305,42 @@ func (m *Manager) Close() {
 			conns = append(conns, c)
 		}
 		m.mu.Unlock()
+
+		deadline := time.Now().Add(timeout)
+		var closeWG sync.WaitGroup
 		for _, c := range conns {
-			c.close()
+			closeWG.Add(1)
+			go func(c *Connection) {
+				defer closeWG.Done()
+				c.close()
+			}(c)
 		}
+		waitUntil := func(ch <-chan struct{}) {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return
+			}
+			timer := time.NewTimer(remaining)
+			defer timer.Stop()
+			select {
+			case <-ch:
+			case <-timer.C:
+			}
+		}
+		closeDone := make(chan struct{})
+		go func() {
+			closeWG.Wait()
+			close(closeDone)
+		}()
+		waitUntil(closeDone)
+		for _, c := range conns {
+			if !c.runStarted.Load() {
+				continue
+			}
+			waitUntil(c.runDone)
+		}
+		// Ensure the close goroutines themselves completed if time remains.
+		waitUntil(closeDone)
 		if m.bus != nil {
 			_ = m.bus.Close()
 		}

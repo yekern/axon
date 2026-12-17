@@ -600,11 +600,11 @@
 
 - **来源**：F-15、P-3（Shutdown 超时后 `srv.Close` 立即释放共享资源；hijacked WS 不等待）
 - **行为**：追踪活动 HTTP handler 与 hijacked WebSocket 连接；`shutdown_timeout` 到期后取消请求 context/关闭连接，并在有界等待后（或明确超时策略）才执行依赖资源 close hooks；`websocket.Manager.Close` 等待 connection pumps/Upgrade handler 退出；保证 Session post-handler Save 不在资源关闭后执行。
-- **文件**：`bootstrap/serve.go`、`router/router.go`、`websocket/manager.go`、`bootstrap/serve_test.go`、`bootstrap/shutdown_test.go`（新增）、`websocket/websocket_test.go`
+- **文件**：`bootstrap/serve.go`、`bootstrap/shutdown_test.go`（新增）、`router/router.go`、`router/regression_test.go`、`websocket/connection.go`、`websocket/manager.go`、`websocket/websocket_test.go`、`docs/architecture/core-architecture.md`、`docs/manual/bootstrap-config.md`、`docs/architecture/websocket.md`
 - **依赖**：T8、T48
 - **验收线**：`go test ./bootstrap ./websocket` 全绿；慢 handler 超过 `shutdown_timeout` 时 DB/Redis/cache close hooks 不在 handler 仍访问资源时执行；活动 WebSocket 连接在 SIGTERM 下有界退出，不再有资源关闭后写入；正常 shutdown 退出码 0。
 - **回归测试**：新增慢 handler + shutdown timeout、活动 WebSocket + SIGTERM、连接关闭期间 handler 访问 DB/cache 的集成测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T60 SMS 部分失败契约与 Notification dedup（必须修复 · P1）
 

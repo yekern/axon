@@ -100,6 +100,38 @@ func TestHub(t *testing.T) {
 	assertRead(t, c1, "bye")
 }
 
+func TestManagerCloseWaitsForPumps(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	m := ws.NewManager(config.WSConfig{}, nil)
+	r := router.NewRouter("")
+	r.SetWebSocket(m)
+	r.Upgrade("/ws", func(c *router.Context, conn *ws.Connection) {})
+	s := httptest.NewServer(r.Handler())
+	defer s.Close()
+	c := dial(t, wsURL(s.URL)+"/ws", nil)
+	defer c.Close()
+	waitFor(t, func() bool { return m.ConnCount() == 1 && r.ActiveRequests() == 1 })
+
+	closed := make(chan struct{})
+	go func() {
+		m.CloseWithTimeout(time.Second)
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Manager.CloseWithTimeout did not return")
+	}
+	waitFor(t, func() bool { return r.ActiveRequests() == 0 })
+	if got := m.ConnCount(); got != 0 {
+		t.Fatalf("ConnCount after close = %d, want 0", got)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, _, err := c.ReadMessage(); err == nil {
+		t.Fatal("client websocket remained open after manager close")
+	}
+}
+
 func TestRoom(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	m := ws.NewManager(config.WSConfig{}, nil)

@@ -19,7 +19,7 @@
 - **入站消息**：`Connection.OnMessage(func(*Connection, []byte))` 注册文本/二进制帧回调（在 `onConnect` 内、`Run` 前调用；nil 清除）。回调运行在读泵 goroutine，阻塞会停止读取与 pong 处理，长任务应自行派发；handler panic 会被 recover 并记录日志。未注册回调时入站帧按原行为丢弃。
 - **定向投递边界**：`SendToUser(userID, data)` 按 `Identity.UserID` 匹配所有连接；多租户/多 guard 若存在同名 userID，需使用全局唯一 ID 或在业务侧封装带租户的定向发送。
 - **升级鉴权**：JWT **不放 query**（会被 `AccessLog`/代理记录）；握手时放 `Sec-WebSocket-Protocol` 子协议或 `Authorization` 头（或一次性 ticket），升级前走同一套 `Auth` 中间件校验权限码。浏览器子协议支持 `["Bearer", "<jwt>"]`（服务端回显 `Bearer`）或单个 JWT 形状的协议 token；原始客户端仍可用 `Authorization: Bearer <jwt>` 或 `Sec-WebSocket-Protocol: Bearer <jwt>`。`onConnect` panic 会关闭并注销已升级连接，不泄漏。
-- **路由内省**：`Router.Upgrade(path, ...)` 纳入 `Route` 元数据与 `Routes()`，`routes:list` 可列出 WS 路由与权限；升级后连接随优雅关闭（[core-architecture.md](core-architecture.md) §3）统一断开。
+- **路由内省**：`Router.Upgrade(path, ...)` 纳入 `Route` 元数据与 `Routes()`，`routes:list` 可列出 WS 路由与权限；升级后连接随优雅关闭（[core-architecture.md](core-architecture.md) §3）统一断开。`Manager.Close()`/`CloseWithTimeout()` 会关闭全部连接、等待读写泵（及升级 handler 退出由 `Router.WaitActive` 协同）并在有界超时后关闭 bus。
 
 ## 3. 配置
 

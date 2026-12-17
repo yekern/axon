@@ -1,12 +1,14 @@
 package router
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMaxBodyGuardRunsBeforeGlobalMiddleware(t *testing.T) {
@@ -116,6 +118,53 @@ func TestBuildConvertsGinConflictToError(t *testing.T) {
 	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/users/1", nil))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("Handler after conflict = %d, want 500", w.Code)
+	}
+}
+
+func TestHandlerDrainRejectsNewRequestsAndWaitsActive(t *testing.T) {
+	r := newTestRouter(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	r.GET("/x", func(c *Context) {
+		close(started)
+		<-release
+		c.String(http.StatusOK, "ok")
+	})
+	h := r.Handler()
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+		done <- w.Code
+	}()
+	<-started
+	if got := r.ActiveRequests(); got != 1 {
+		t.Fatalf("ActiveRequests = %d, want 1", got)
+	}
+	r.BeginDrain()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("request during drain = %d, want 503", w.Code)
+	}
+	waitCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- r.WaitActive(waitCtx) }()
+	select {
+	case err := <-waitErr:
+		t.Fatalf("WaitActive returned early while handler running: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("in-flight request status = %d, want 200", code)
+	}
+	if err := <-waitErr; err != nil {
+		t.Fatalf("WaitActive: %v", err)
+	}
+	if got := r.ActiveRequests(); got != 0 {
+		t.Fatalf("ActiveRequests after drain = %d, want 0", got)
 	}
 }
 

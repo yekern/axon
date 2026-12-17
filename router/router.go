@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -49,6 +50,11 @@ type Router struct {
 	handlerOnce     sync.Once
 	handler         http.Handler
 	handlerErr      error
+
+	drainMu    sync.Mutex
+	draining   bool
+	activeReqs int
+	activeZero chan struct{}
 }
 
 // NewRouter creates a Router over a bare gin engine (no default middleware;
@@ -160,7 +166,7 @@ func (r *Router) Routes() []RouteInfo {
 // panicking in serve; Bootstrap still calls Build explicitly and returns the
 // error during startup.
 func (r *Router) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.handlerOnce.Do(func() {
 			r.handlerErr = r.Build()
 			if r.handlerErr == nil {
@@ -174,6 +180,77 @@ func (r *Router) Handler() http.Handler {
 		}
 		r.handler.ServeHTTP(w, req)
 	})
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !r.beginRequest() {
+			err := *axonhttp.ErrInternal
+			err.HTTP = http.StatusServiceUnavailable
+			err.Message = "server is shutting down"
+			writeRouterError(w, &err)
+			return
+		}
+		defer r.endRequest()
+		inner.ServeHTTP(w, req)
+	})
+}
+
+// BeginDrain stops accepting new HTTP requests through this router's handler
+// and allows WaitActive to wait for in-flight handlers. Safe to call more than
+// once; requests arriving after BeginDrain receive 503.
+func (r *Router) BeginDrain() {
+	r.drainMu.Lock()
+	r.draining = true
+	r.drainMu.Unlock()
+}
+
+func (r *Router) beginRequest() bool {
+	r.drainMu.Lock()
+	defer r.drainMu.Unlock()
+	if r.draining {
+		return false
+	}
+	if r.activeReqs == 0 {
+		r.activeZero = make(chan struct{})
+	}
+	r.activeReqs++
+	return true
+}
+
+func (r *Router) endRequest() {
+	r.drainMu.Lock()
+	r.activeReqs--
+	if r.activeReqs == 0 && r.activeZero != nil {
+		close(r.activeZero)
+	}
+	r.drainMu.Unlock()
+}
+
+// ActiveRequests returns the number of HTTP handler invocations currently in
+// flight, including upgraded WebSocket handlers waiting in Run.
+func (r *Router) ActiveRequests() int {
+	r.drainMu.Lock()
+	defer r.drainMu.Unlock()
+	return r.activeReqs
+}
+
+// WaitActive blocks until all in-flight HTTP handlers return or ctx expires.
+// BeginDrain should be called first so no new handlers start while waiting.
+func (r *Router) WaitActive(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r.drainMu.Lock()
+	if r.activeReqs == 0 {
+		r.drainMu.Unlock()
+		return nil
+	}
+	zero := r.activeZero
+	r.drainMu.Unlock()
+	select {
+	case <-zero:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *Router) newHTTPHandler() http.Handler {
