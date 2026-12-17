@@ -114,4 +114,3 @@ func TestMigrate(t *testing.T) {
 		t.Fatal("expected singular table name 'order'")
 	}
 }
-
