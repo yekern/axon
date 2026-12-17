@@ -82,6 +82,7 @@ var kinds = map[string]kindSpec{
 	"handler":    {"handler.go.tmpl", "internal/handlers", "", ".go", "handlers"},
 	"service":    {"service.go.tmpl", "internal/services", "", ".go", "services"},
 	"provider":   {"provider.go.tmpl", "app", "provider_", ".go", "app"},
+	"command":    {"command.go.tmpl", "app/console", "", ".go", "console"},
 	"middleware": {"middleware.go.tmpl", "app/middleware", "", ".go", "middleware"},
 	"factory":    {"factory.go.tmpl", "database/factories", "", ".go", "factories"},
 	"seeder":     {"seeder.go.tmpl", "database/seeders", "", ".go", "seeders"},
