@@ -26,6 +26,14 @@ func TestOSS(t *testing.T) {
 	if got := s.URL(context.Background(), "k.txt"); got != "https://cdn.example.com/k.txt" {
 		t.Fatalf("mock URL = %q", got)
 	}
+	// endpoint with a scheme is normalized (no double scheme in URLs)
+	withScheme, err := newOSS(config.StorageDisk{Driver: "oss", Bucket: "mybucket", Endpoint: "https://oss-cn-hangzhou.aliyuncs.com", AccessKey: "AK", SecretKey: "SK"})
+	if err != nil {
+		t.Fatalf("newOSS with scheme: %v", err)
+	}
+	if got := withScheme.URL(context.Background(), "k.txt"); got != "https://mybucket.oss-cn-hangzhou.aliyuncs.com/k.txt" {
+		t.Fatalf("oss URL with scheme = %q", got)
+	}
 
 	// real path (with AK) — no connection at construction
 	real, err := newOSS(config.StorageDisk{Driver: "oss", Bucket: "mybucket", Endpoint: "oss-cn.aliyuncs.com", AccessKey: "AK", SecretKey: "SK"})
@@ -119,6 +127,15 @@ func TestKodo(t *testing.T) {
 	// missing bucket is a config error
 	if _, err := newKodo(config.StorageDisk{Driver: "kodo", AccessKey: "AK", SecretKey: "SK"}); err == nil {
 		t.Fatal("newKodo without bucket succeeded, want error")
+	}
+	// signed URLs carry https:// and escape keys
+	kd, err := newKodo(config.StorageDisk{Driver: "kodo", Bucket: "b", AccessKey: "AK", SecretKey: "SK", Domain: "https://cdn.example.com"})
+	if err != nil {
+		t.Fatalf("newKodo with domain: %v", err)
+	}
+	signed, err := kd.SignedURL(context.Background(), "a b.txt", 60)
+	if err != nil || !strings.HasPrefix(signed, "https://cdn.example.com/") || !strings.Contains(signed, "a%20b.txt") {
+		t.Fatalf("kodo signed URL = %q, %v", signed, err)
 	}
 }
 

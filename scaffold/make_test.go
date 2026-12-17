@@ -156,6 +156,30 @@ func TestMakeMigration(t *testing.T) {
 	}
 }
 
+func TestMakeModelTimeImport(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "model", "Event", "title:string published_at:time.Time"); err != nil {
+		t.Fatalf("Make model time.Time: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/models/event.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{`"time"`, "PublishedAt time.Time"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("event.go missing %q:\n%s", want, got)
+		}
+	}
+	// Unsupported package-qualified types fail before writing.
+	if err := Make(dir, "model", "Bad", "when:other.Type"); err == nil {
+		t.Fatal("unsupported field package should error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "internal/models/bad.go")); !os.IsNotExist(err) {
+		t.Fatalf("failed model generation left a file behind: %v", err)
+	}
+}
+
 func TestMakeNonProjectDir(t *testing.T) {
 	dir := t.TempDir() // no go.mod
 	if err := Make(dir, "model", "User", ""); err == nil {

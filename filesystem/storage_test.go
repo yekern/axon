@@ -226,6 +226,35 @@ func TestCopyMove(t *testing.T) {
 	}
 }
 
+func TestDiskEmptySelectsDefault(t *testing.T) {
+	fs, err := New(config.StorageConfig{
+		Default: "local",
+		Disks:   map[string]config.StorageDisk{"local": {Driver: "local", Path: "/storage"}},
+	}, "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := fs.Disk("")
+	if err != nil || d != fs.Default() {
+		t.Fatalf("Disk(\"\") = %v, %v; want default disk", d, err)
+	}
+}
+
+func TestLocalListSortedLimit(t *testing.T) {
+	l := testLocal(t)
+	ctx := context.Background()
+	if err := l.Put(ctx, "a/z.txt", strings.NewReader("z"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Put(ctx, "a-b.txt", strings.NewReader("b"), 1); err != nil {
+		t.Fatal(err)
+	}
+	list, err := l.List(ctx, "", 1)
+	if err != nil || len(list) != 1 || list[0].Key != "a-b.txt" {
+		t.Fatalf("List limit=1 = %+v, %v; want lexicographically first key a-b.txt", list, err)
+	}
+}
+
 func TestS3(t *testing.T) {
 	if _, err := newS3(config.StorageDisk{Driver: "s3"}); err == nil {
 		t.Fatal("newS3 without endpoint succeeded")
