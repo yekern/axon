@@ -72,6 +72,7 @@ func (m *Model) BeforeCreate(tx *gorm.DB) error   // ID 为空时生成雪花 ID
 
 - **ID 策略**：`Model` 基类主键固定 `uint64`，`app.id_strategy` 支持 `snowflake | auto`（auto=DB 自增、`BeforeCreate` 跳过生成）；`snowflake` 用 `bwmarrin/snowflake` 保证分布式唯一、时序递增，节点号由 `app.snowflake_node`（0..1023，默认 1）配置——**多实例部署必须为每个实例配置不同节点号**，否则同一毫秒内会生成重复 ID。**uuid 主键用独立的 `UUIDModel` 基类**（`ID string` + `type:char(36)`，`BeforeCreate` 生成 UUID），不通过 `id_strategy` 切换。
 - **生产 AutoMigrate 保护(T88)**：`database.AutoMigrate` 优先读取连接的 Application `Scope.Env`（`ApplyScope`/`Manager.SetScope` 绑定），无 scope 时回退进程级 `database.CurrentEnv` 兼容 shim；production 下直接返回错误，只允许版本化迁移。不同 Application 的本地/生产 scope 可并存互不覆盖。
+- **Scope cipher 绑定(T89)**：`database.Scope` 增加 `Cipher *crypt.Cipher`;`ApplyScope` 在 Create/Update/Query/Delete 回调中保存 scope 并把 cipher 注入 GORM statement context,供 `crypt.Encrypted.GormValue` 使用;bootstrap 将 `app.Cipher()` 传给 `Manager.SetScope`。未绑定 scope/手动构造的 DB 仍回退全局 `crypt.Default`。
 - **软删除内建**：`gorm.DeletedAt` 类型使查询/删除自动过滤已删记录；`Unscoped()` 逃逸。
 - 业务模型嵌入 `database.Model` 即获得主键/时间戳/软删/ID 生成，无需重复。
 
@@ -178,3 +179,4 @@ func FromRoute[T any](gc RouteContext, repo *Repository[T], param string, dest *
 - T29 gorm 二次封装：`Model` 基类（雪花 ID + 软删）+ 泛型 `Repository` + `Query/ListResult` + ID 策略可配；验收 `go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTransaction|TestSnowflake'`
 - T87 数据绑定与 router 解耦：neutral `RouteContext`/纯 `database.BindByID`、`router.BindByID` 适配层、`database.FromRoute` 弃用兼容、database 无 gin/http 依赖回归。
 - T88 Application 时区与数据库作用域闭环：`ScopeForDB`/AutoMigrate scope env、cron location 注入、util `LocationOrDefault` 显式时区路径。
+- T89 `crypt.Encrypted` 与 DB/App cipher 作用域绑定：Scope.Cipher、GORM context 注入、v3 key-id 注册表读取与无 scope 兼容。

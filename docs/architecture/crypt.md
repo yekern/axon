@@ -28,7 +28,7 @@ func HashPassword(plain string) (string, error)        // bcrypt.DefaultCost；>
 func VerifyPassword(plain, hash string) bool           // 不匹配/非法 hash/超长返回 false
 ```
 
-- **敏感字段落库**：`crypt.Encrypted` 实现 gorm `Valuer/Scanner`，模型字段声明为 `crypt.Encrypted` 即写入前自动加密、读出自动解密，业务无感（`Scan(nil)` 安全）。
+- **敏感字段落库(T89)**：`crypt.Encrypted` 实现 gorm `GormValue`/`Scanner`(保留 driver.Valuer 兼容)，模型字段声明为 `crypt.Encrypted` 即写入前自动加密、读出自动解密，业务无感(`Scan(nil)` 安全)。Database Scope 携带所属 Application cipher;`ApplyScope` 在 GORM Create/Update/Query/Delete 回调中通过 `crypt.WithCipher` 注入 statement context,`GormValue` 优先使用 context cipher、无 scope 回退 `crypt.Default`;`Scan` 对 v3 密文按 key-id 从已注册 keyring 精确解析,旧 v1/v2 走 Default 兼容。多 Application 不同 key 并发写/读加密字段互不串扰,无 cipher/未知 key id 明确错误。
 - **密钥来源(T82)**：`app.key` 为当前必需密钥；`previous_key`(兼容单代)与 `previous_keys`(多代数组，新→旧)可选，环境变量 `AXON_APP_PREVIOUS_KEY` / `AXON_APP_PREVIOUS_KEYS` 也可注入。缺失/非法当前 key 或非法 previous key 在启动期/构造 `NewCipher*` 时明确失败。
 - **多代 keyring 与 metadata**：`NewCipherKeyring(current, previous...)` 构造有序 keyring(当前→previous 新→旧,重复去重)；`KeyID()` 为当前密钥 SHA-256 前 8 字节 hex。新密文格式 `v3:<key-id>:base64(nonce||ciphertext||tag)`；`v3` 按 key-id 精确解密，缺失返回 `ErrMissingKey`。旧 `v1/v2/无前缀` 密文在 GCM 认证保护下依次尝试全部 keyring 密钥兼容读取，全部失败返回 `ErrMissingKey`；未知前缀 `ErrUnknownVersion`。`NeedsReencrypt` 用于判断是否为当前 key-id 的 v3；`DecryptBytes` 同样遍历 keyring。HMAC 新增 `VerifyHMAC/VerifyHMACBytes` 遍历 keyring(cookie previous-key 验签)。
 - **轮换/重加密工具**：`crypt:reencrypt`(别名 `reencrypt`)按表/列分批扫描 `crypt.Encrypted` 密文，`--dry-run` 校验统计；每批事务更新并以旧值条件做并发保护；`--backup-file` 追加旧/新值 JSONL 回滚日志，`--rollback-file` 校验后恢复；`--error-file` 记录失败行；当前 key-id 的 v3 行幂等跳过，失败批回滚后重跑续跑。
@@ -53,3 +53,4 @@ key = "base64:..."      # key:generate 生成；生产用 AXON_APP_KEY
 
 - T16 加解密：Cipher(AES-GCM/HMAC/Random) + bcrypt `HashPassword`/`VerifyPassword` + gorm Encrypted，验收 `go test ./crypt -run 'TestCipher|TestEncrypted|TestHashPassword|TestVerifyPassword'`
 - T82 多代密钥环与重加密：key-id/v3 密文元数据、多代 keyring、旧 v1/v2 兼容、cookie previous HMAC、`crypt:reencrypt` dry-run/备份/回滚/续跑与密钥轮换文档。
+- T89 `crypt.Encrypted` 作用域绑定：DB Scope/GORM statement context 注入 Application cipher、v3 key-id 读取注册表、无 scope 全局 Default 兼容与多应用并发隔离。

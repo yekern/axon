@@ -1284,6 +1284,13 @@ type scopeRecord struct {
 	Name string
 }
 
+type scopeEncrypted struct {
+	database.Model
+	Secret crypt.Encrypted
+}
+
+func (scopeEncrypted) TableName() string { return "scope_encrypted" }
+
 type scopeSeeder struct{ called *bool }
 
 func (s scopeSeeder) Run(context.Context) error {
@@ -1428,6 +1435,54 @@ func TestTwoApplicationsScopedStateIsolation(t *testing.T) {
 	if appA.DB().Config.NowFunc().Location().String() != "UTC" ||
 		appB.DB().Config.NowFunc().Location().String() != "Asia/Shanghai" {
 		t.Fatal("database timestamp location scope leaked")
+	}
+
+	// Encrypted GORM fields use each Application's cipher scope, independent
+	// of whichever Application owns the global compatibility default.
+	if err := database.AutoMigrate(appA.DB(), &scopeEncrypted{}); err != nil {
+		t.Fatalf("migrate encrypted A: %v", err)
+	}
+	if err := database.AutoMigrate(appB.DB(), &scopeEncrypted{}); err != nil {
+		t.Fatalf("migrate encrypted B: %v", err)
+	}
+	prevDefault := crypt.Default()
+	defer crypt.SetDefault(prevDefault)
+	crypt.SetDefault(appA.Cipher())
+	encA := scopeEncrypted{Secret: crypt.NewEncrypted("secret-a")}
+	if err := appA.DB().Create(&encA).Error; err != nil {
+		t.Fatalf("create encrypted A: %v", err)
+	}
+	encB := scopeEncrypted{Secret: crypt.NewEncrypted("secret-b")}
+	if err := appB.DB().Create(&encB).Error; err != nil {
+		t.Fatalf("create encrypted B: %v", err)
+	}
+	var rawA, rawB string
+	if err := appA.DB().Raw("SELECT secret FROM scope_encrypted WHERE id = ?", encA.ID).Scan(&rawA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := appB.DB().Raw("SELECT secret FROM scope_encrypted WHERE id = ?", encB.ID).Scan(&rawB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rawA, "v3:"+appA.Cipher().KeyID()+":") ||
+		!strings.HasPrefix(rawB, "v3:"+appB.Cipher().KeyID()+":") {
+		t.Fatalf("encrypted cipher scope leaked: A=%q B=%q", rawA, rawB)
+	}
+	crypt.SetDefault(appA.Cipher())
+	var readA, readB scopeEncrypted
+	if err := appA.DB().First(&readA, encA.ID).Error; err != nil || readA.Secret.String() != "secret-a" {
+		t.Fatalf("read encrypted A = %q, %v", readA.Secret.String(), err)
+	}
+	if err := appB.DB().First(&readB, encB.ID).Error; err != nil || readB.Secret.String() != "secret-b" {
+		t.Fatalf("read encrypted B = %q, %v", readB.Secret.String(), err)
+	}
+	if err := appA.DB().Model(&readA).Update("secret", crypt.NewEncrypted("secret-a2")).Error; err != nil {
+		t.Fatalf("update encrypted A: %v", err)
+	}
+	if err := appA.DB().Raw("SELECT secret FROM scope_encrypted WHERE id = ?", encA.ID).Scan(&rawA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rawA, "v3:"+appA.Cipher().KeyID()+":") {
+		t.Fatalf("updated encrypted A key = %q", rawA)
 	}
 
 	// Failed startup with conflicting scoped config must restore compatibility

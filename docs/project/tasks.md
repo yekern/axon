@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T88 已完成;阶段 6 全部完成,阶段 7 后续治理规划(T89-T95)待按优先级实施。
+> 当前进度:T44-T89 已完成;阶段 6 全部完成,阶段 7 后续治理规划(T90-T95)待按优先级实施。
 
 ### 任务分类总览
 
@@ -1083,7 +1083,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`crypt/{encrypted.go,cipher.go,scope.go,cipher_test.go}`、`database/{scope.go,gorm.go,manager.go,scope_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`docs/manual/{crypt.md,database.md}`、`docs/architecture/{crypt.md,database.md}`
 - **依赖**:T80、T82
 - **验收线**:`go test ./crypt ./database ./bootstrap -count=1` 与 `go test -race ./crypt ./database ./bootstrap -count=1` 全绿;两个不同 key 的 Application 并发写/读加密字段互不串扰;缺失/错误 key 返回明确错误;无 scope 的旧用法兼容。
-- **回归测试**:双 Application 并发加密写入/读取、keyring 多代读取、DB scope 缺失回退、GORM Create/Update/Query 路径、旧 ciphertext vN 兼容、关闭/回滚不串扰;**状态**:未开始
+- **回归测试**:双 Application 并发加密写入/读取、keyring 多代读取、DB scope 缺失回退、GORM Create/Update/Query 路径、旧 ciphertext vN 兼容、关闭/回滚不串扰;**状态**:已实现
 
 ### T90 真实外部依赖验收与驱动状态收口（P1/P2）
 

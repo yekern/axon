@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/yekern/axon/crypt"
 )
 
 // Scope carries the Application-level values that the Model base class and
@@ -15,6 +17,7 @@ type Scope struct {
 	IDStrategy    string
 	SnowflakeNode int64
 	Location      *time.Location
+	Cipher        *crypt.Cipher
 }
 
 const scopeInstanceKey = "axon:database:scope"
@@ -36,11 +39,19 @@ func ApplyScope(db *gorm.DB, scope Scope) {
 		loc := scope.Location
 		db.Config.NowFunc = func() time.Time { return time.Now().In(loc) }
 	}
-	db.Callback().Create().Before("gorm:before_create").Register("axon:apply_scope", func(tx *gorm.DB) {
-		if tx != nil && tx.Statement != nil {
-			tx.Statement.Settings.Store(scopeInstanceKey, scope)
+	apply := func(tx *gorm.DB) {
+		if tx == nil || tx.Statement == nil {
+			return
 		}
-	})
+		tx.Statement.Settings.Store(scopeInstanceKey, scope)
+		if scope.Cipher != nil {
+			tx.Statement.Context = crypt.WithCipher(tx.Statement.Context, scope.Cipher)
+		}
+	}
+	db.Callback().Create().Before("gorm:before_create").Register("axon:apply_scope", apply)
+	db.Callback().Update().Before("gorm:before_update").Register("axon:apply_scope", apply)
+	db.Callback().Query().Before("gorm:query").Register("axon:apply_scope", apply)
+	db.Callback().Delete().Before("gorm:before_delete").Register("axon:apply_scope", apply)
 }
 
 // ScopeForDB returns the Application Scope bound to db (via ApplyScope or a

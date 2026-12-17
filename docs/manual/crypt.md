@@ -56,6 +56,7 @@ _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 将值�
 ```
 
 - `crypt.Encrypted` 是 gorm Value/Scanner 类型,数据库存密文,Go 侧明文;可直接赋 `crypt.NewEncrypted("...")` 或在加密后再 Scan。
+- **应用/DB cipher 作用域(T89)**:`app.DB()` 连接的 `database.Scope` 绑定所属 Application 的 cipher,bootstrap 在 Create/Update/Query/Delete 回调中把 cipher 注入 GORM statement context;`Encrypted.GormValue` 优先使用该 cipher,无 scope 连接才回退兼容全局 `crypt.Default()`。读取 `v3` 密文按内嵌 key-id 从已注册 keyring 精确解析密钥,因此两个不同 key 的 Application 并发写/读互不串扰;所有密钥仍通过 `NewCipherKeyring` 注册用于 metadata 解密。旧 `v1/v2` 密文继续走 `crypt.Default` keyring 兼容路径,无默认 cipher/未知 key id 明确返回 `ErrMissingKey`。`crypt.WithCipher(ctx,c)`/`crypt.CipherFromContext(ctx)` 可显式传递 cipher。
 - GORM 查询条件用加密字段比较不可行(每次加密随机 nonce),需要确定性查找时另建哈希列。
 
 ## 4. 示例与验证

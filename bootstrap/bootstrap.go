@@ -651,6 +651,7 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 		IDStrategy:    app.IDStrategy(),
 		SnowflakeNode: app.SnowflakeNode(),
 		Location:      app.Location(),
+		Cipher:        app.Cipher(),
 	})
 	app.SetDatabase(db)
 	app.OnClose(func() {
@@ -739,6 +740,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		IDStrategy:    app.IDStrategy(),
 		SnowflakeNode: app.SnowflakeNode(),
 		Location:      app.Location(),
+		Cipher:        app.Cipher(),
 	})
 	// Store the manager before Validate so a validation failure still closes
 	// any pools it opened. The second hook closes a provider override; the

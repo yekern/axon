@@ -2,6 +2,8 @@ package crypt
 
 import (
 	"bytes"
+	"context"
+	"database/sql/driver"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -194,6 +196,63 @@ func TestNeedsReencryptAndHMACKeyring(t *testing.T) {
 	}
 	if bytes.Equal(rawOld, []byte("")) {
 		t.Fatal("HMAC unexpectedly empty")
+	}
+}
+
+func TestEncryptedScanUsesKeyIDRegistryAndContextCipher(t *testing.T) {
+	prev := Default()
+	t.Cleanup(func() { SetDefault(prev) })
+	SetDefault(nil)
+
+	k1, k2 := testKey(t), testKey(t)
+	c1, err := NewCipher(k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := c1.Encrypt("scoped-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v3 metadata resolves the exact registered key without the global default.
+	var e Encrypted
+	if err := e.Scan(ct); err != nil || e.String() != "scoped-secret" {
+		t.Fatalf("Encrypted.Scan registered key id = %q, %v", e.String(), err)
+	}
+	var unknown Encrypted
+	if err := unknown.Scan("v3:deadbeefdeadbeef:AAAA"); !errors.Is(err, ErrMissingKey) {
+		t.Fatalf("unknown key id scan err = %v, want ErrMissingKey", err)
+	}
+
+	c2, _ := NewCipher(k2)
+	legacy := legacyCiphertext(t, c2, "v1", "legacy-requires-default")
+	var legacyEnc Encrypted
+	if err := legacyEnc.Scan(legacy); !errors.Is(err, ErrMissingKey) {
+		t.Fatalf("legacy scan without default err = %v, want ErrMissingKey", err)
+	}
+
+	expr := NewEncrypted("via-context").GormValue(WithCipher(context.Background(), c2), nil)
+	if len(expr.Vars) != 1 {
+		t.Fatalf("GormValue vars = %#v", expr.Vars)
+	}
+	got, ok := expr.Vars[0].(string)
+	if !ok || !strings.HasPrefix(got, "v3:"+c2.KeyID()+":") {
+		t.Fatalf("GormValue ciphertext = %#v, want v3 key id %q", expr.Vars[0], c2.KeyID())
+	}
+	if _, err := c2.Decrypt(got); err != nil {
+		t.Fatalf("GormValue ciphertext did not decrypt: %v", err)
+	}
+	// No context and no default produces an explicit driver error value rather
+	// than silently storing plaintext.
+	errExpr := NewEncrypted("no-cipher").GormValue(context.Background(), nil)
+	if len(errExpr.Vars) != 1 {
+		t.Fatalf("error GormValue vars = %#v", errExpr.Vars)
+	}
+	valuer, ok := errExpr.Vars[0].(driver.Valuer)
+	if !ok {
+		t.Fatalf("error GormValue var type = %T, want driver.Valuer", errExpr.Vars[0])
+	}
+	if _, err := valuer.Value(); err == nil || !strings.Contains(err.Error(), "no cipher configured") {
+		t.Fatalf("error GormValue driver error = %v", err)
 	}
 }
 

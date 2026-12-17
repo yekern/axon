@@ -106,6 +106,7 @@ func NewCipherKeyring(current string, previous ...string) (*Cipher, error) {
 		seenIDs[id] = prevKey
 		c.entries = append(c.entries, keyEntry{id: id, key: prevKey})
 	}
+	registerCipher(c)
 	return c, nil
 }
 

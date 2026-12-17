@@ -1,12 +1,45 @@
 package crypt
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Scope is an explicit cipher scope owned by an Application. It lets callers
 // avoid the package-level compatibility default (crypt.Default) and select a
 // per-Application cipher deterministically.
 type Scope struct {
 	current atomic.Pointer[Cipher]
+}
+
+var (
+	registeredCipherMu sync.RWMutex
+	keyIDRegistry      = map[string]*Cipher{}
+)
+
+// registerCipher indexes every key id in c's keyring so contextless scans
+// (GORM sql.Scanner) can resolve v3 ciphertext metadata to the exact key that
+// produced it, independent of the process-global Default cipher.
+func registerCipher(c *Cipher) {
+	if c == nil || len(c.entries) == 0 {
+		return
+	}
+	registeredCipherMu.Lock()
+	defer registeredCipherMu.Unlock()
+	for _, e := range c.entries {
+		if _, exists := keyIDRegistry[e.id]; !exists {
+			keyIDRegistry[e.id] = c
+		}
+	}
+}
+
+func cipherForKeyID(id string) *Cipher {
+	if id == "" {
+		return nil
+	}
+	registeredCipherMu.RLock()
+	defer registeredCipherMu.RUnlock()
+	return keyIDRegistry[id]
 }
 
 // NewScope builds a scope with an optional initial cipher.
