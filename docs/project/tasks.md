@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T97 已完成,T98-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T98 已完成,T99-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
 
 ### 任务分类总览
 
@@ -1177,7 +1177,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`database/{scope.go,manager.go,gorm.go,scope_test.go}`、`crypt/{scope.go,cipher.go,encrypted.go,cipher_test.go}`、`bootstrap/{bootstrap.go,regression_test.go}`、`docs/architecture/database.md`、`docs/architecture/crypt.md`
 - **依赖**：T88、T89
 - **验收线**：`go test ./database ./crypt ./bootstrap -count=1` 与 `-race` 全绿；应用/Manager 关闭后注册表不继续持有对应对象（可通过测试清理钩子/弱引用计数/可观测长度验证）；双应用交替关闭后存活应用旧密文仍可读、已关闭应用独占 key id 正确清理；无并发 map race。
-- **回归测试**：DB Scope 注销后 AutoMigrate 回退行为、重复 ApplyScope/SetScope、cipher 共享 keyring 引用计数、应用交替关闭后 v3 解密、并发读写清理；**状态**:未开始
+- **回归测试**：DB Scope 注销后 AutoMigrate 回退行为、重复 ApplyScope/SetScope、cipher 共享 keyring 引用计数、应用交替关闭后 v3 解密、并发读写清理；**状态**:已实现
 
 ### T99 可选驱动真正子包化与细粒度按需注册（P3）
 - **来源**：T83/T94 已增加 `-tags axon_core` 与 `axon new --minimal`/核心驱动测试，但可选云存储、云短信、云邮件和 NSQ/RocketMQ/RabbitMQ 驱动仍与核心包同目录，`axon_core` 只能整组粗粒度排除；生成项目完整模板仍默认编译全部第三方 SDK。

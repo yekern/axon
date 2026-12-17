@@ -27,6 +27,26 @@ const scopeInstanceKey = "axon:database:scope"
 // the scoped environment instead of falling back to the process global.
 var dbScopeRegistry sync.Map // map[*gorm.DB]Scope
 
+// ScopeRegistrySize returns the number of live *gorm.DB scope registrations.
+func ScopeRegistrySize() int {
+	count := 0
+	dbScopeRegistry.Range(func(_, _ any) bool {
+		count++
+		return true
+	})
+	return count
+}
+
+// UnregisterScope removes the Application Scope attached to db. It is
+// idempotent and is called by Manager.Close so closed GORM handles are not
+// retained by the process-global compatibility registry.
+func UnregisterScope(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	dbScopeRegistry.Delete(db)
+}
+
 // ApplyScope attaches scope to db: GORM NowFunc uses the scope location and
 // every Create sees the scope before Model.BeforeCreate runs. A later
 // SetScope/ApplyScope on the same DB replaces the callback registration.

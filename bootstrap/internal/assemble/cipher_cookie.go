@@ -30,12 +30,18 @@ func (a *Assembler) setupCipherCookie() error {
 	}
 	prevCipher := crypt.Default()
 	crypt.SetDefault(cipher)
+	app.SetCipher(cipher)
 	app.OnClose(func() {
 		// Only restore if this application's cipher still owns the default;
-		// a later application's cipher must not be clobbered.
-		crypt.CompareAndSwapDefault(cipher, prevCipher)
+		// a later application's cipher must not be clobbered. A previously
+		// active Application that already closed has released its cipher, so
+		// never restore a stale closed Application cipher as the default.
+		target := prevCipher
+		if target != nil && !crypt.CipherRegistered(target) {
+			target = nil
+		}
+		crypt.CompareAndSwapDefault(cipher, target)
 	})
-	app.SetCipher(cipher)
 	cookieMgr := opts.Cookie
 	if cookieMgr == nil {
 		cookieMgr = cookie.New(cfg.Cookie, cipher)

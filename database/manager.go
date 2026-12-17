@@ -175,6 +175,7 @@ func (m *Manager) Close() error {
 	defer m.mu.Unlock()
 	var errs []error
 	for name, db := range m.conns {
+		UnregisterScope(db)
 		sqlDB, err := db.DB()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("database: %q: %w", name, err))

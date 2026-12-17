@@ -11,7 +11,9 @@ func (a *Application) SetCipher(c *crypt.Cipher) error {
 	return a.setCoreDependency("cipher", func() {
 		a.cipher = c
 		if a.cryptScope != nil {
-			a.cryptScope.SetDefault(c)
+			scope := a.cryptScope
+			scope.SetDefault(c)
+			a.OnClose(func() { scope.SetDefault(nil) })
 		}
 	})
 }
