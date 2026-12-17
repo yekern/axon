@@ -17,9 +17,3 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	return bootflow.Bootstrap(opts, bootflow.ProfileFull)
 }
 
-// bootstrapMinimal loads config/logger/database/router and lightweight provider
-// scaffolding for maintenance commands (migrate/seed/routes:list) without
-// connecting Redis or starting WebSocket/cron/notification/queue components.
-func bootstrapMinimal(opts Options) (*axon.Application, error) {
-	return bootflow.Bootstrap(opts, bootflow.ProfileMinimal)
-}

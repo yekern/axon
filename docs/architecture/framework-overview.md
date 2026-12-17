@@ -117,6 +117,7 @@
 - **按配置按需装配（serve/完整 bootstrap）**：`[redis] enabled`、`[jwt] enabled`、`[i18n] enabled`、`[ws] enabled`、`[queue] enabled` 默认均为 true（`*bool`，Go 结构体零值 nil 也按 true 处理）；显式 `false` 时对应客户端/管理器/探针不初始化（如关闭 Redis+queue+ws 后无需 Redis 可用）。`[cron] enabled`、`[tracing] enabled`、`[ratelimit] enabled` 等既有开关继续生效；依赖被关闭组件的路由/调用会明确失败，不会静默降级。
 - **度量（T94 更新）**：`scripts/measure-minimal.sh` 可复现依赖图与体积对比，并执行 `-tags axon_core ./filesystem ./sms ./mail ./queue` 核心驱动测试。当前环境实测（macOS arm64，Go 1.27.4）：`minimal` 包依赖 382 个包，根包 826，`go list -deps ./cmd` 985，`-tags axon_core ./cmd` 732；`cmd` 依赖图含 178 个云/经纪人 SDK 匹配，`-tags axon_core` 为 0；`axon` CLI 二进制 109,381,106 bytes，`examples/minimal` 22,298,322 bytes（与生成的 minimal 模板依赖图一致）。数字随平台/依赖版本变化，但结构差异来自不引入可选栈。
 - **生成项目(T94)**:`axon new` 默认仍使用完整 `bootstrap`;`axon new --minimal` 生成基于 `minimal` 包的最小 API 模板（独立 `go.mod`/`config.toml`/`README.md`，不引入 Redis/JWT/i18n/云 SDK）。核心-only 构建可在生成项目执行 `go mod tidy -tags axon_core && go build -tags axon_core ./...`;core tag 下 `filesystem`/`sms`/`mail`/`queue` 保留真实核心驱动测试（local storage/log sms/log mail/sync queue），云/外部 broker 驱动继续通过 `-tags axon_core` 排除或通过 `bootstrap.Options.*Drivers` 注入。
+- **Bootstrap 拆分收口(T101-T107)**:公共 `bootstrap` 已薄化为 facade(生产代码 105 行),实现位于 `bootstrap/options` 与 `bootstrap/internal/{runtime,configcheck,routerwire,assemble,bootflow,cli,reencrypt}`;`bootstrap/deps_test.go` 固化反向 import 与文件/函数规模门禁,详见 [bootstrap.md](bootstrap.md)。
 
 ## 6. 配置契约
 

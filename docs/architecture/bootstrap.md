@@ -360,3 +360,32 @@ T106 将全部内建 CLI 命令、lazy boot、afterLoad、teardown 与 serve 生
 | `go list -deps ./cmd` | 991 | 993 |
 
 边界约束:`bootstrap/internal/cli` 与 `bootstrap/internal/reencrypt` 不反向 import public `bootstrap` 或 `internal/bootflow`;CLI 的 App 启动、配置覆盖与关闭通过 `Params.Boot`/`Shutdown` 和 `config` 回调注入。
+
+### T107 测试分层、依赖门禁与最终度量
+
+T107 完成收口:删除无调用的 `bootstrapMinimal` facade helper;将根包测试按职责拆分为 `bootstrap_test.go`(基础/helper)、`bootstrap_features_test.go`、`bootstrap_production_test.go`、`bootstrap_lifecycle_test.go`、`followup_test.go`、`rate_limit_test.go` 等角色文件;补充 `assemble/helpers_test.go` 与 `bootflow/flow_test.go` 让每个内部包都有独立测试入口;新增 `bootstrap/deps_test.go` 固化架构门禁。
+
+| 指标 | T106 后 | T107 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 4418 | 4639 |
+| 根包生产代码行数 | 111 | 105 |
+| 根包测试行数 | 4307 | 4534 |
+| `bootstrap/bootstrap.go` | 25 | 19 |
+| `bootstrap/run.go` | 52 | 52 |
+| `bootstrap/lifecycle.go` | 25 | 25 |
+| `bootstrap/options.go` | 9 | 9 |
+| `bootstrap/options/options.go` | 101 | 101 |
+| `bootstrap/internal` 包数 | 7 | 7 |
+| 根包最大测试文件 | 1763 | 641 |
+| 单文件生产代码最大行数 | 256 | 256(internal/reencrypt/engine.go) |
+| 单函数生产代码最大行数 | 226 | 226(internal/reencrypt/rollback.go) |
+| `go list -deps ./bootstrap` | 985 | 985 |
+| `go list -deps ./cmd` | 993 | 993 |
+
+自动化架构门禁(`bootstrap/deps_test.go`):
+
+- 所有 `bootstrap/internal/*` 禁止反向 import public `bootstrap`;除 `bootflow` 自身外禁止 import `internal/bootflow`。
+- public `bootstrap` facade 直接 import 仅允许 `axon`、`bootstrap/options`、`bootstrap/internal/{bootflow,cli,runtime}`、`config`、`cobra`;不得直接引入能力包。
+- 根包生产单文件 ≤150 行;内部生产单文件 ≤300 行;生产函数 ≤240 行;根包测试单文件 ≤700 行。
+- 所有内部包均有独立测试入口:`assemble`/`bootflow` 补齐 helper/failure 测试,`runtime`/`configcheck`/`routerwire`/`cli`/`reencrypt` 保持各自测试。
+- 最终验证:`go test ./... -count=1`、`go test -race ./... -count=1`、`go vet ./...`、`go build ./...`、`go build -tags axon_core ./...`、`go test ./bootstrap/... -count=1` 全绿。

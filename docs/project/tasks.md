@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T105 已完成,T106-T107 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
 
 ### 任务分类总览
 
@@ -1267,4 +1267,4 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/**/*_test.go`（拆分后各包测试）、`bootstrap/**/deps_test.go`、`docs/architecture/bootstrap.md`、`docs/architecture/core-architecture.md`、`docs/architecture/framework-overview.md`、`scripts/measure-bootstrap.sh`、`docs/project/tasks.md`、`docs/README.md`
 - **依赖**：T106
 - **验收线**：`go test ./... -count=1`、`go test -race ./... -count=1`、`go vet ./...` 全绿；`go build ./...` 与 `go build -tags axon_core ./...` 通过；`go test ./bootstrap/...` 全绿；内部包反向 import 检查通过；默认/最小生成项目 `go mod tidy && go build ./... && go test ./...` 通过；拆分行数/依赖度量记录入文档，无公共 API 破坏。
-- **回归测试**：公共 facade 编译与行为契约、各内部包单元测试、依赖 DAG 断言、生成项目默认/最小构建、全量 race、CLI/reencrypt 行为回归；**状态**:未开始
+- **回归测试**：公共 facade 编译与行为契约、各内部包单元测试、依赖 DAG 断言、生成项目默认/最小构建、全量 race、CLI/reencrypt 行为回归；**状态**:已实现
