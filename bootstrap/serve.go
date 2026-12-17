@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/logger"
 )
 
@@ -38,7 +39,7 @@ func serve(app *axon.Application) error {
 	// Bootstrap already seals after providers; call again defensively for
 	// manually assembled Applications so runtime setters cannot race serving.
 	app.Seal()
-	releaseServing, err := beginServing(app)
+	releaseServing, err := runtime.BeginServing(app)
 	if err != nil {
 		return err
 	}

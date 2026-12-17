@@ -1,4 +1,4 @@
-package bootstrap
+package runtime
 
 import (
 	"strings"
@@ -24,9 +24,9 @@ func TestBeginServingGinModeConflictIsExplicit(t *testing.T) {
 
 	appA := axon.NewApplication("gin-a", "")
 	appA.SetEnv("local")
-	releaseA, err := beginServing(appA)
+	releaseA, err := BeginServing(appA)
 	if err != nil {
-		t.Fatalf("beginServing A: %v", err)
+		t.Fatalf("BeginServing A: %v", err)
 	}
 	defer releaseA()
 	if gin.Mode() != gin.DebugMode {
@@ -34,7 +34,7 @@ func TestBeginServingGinModeConflictIsExplicit(t *testing.T) {
 	}
 	appB := axon.NewApplication("gin-b", "")
 	appB.SetEnv("production")
-	if releaseB, err := beginServing(appB); err == nil {
+	if releaseB, err := BeginServing(appB); err == nil {
 		releaseB()
 		t.Fatal("serving production app alongside local app should fail")
 	} else if !strings.Contains(err.Error(), "gin mode is process-global") {
@@ -44,9 +44,9 @@ func TestBeginServingGinModeConflictIsExplicit(t *testing.T) {
 		t.Fatalf("rejected serving app mutated gin mode to %q", gin.Mode())
 	}
 	releaseA()
-	releaseB, err := beginServing(appB)
+	releaseB, err := BeginServing(appB)
 	if err != nil {
-		t.Fatalf("beginServing B after A stopped: %v", err)
+		t.Fatalf("BeginServing B after A stopped: %v", err)
 	}
 	releaseB()
 	if gin.Mode() != gin.ReleaseMode {

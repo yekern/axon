@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/captcha"
 	"github.com/yekern/axon/config"
@@ -52,169 +52,6 @@ import (
 	"github.com/yekern/axon/websocket"
 )
 
-var (
-	// bootMu serializes process-global bootstrap mutations (time.Local, gin
-	// mode, logger, tracing, database globals, activeApp). Overlapping boot
-	// attempts therefore run sequentially instead of corrupting shared state.
-	bootMu sync.Mutex
-
-	// Global-state ownership epoch: a failed boot may restore its snapshot
-	// only while it still owns the globals it changed, so a rollback can never
-	// overwrite a newer Application's configuration.
-	globalOwnershipMu sync.Mutex
-	globalEpoch       uint64
-
-	activeMu    sync.RWMutex
-	activeApp   *axon.Application
-	servingMu   sync.RWMutex
-	servingApps = make(map[*axon.Application]string)
-	// fallbackApp stores package-level compatibility hooks/probes registered
-	// when no Application is active (for example a bootless business command).
-	fallbackApp = axon.NewApplication("bootstrap-fallback", "")
-)
-
-func claimGlobalEpoch() uint64 {
-	globalOwnershipMu.Lock()
-	globalEpoch++
-	epoch := globalEpoch
-	globalOwnershipMu.Unlock()
-	return epoch
-}
-
-func ownsGlobalEpoch(epoch uint64) bool {
-	globalOwnershipMu.Lock()
-	defer globalOwnershipMu.Unlock()
-	return globalEpoch == epoch
-}
-
-func activateApplication(app *axon.Application) *axon.Application {
-	activeMu.Lock()
-	prev := activeApp
-	if prev != nil && prev.Closed() {
-		prev = nil
-	}
-	activeApp = app
-	activeMu.Unlock()
-	return prev
-}
-
-func restoreActiveApplication(app, prev *axon.Application) {
-	activeMu.Lock()
-	if activeApp == app {
-		if prev != nil && prev.Closed() {
-			prev = nil
-		}
-		activeApp = prev
-	}
-	activeMu.Unlock()
-}
-
-func clearActiveApplication(app *axon.Application) {
-	activeMu.Lock()
-	if activeApp == app {
-		activeApp = nil
-	}
-	activeMu.Unlock()
-}
-
-// beginServing reserves the process-global Gin mode for app while its HTTP
-// server is running. Gin mode is a process-wide setting, so two concurrently
-// serving Applications with different env classes (local/dev debug vs
-// production release) are rejected with an explicit conflict error.
-func beginServing(app *axon.Application) (func(), error) {
-	mode := modeForEnv(app.Env())
-	servingMu.Lock()
-	for other, otherMode := range servingApps {
-		if other == app || other.Closed() {
-			delete(servingApps, other)
-			continue
-		}
-		if otherMode != mode {
-			servingMu.Unlock()
-			return nil, fmt.Errorf("bootstrap: gin mode is process-global; cannot serve %q (mode=%s) while active application %q (mode=%s) is serving",
-				app.Name(), mode, other.Name(), otherMode)
-		}
-	}
-	servingApps[app] = mode
-	servingMu.Unlock()
-	gin.SetMode(mode)
-	return func() {
-		servingMu.Lock()
-		delete(servingApps, app)
-		servingMu.Unlock()
-	}, nil
-}
-
-func currentActiveApplication() *axon.Application {
-	activeMu.RLock()
-	app := activeApp
-	activeMu.RUnlock()
-	if app != nil && app.Closed() {
-		activeMu.Lock()
-		if activeApp == app {
-			activeApp = nil
-		}
-		activeMu.Unlock()
-		return nil
-	}
-	return app
-}
-
-func lifecycleApplication() *axon.Application {
-	if app := currentActiveApplication(); app != nil {
-		return app
-	}
-	return fallbackApp
-}
-
-// OnClose is the package-level compatibility shim for registering a close hook.
-// It targets the currently active Application (the app being bootstrapped or the
-// most recently bootstrapped one); with no active Application it targets a
-// fallback lifecycle used by bootless commands. New code should prefer
-// Application.OnClose so multiple applications stay isolated.
-func OnClose(fn func()) { lifecycleApplication().OnClose(fn) }
-
-// RegisterProbe is the package-level compatibility shim for readiness probes.
-// It targets the active Application when present, otherwise the fallback lifecycle.
-func RegisterProbe(name string, fn func() error) {
-	lifecycleApplication().RegisterProbe(name, fn)
-}
-
-func closeApplication(app *axon.Application) {
-	if app == nil {
-		return
-	}
-	app.Close()
-	clearActiveApplication(app)
-}
-
-// RunCloseHooks executes the active Application's close hooks in reverse order
-// (or the fallback lifecycle when no Application is active). Hooks are consumed,
-// so repeated calls are no-ops.
-func RunCloseHooks() {
-	if app := currentActiveApplication(); app != nil {
-		closeApplication(app)
-	}
-	fallbackApp.Close()
-}
-
-// shutdownBooted tears down a booted app for non-serve commands: close hooks
-// are consumed (idempotent) and the logger is flushed.
-func shutdownBooted() {
-	RunCloseHooks()
-	logger.Sync()
-}
-
-// RunProbes runs the active Application's readiness probes (or the fallback
-// lifecycle when none is active), returning failures keyed by name. The /readyz
-// route calls Application.RunProbes directly so multi-app routing stays isolated.
-func RunProbes() map[string]error {
-	if app := currentActiveApplication(); app != nil {
-		return app.RunProbes()
-	}
-	return fallbackApp.RunProbes()
-}
-
 type bootProfile int
 
 const (
@@ -239,8 +76,8 @@ func bootstrapMinimal(opts Options) (*axon.Application, error) {
 }
 
 func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application, error) {
-	bootMu.Lock()
-	defer bootMu.Unlock()
+	unlockBoot := runtime.LockBoot()
+	defer unlockBoot()
 	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
@@ -256,14 +93,14 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 			cfg.Close()
 		}
 	}()
-	prevActive := activateApplication(app)
+	prevActive := runtime.ActivateApplication(app)
 	bootSucceeded := false
 	defer func() {
 		if bootSucceeded {
 			return
 		}
 		app.Close()
-		restoreActiveApplication(app, prevActive)
+		runtime.RestoreActiveApplication(app, prevActive)
 	}()
 	// Apply the preset for the loaded env first, then let Configure run and
 	// only mark format/output explicit when Configure actually changed them
@@ -314,7 +151,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	prevDBEnv := database.CurrentEnv()
 	prevDBStrategy := database.IDStrategy()
 	prevDBNode := database.SnowflakeNodeID()
-	epoch := claimGlobalEpoch()
+	epoch := runtime.ClaimGlobalEpoch()
 	var (
 		envApplied    bool
 		ginRedirected bool
@@ -329,7 +166,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 			tracing.Release(prevTracing)
 			return
 		}
-		owned := ownsGlobalEpoch(epoch)
+		owned := runtime.OwnsGlobalEpoch(epoch)
 		if owned {
 			// Restore tracing before app.Close runs the new provider's shutdown
 			// hook: stale shutdown is owner-checked and cannot clobber the old
@@ -543,17 +380,11 @@ func applyEnv(_ *axon.Application, cfg *config.Config) error {
 		}
 	}
 	// Gin mode is a process-global setting applied when an Application begins
-	// serving (beginServing). Bootstrap alone does not mutate it, so building
-	// multiple Applications cannot race or leak process-wide Gin state; serving
-	// two Applications with incompatible env modes is rejected explicitly.
+	// serving (runtime.BeginServing). Bootstrap alone does not mutate it, so
+	// building multiple Applications cannot race or leak process-wide Gin
+	// state; serving two Applications with incompatible env modes is rejected
+	// explicitly.
 	return nil
-}
-
-func modeForEnv(env string) string {
-	if env == "production" {
-		return gin.ReleaseMode
-	}
-	return gin.DebugMode
 }
 
 // registerProbes wires the DB/Redis readiness probes. Close hooks are

@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101 已完成,T102-T107 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T102 已完成,T103-T107 待实施。
 
 ### 任务分类总览
 
@@ -1227,7 +1227,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/lifecycle.go`、`bootstrap/internal/runtime/{registry.go,serving.go,shims.go,*_test.go}`、`bootstrap/t92_gin_test.go`、`bootstrap/bootstrap_test.go`、`bootstrap/regression_test.go`
 - **依赖**：T101
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/runtime -count=1` 与 `-race` 全绿；失败启动恢复、多应用交替关闭、并发 Bootstrap 串行、Gin serving mode 冲突测试全通过；公共 API 无变化。
-- **回归测试**：activeApp/epoch/fallback 委托、并发 Bootstrap、失败回滚、包级 shim 忽略已关闭 app、双应用 logger/tracing 关闭隔离、Gin mode 冲突；**状态**:未开始
+- **回归测试**：activeApp/epoch/fallback 委托、并发 Bootstrap、失败回滚、包级 shim 忽略已关闭 app、双应用 logger/tracing 关闭隔离、Gin mode 冲突；**状态**:已实现
 
 ### T103 配置安全校验与 Router wire 边界（P2）
 - **来源**：`bootstrap.go` 混有 `validateConfig`/trusted proxies/`validateRoutes`/`createRouter`/`finalizeRouter`/健康检查/静态文件/API docs runtime；配置安全和 HTTP 装配职责没有独立边界。

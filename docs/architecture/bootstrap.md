@@ -269,3 +269,20 @@ type Options = bootoptions.Options
 | `go list -deps ./cmd` | 985 | 986 |
 
 T101 兼容性约束已由 `bootstrap/facade_compat_test.go` 锁定：`bootstrap.Options` 与 `bootstrap/options.Options` 类型恒等，`Bootstrap/Run/NewRootCommand/OnClose/RegisterProbe/RunCloseHooks/RunProbes` 公开签名不变。后续 T102-T107 的目标是让 `bootstrap.go` 从 1484 行逐阶段降到 facade 规模（目标 < 250 行），并让 `bootstrap/internal/*` 成为可独立测试、不可反向 import 公共 `bootstrap` 的边界。
+
+### T102 后增量度量
+
+T102 将 boot 串行锁、global epoch/ownership、active Application、fallback lifecycle、package shim 目标选择、serving Application/Gin mode 冲突检测迁移到 `bootstrap/internal/runtime`；公共 `bootstrap` 只保留 `bootstrap/lifecycle.go` 的薄委托。
+
+| 指标 | T101 后 | T102 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 8471 | 8280 |
+| 根包生产代码行数 | 3112 | 2976 |
+| 根包测试行数 | 5359 | 5304 |
+| `bootstrap/bootstrap.go` | 1484 | 1315 |
+| `bootstrap/internal/runtime` 生产代码 | — | 200（registry 151 + serving 49） |
+| `bootstrap/lifecycle.go` | — | 32 |
+| `go list -deps ./bootstrap` | 978 | 979 |
+| `go list -deps ./cmd` | 986 | 987 |
+
+公共 shim `OnClose/RegisterProbe/RunCloseHooks/RunProbes` 保持原签名；`serve` 的 Gin mode 冲突边界由 `runtime.BeginServing` 负责，runtime 包不反向 import public `bootstrap`。
