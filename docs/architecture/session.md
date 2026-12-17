@@ -49,7 +49,7 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error
 ```go
 // csrf/csrf.go（叶子包，纯 token 生成/校验）
 type CSRF struct{}
-func (c *CSRF) Token() string                          // crypt.Random(32) 十六进制
+func (c *CSRF) Token() string                          // crypt.RandomHex(32) 生成 64 位十六进制
 func (c *CSRF) Verify(stored, provided string) bool    // subtle.ConstantTimeCompare
 ```
 

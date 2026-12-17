@@ -38,7 +38,7 @@ type Router struct {
 	i18n      *i18n.Manager       // localization (set via SetI18n)
 	validator *validate.Validator // struct validation (set via SetValidator)
 	pool      sync.Pool
-	built bool
+	built     bool
 }
 
 // NewRouter creates a Router over a bare gin engine (no default middleware;
@@ -197,11 +197,15 @@ func normalizePattern(path string) string {
 }
 
 // HTTP verb registration. Each returns the Route for fluent chaining.
-func (r *Router) GET(path string, h HandlerFunc) *Route    { return r.add(http.MethodGet, path, h, nil) }
-func (r *Router) POST(path string, h HandlerFunc) *Route   { return r.add(http.MethodPost, path, h, nil) }
-func (r *Router) PUT(path string, h HandlerFunc) *Route    { return r.add(http.MethodPut, path, h, nil) }
-func (r *Router) PATCH(path string, h HandlerFunc) *Route  { return r.add(http.MethodPatch, path, h, nil) }
-func (r *Router) DELETE(path string, h HandlerFunc) *Route { return r.add(http.MethodDelete, path, h, nil) }
+func (r *Router) GET(path string, h HandlerFunc) *Route  { return r.add(http.MethodGet, path, h, nil) }
+func (r *Router) POST(path string, h HandlerFunc) *Route { return r.add(http.MethodPost, path, h, nil) }
+func (r *Router) PUT(path string, h HandlerFunc) *Route  { return r.add(http.MethodPut, path, h, nil) }
+func (r *Router) PATCH(path string, h HandlerFunc) *Route {
+	return r.add(http.MethodPatch, path, h, nil)
+}
+func (r *Router) DELETE(path string, h HandlerFunc) *Route {
+	return r.add(http.MethodDelete, path, h, nil)
+}
 func (r *Router) OPTIONS(path string, h HandlerFunc) *Route {
 	return r.add(http.MethodOptions, path, h, nil)
 }

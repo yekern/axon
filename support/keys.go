@@ -16,4 +16,5 @@ const (
 	ScopesKey   ContextKey = "axon:scopes"    // per-request scopes/permission cache (T4/T5)
 	I18nKey     ContextKey = "axon:i18n"      // *i18n.Manager (T17)
 	ValidateKey ContextKey = "axon:validator" // *validate.Validator (T24)
+	NoCSRFKey   ContextKey = "axon:no_csrf"   // bool — route opted out of CSRF (T26)
 )

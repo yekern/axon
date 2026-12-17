@@ -276,11 +276,11 @@
 
 ### T26 CSRF
 
-- **行为**：`csrf.Token/Verify`（恒定时间比较）+ `middleware/csrf.go`（Bearer 头豁免 + `Route.NoCSRF` 路由级 opt-out + 安全方法豁免 + token 存 session）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`csrf/csrf.go`、`middleware/csrf.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`csrf.CSRF`（`Token` 64 位 hex + `Verify` 恒定时间比较）+ `middleware.CSRF`（Bearer 头豁免 + `Route.NoCSRF` 路由级 opt-out + 安全方法豁免 + token 存 session，header/表单双通道取 token，绑定 session ID 随 `Regenerate` 自动轮换）+ 无 session 写请求默认拒绝（fail closed）；assemble 在 Session 之后注册。
+- **文件**：`csrf/{csrf.go,csrf_test.go}`、`middleware/{csrf.go,csrf_test.go}`、`support/keys.go`（`NoCSRFKey`）、`router/{route.go,router.go}`（`.NoCSRF()` 既有 + `NoCSRFKey` 标记注入）、`crypt/cipher.go`（`RandomHex`）、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T25
 - **验收线**：`go test ./csrf -run 'TestPass|TestReject|TestSafeMethods'` 与 `go test ./middleware -run 'TestCSRFExempt|TestCSRFNoCSRF'` 全绿；无 token POST 403、带 token 通过、带 Bearer 头跳过
-- **状态**：未开始
+- **状态**：已实现
 
 ### T34 路由增强（借鉴 Laravel Go）
 
