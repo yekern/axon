@@ -3,6 +3,7 @@
 package filesystem
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -59,21 +60,84 @@ func (obsDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 }
 
 func (o *obsStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
-	p := resolvePutOptions(opts)
-	if p.ACL == "" {
-		p.ACL = o.acl
+	caps, _ := DriverCapabilities("obs")
+	plan, err := prepareCloudPut(ctx, key, r, size, opts, o.acl, caps)
+	if err != nil {
+		return err
 	}
-	input := &obs.PutObjectInput{
-		Bucket:        o.bucket,
-		Key:           key,
-		Body:          r,
-		ContentType:   p.ContentType,
-		ContentLength: size,
+	basic := obs.PutObjectBasicInput{
+		ObjectOperationInput: obs.ObjectOperationInput{Bucket: o.bucket, Key: plan.Key},
+		HttpHeader:           obs.HttpHeader{ContentType: plan.ContentType},
 	}
-	if p.ACL != "" {
-		input.ACL = obs.AclType(p.ACL)
+	if plan.Size >= 0 {
+		basic.ContentLength = plan.Size
 	}
-	_, err := o.client.PutObject(input)
+	if plan.ACL != "" {
+		basic.ACL = obs.AclType(plan.ACL)
+	}
+	if !plan.Multipart {
+		input := &obs.PutObjectInput{PutObjectBasicInput: basic, Body: plan.Reader}
+		_, err := o.client.PutObject(input)
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return normalizeOBSErr(err)
+	}
+	hooks := multipartHooks{
+		Initiate: func(context.Context) (string, error) {
+			out, ierr := o.client.InitiateMultipartUpload(&obs.InitiateMultipartUploadInput{
+				ObjectOperationInput: obs.ObjectOperationInput{
+					Bucket: o.bucket,
+					Key:    plan.Key,
+					ACL:    obs.AclType(plan.ACL),
+				},
+				HttpHeader: obs.HttpHeader{ContentType: plan.ContentType},
+			})
+			if ierr != nil {
+				return "", normalizeOBSErr(ierr)
+			}
+			return out.UploadId, nil
+		},
+		UploadPart: func(_ context.Context, uploadID string, partNumber int, data []byte) (string, error) {
+			out, uerr := o.client.UploadPart(&obs.UploadPartInput{
+				Bucket:     o.bucket,
+				Key:        plan.Key,
+				PartNumber: partNumber,
+				UploadId:   uploadID,
+				Body:       bytes.NewReader(data),
+				PartSize:   int64(len(data)),
+			})
+			if uerr != nil {
+				return "", normalizeOBSErr(uerr)
+			}
+			return out.ETag, nil
+		},
+		Complete: func(_ context.Context, uploadID string, parts []multipartPart) error {
+			obsParts := make([]obs.Part, len(parts))
+			for i, p := range parts {
+				obsParts[i] = obs.Part{PartNumber: p.Number, ETag: p.ETag}
+			}
+			_, cerr := o.client.CompleteMultipartUpload(&obs.CompleteMultipartUploadInput{
+				Bucket:   o.bucket,
+				Key:      plan.Key,
+				UploadId: uploadID,
+				Parts:    obsParts,
+			})
+			return normalizeOBSErr(cerr)
+		},
+		Abort: func(_ context.Context, uploadID string) error {
+			_, aerr := o.client.AbortMultipartUpload(&obs.AbortMultipartUploadInput{
+				Bucket:   o.bucket,
+				Key:      plan.Key,
+				UploadId: uploadID,
+			})
+			return normalizeOBSErr(aerr)
+		},
+	}
+	err = runMultipartUpload(ctx, plan.Reader, plan.Size, CloudMultipartPartSize, hooks)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	return normalizeOBSErr(err)
 }
 

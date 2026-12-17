@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T84 已完成;阶段 6 后续演进任务 T85-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T85 已完成;阶段 6 后续演进任务 T86-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -885,7 +885,7 @@
 - **候选文件**：`filesystem/{s3.go,oss.go,cos.go,obs.go,kodo.go,helpers.go,storage.go,cloud_test.go,storage_test.go}`、`docs/manual/storage.md`、`docs/architecture/storage.md`
 - **依赖**：T10、T11、T71
 - **验收线**：`go test ./filesystem ./config ./scaffold -count=1` 全绿；大文件流式/取消/失败清理测试；校验和/Content-Type/不支持 ACL/加密边界明确；不虚构云厂商线上往返结果。
-- **回归测试**：mock/SDK 选项构造、multipart 阈值/流式取消/失败清理、size/checksum/content-type/ACL 不支持错误、现有 local/cloud 套件；**状态**：未开始
+- **回归测试**：mock/SDK 选项构造、multipart 阈值/流式取消/失败清理、size/checksum/content-type/ACL 不支持错误、现有 local/cloud 套件；**状态**：已实现
 
 ### T86 Event/Notification 资源与构建形态清理（P3）
 

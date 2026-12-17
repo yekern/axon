@@ -1,7 +1,17 @@
 package filesystem
 
 import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash"
+	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -138,5 +148,353 @@ func validateTTL(ttl time.Duration) error {
 	if ttl < time.Second || ttl > maxSignedTTL {
 		return fmt.Errorf("filesystem: presign ttl must be within [1s, 7 days], got %s", ttl)
 	}
+	return nil
+}
+
+type uploadChecksumSpec struct {
+	kind     string
+	expected []byte
+	newHash  func() hash.Hash
+}
+
+type cloudPutPlan struct {
+	Key         string
+	Reader      io.Reader
+	Size        int64
+	ContentType string
+	ACL         string
+	Encryption  string
+	Checksum    string
+	Multipart   bool
+	Caps        Capabilities
+}
+
+// prepareCloudPut applies the unified cloud upload contract: key/reader/size
+// validation, Content-Type and ACL/encryption capability checks, checksum
+// parsing, the 16 MiB multipart threshold and streaming size/checksum
+// verification. Drivers then only map the plan to SDK calls.
+func prepareCloudPut(ctx context.Context, key string, r io.Reader, size int64, opts []PutOption, defaultACL string, caps Capabilities) (*cloudPutPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if key == "" {
+		return nil, fmt.Errorf("%w: object key is required", ErrInvalidUpload)
+	}
+	if r == nil {
+		return nil, fmt.Errorf("%w: reader is required", ErrInvalidUpload)
+	}
+	if size < -1 {
+		return nil, fmt.Errorf("%w: size %d is invalid (want >= 0, or -1 for streaming)", ErrInvalidUpload, size)
+	}
+	if size < 0 && !caps.Streaming {
+		return nil, fmt.Errorf("%w: %s requires a known content length (size >= 0)", ErrUnsupported, caps.Driver)
+	}
+	o := resolvePutOptions(opts)
+	if o.ACL == "" {
+		o.ACL = defaultACL
+	}
+	o.ACL = strings.TrimSpace(o.ACL)
+	if o.ACL != "" {
+		if !caps.ACL {
+			return nil, fmt.Errorf("%w: %s per-object ACL is not supported; use a bucket policy or another driver", ErrUnsupported, caps.Driver)
+		}
+		if hasControlChars(o.ACL) {
+			return nil, fmt.Errorf("%w: ACL contains control characters", ErrInvalidUpload)
+		}
+	}
+	ct := strings.TrimSpace(o.ContentType)
+	if ct != "" {
+		if hasControlChars(ct) {
+			return nil, fmt.Errorf("%w: content type contains control characters", ErrInvalidUpload)
+		}
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || !strings.Contains(mediaType, "/") || strings.HasPrefix(mediaType, "/") || strings.HasSuffix(mediaType, "/") {
+			return nil, fmt.Errorf("%w: invalid content type %q", ErrInvalidUpload, ct)
+		}
+	}
+	enc := strings.ToUpper(strings.TrimSpace(o.Encryption))
+	if enc != "" {
+		if enc != "AES256" {
+			return nil, fmt.Errorf("%w: encryption mode %q is not supported (supported: AES256)", ErrUnsupported, o.Encryption)
+		}
+		if !caps.Encryption {
+			return nil, fmt.Errorf("%w: %s does not support server-side encryption", ErrUnsupported, caps.Driver)
+		}
+	}
+	checksum, err := parseUploadChecksum(o.Checksum)
+	if err != nil {
+		return nil, err
+	}
+	if checksum != nil && !caps.Checksum {
+		return nil, fmt.Errorf("%w: %s does not support upload checksum validation", ErrUnsupported, caps.Driver)
+	}
+	multipart := size < 0 || size > CloudMultipartThreshold
+	if multipart && !caps.Multipart {
+		if size < 0 {
+			return nil, fmt.Errorf("%w: %s does not support streaming uploads with unknown size", ErrUnsupported, caps.Driver)
+		}
+		return nil, fmt.Errorf("%w: %s does not support multipart uploads above %d bytes (got %d)", ErrUnsupported, caps.Driver, CloudMultipartThreshold, size)
+	}
+	return &cloudPutPlan{
+		Key:         key,
+		Reader:      newUploadReader(ctx, r, size, checksum),
+		Size:        size,
+		ContentType: ct,
+		ACL:         o.ACL,
+		Encryption:  enc,
+		Checksum:    o.Checksum,
+		Multipart:   multipart,
+		Caps:        caps,
+	}, nil
+}
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 && r != '\t' || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func parseUploadChecksum(spec string) (*uploadChecksumSpec, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, nil
+	}
+	algo, val, ok := strings.Cut(spec, ":")
+	if !ok {
+		return nil, fmt.Errorf("%w: checksum must be md5:<hex|base64> or sha256:<hex|base64>", ErrInvalidUpload)
+	}
+	algo = strings.ToLower(strings.TrimSpace(algo))
+	val = strings.TrimSpace(val)
+	var size int
+	var newHash func() hash.Hash
+	switch algo {
+	case "md5":
+		size, newHash = 16, md5.New
+	case "sha256":
+		size, newHash = 32, sha256.New
+	default:
+		return nil, fmt.Errorf("%w: checksum algorithm %q is not supported (supported: md5, sha256)", ErrUnsupported, algo)
+	}
+	var expected []byte
+	if b, err := hex.DecodeString(val); err == nil && len(b) == size {
+		expected = b
+	} else if b, err := base64.StdEncoding.DecodeString(val); err == nil && len(b) == size {
+		expected = b
+	} else if b, err := base64.RawStdEncoding.DecodeString(val); err == nil && len(b) == size {
+		expected = b
+	}
+	if expected == nil {
+		return nil, fmt.Errorf("%w: invalid %s checksum %q", ErrInvalidUpload, algo, val)
+	}
+	return &uploadChecksumSpec{kind: algo, expected: expected, newHash: newHash}, nil
+}
+
+// uploadReader enforces context cancellation, declared Content-Length and an
+// optional streaming checksum without buffering the payload.
+type uploadReader struct {
+	ctx          context.Context
+	r            io.Reader
+	expectedSize int64
+	count        int64
+	check        *uploadChecksumSpec
+	hash         hash.Hash
+	sizeReached  bool
+	eof          bool
+	err          error
+}
+
+func newUploadReader(ctx context.Context, r io.Reader, size int64, check *uploadChecksumSpec) io.Reader {
+	u := &uploadReader{ctx: ctx, r: r, expectedSize: size, check: check}
+	if check != nil {
+		u.hash = check.newHash()
+	}
+	return u
+}
+
+func (u *uploadReader) Read(p []byte) (int, error) {
+	if u.err != nil {
+		return 0, u.err
+	}
+	if u.eof {
+		return 0, io.EOF
+	}
+	if err := u.ctx.Err(); err != nil {
+		u.err = err
+		return 0, err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if u.sizeReached {
+		var probe [1]byte
+		n, err := u.r.Read(probe[:])
+		if n > 0 {
+			u.err = fmt.Errorf("%w: upload exceeds declared size %d", ErrSizeMismatch, u.expectedSize)
+			return 0, u.err
+		}
+		if err == io.EOF {
+			u.eof = true
+			return 0, io.EOF
+		}
+		if err != nil {
+			u.err = err
+			return 0, err
+		}
+		return 0, nil
+	}
+	n, err := u.r.Read(p)
+	if n > 0 {
+		u.count += int64(n)
+		if u.hash != nil {
+			_, _ = u.hash.Write(p[:n])
+		}
+		if u.expectedSize >= 0 && u.count > u.expectedSize {
+			u.err = fmt.Errorf("%w: read %d bytes, declared size %d", ErrSizeMismatch, u.count, u.expectedSize)
+			return n, u.err
+		}
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			if verr := u.verify(); verr != nil {
+				u.err = verr
+				return n, verr
+			}
+			u.eof = true
+			return n, io.EOF
+		}
+		u.err = err
+		return n, err
+	}
+	if u.expectedSize >= 0 && u.count == u.expectedSize {
+		if verr := u.verifyChecksum(); verr != nil {
+			u.err = verr
+			return n, verr
+		}
+		u.sizeReached = true
+	}
+	return n, nil
+}
+
+func (u *uploadReader) verifyChecksum() error {
+	if u.check == nil {
+		return nil
+	}
+	got := u.hash.Sum(nil)
+	if !bytes.Equal(got, u.check.expected) {
+		return fmt.Errorf("%w: %s got %x want %x", ErrChecksumMismatch, u.check.kind, got, u.check.expected)
+	}
+	return nil
+}
+
+func (u *uploadReader) verify() error {
+	if u.expectedSize >= 0 && u.count != u.expectedSize {
+		return fmt.Errorf("%w: read %d bytes, declared size %d", ErrSizeMismatch, u.count, u.expectedSize)
+	}
+	return u.verifyChecksum()
+}
+
+type multipartPart struct {
+	Number int
+	ETag   string
+}
+
+type multipartHooks struct {
+	Initiate   func(ctx context.Context) (uploadID string, err error)
+	UploadPart func(ctx context.Context, uploadID string, partNumber int, data []byte) (etag string, err error)
+	Complete   func(ctx context.Context, uploadID string, parts []multipartPart) error
+	Abort      func(ctx context.Context, uploadID string) error
+}
+
+const cloudPartMaxAttempts = 3
+
+// runMultipartUpload streams a reader in bounded parts, retries each part a
+// bounded number of times, and aborts the remote multipart upload on any
+// cancellation/read/checksum/size/complete failure.
+func runMultipartUpload(ctx context.Context, r io.Reader, size, partSize int64, hooks multipartHooks) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if hooks.Initiate == nil || hooks.UploadPart == nil || hooks.Complete == nil {
+		return fmt.Errorf("%w: incomplete multipart hooks", ErrInvalidUpload)
+	}
+	if partSize <= 0 {
+		partSize = CloudMultipartPartSize
+	}
+	uploadID, err := hooks.Initiate(ctx)
+	if err != nil {
+		return err
+	}
+	completed := false
+	defer func() {
+		if err != nil && !completed && hooks.Abort != nil {
+			abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if abortErr := hooks.Abort(abortCtx, uploadID); abortErr != nil {
+				err = errors.Join(err, fmt.Errorf("filesystem: abort multipart: %w", abortErr))
+			}
+			cancel()
+		}
+	}()
+	buf := make([]byte, partSize)
+	var parts []multipartPart
+	uploaded := int64(0)
+	for partNumber := 1; ; partNumber++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if partNumber > 10000 {
+			return fmt.Errorf("%w: multipart upload exceeds 10000 parts", ErrInvalidUpload)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := io.ReadFull(r, buf)
+		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+			return readErr
+		}
+		if n > 0 && size >= 0 && uploaded+int64(n) > size {
+			return fmt.Errorf("%w: upload exceeds declared size %d", ErrSizeMismatch, size)
+		}
+		if n > 0 {
+			var etag string
+			var lastErr error
+			for attempt := 1; attempt <= cloudPartMaxAttempts; attempt++ {
+				if err := ctx.Err(); err != nil {
+					lastErr = err
+					break
+				}
+				etag, lastErr = hooks.UploadPart(ctx, uploadID, partNumber, buf[:n])
+				if lastErr == nil {
+					break
+				}
+			}
+			if lastErr != nil {
+				return lastErr
+			}
+			parts = append(parts, multipartPart{Number: partNumber, ETag: etag})
+			uploaded += int64(n)
+		}
+		if readErr == io.EOF || readErr == io.ErrUnexpectedEOF {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	if size >= 0 && uploaded != size {
+		return fmt.Errorf("%w: streamed %d bytes, declared size %d", ErrSizeMismatch, uploaded, size)
+	}
+	if len(parts) == 0 {
+		return fmt.Errorf("%w: multipart upload requires at least one byte", ErrInvalidUpload)
+	}
+	if err := hooks.Complete(ctx, uploadID, parts); err != nil {
+		return err
+	}
+	completed = true
 	return nil
 }

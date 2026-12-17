@@ -28,6 +28,7 @@ type kodoStorage struct {
 	client   *http.Client
 	bucket   string
 	domain   string
+	acl      string
 }
 
 func newKodo(d config.StorageDisk) (Storage, error) {
@@ -51,6 +52,7 @@ func newKodo(d config.StorageDisk) (Storage, error) {
 		client:   httpClient,
 		bucket:   d.Bucket,
 		domain:   normalizeDomain(d.Domain),
+		acl:      d.ACL,
 	}, nil
 }
 
@@ -63,15 +65,19 @@ func (kodoDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 }
 
 func (k *kodoStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
-	p := resolvePutOptions(opts)
-	policy := storage.PutPolicy{Scope: k.bucket + ":" + key, Expires: 3600}
+	caps, _ := DriverCapabilities("kodo")
+	plan, err := prepareCloudPut(ctx, key, r, size, opts, k.acl, caps)
+	if err != nil {
+		return err
+	}
+	policy := storage.PutPolicy{Scope: k.bucket + ":" + plan.Key, Expires: 3600}
 	token := policy.UploadToken(k.mac)
 	var extra *storage.PutExtra
-	if p.ContentType != "" {
-		extra = &storage.PutExtra{MimeType: p.ContentType}
+	if plan.ContentType != "" {
+		extra = &storage.PutExtra{MimeType: plan.ContentType}
 	}
 	var ret storage.PutRet
-	return k.uploader.Put(ctx, &ret, token, key, r, size, extra)
+	return k.uploader.Put(ctx, &ret, token, plan.Key, plan.Reader, plan.Size, extra)
 }
 
 func (k *kodoStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/encrypt"
 
 	"github.com/yekern/axon/config"
 )
@@ -53,16 +54,21 @@ func (s3Driver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 }
 
 func (s *s3) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
-	o := resolvePutOptions(opts)
-	if o.ACL == "" {
-		o.ACL = s.acl
+	caps, _ := DriverCapabilities("s3")
+	plan, err := prepareCloudPut(ctx, key, r, size, opts, s.acl, caps)
+	if err != nil {
+		return err
 	}
-	if o.ACL != "" {
-		return errors.New("s3: per-object ACL is not supported by this driver; use a bucket policy or another driver")
+	mu := minio.PutObjectOptions{ContentType: plan.ContentType}
+	if plan.Encryption == "AES256" {
+		mu.ServerSideEncryption = encrypt.NewSSE()
 	}
-	_, err := s.client.PutObject(ctx, s.bucket, key, r, size, minio.PutObjectOptions{
-		ContentType: o.ContentType,
-	})
+	if plan.Multipart {
+		mu.PartSize = uint64(CloudMultipartPartSize)
+	} else {
+		mu.DisableMultipart = true
+	}
+	_, err = s.client.PutObject(ctx, s.bucket, plan.Key, plan.Reader, plan.Size, mu)
 	return normalizeS3Err(err)
 }
 

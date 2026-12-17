@@ -3,6 +3,7 @@
 package filesystem
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -55,22 +56,67 @@ func (ossDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 	return newOSS(cfg)
 }
 
-func (o *ossStorage) Put(_ context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
-	p := resolvePutOptions(opts)
-	if p.ACL == "" {
-		p.ACL = o.acl
+func (o *ossStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
+	caps, _ := DriverCapabilities("oss")
+	plan, err := prepareCloudPut(ctx, key, r, size, opts, o.acl, caps)
+	if err != nil {
+		return err
 	}
-	var oo []oss.Option
-	if p.ContentType != "" {
-		oo = append(oo, oss.ContentType(p.ContentType))
+	var common []oss.Option
+	if plan.ContentType != "" {
+		common = append(common, oss.ContentType(plan.ContentType))
 	}
-	if p.ACL != "" {
-		oo = append(oo, oss.ObjectACL(oss.ACLType(p.ACL)))
+	if plan.ACL != "" {
+		common = append(common, oss.ObjectACL(oss.ACLType(plan.ACL)))
 	}
-	if size >= 0 {
-		oo = append(oo, oss.ContentLength(size))
+	if plan.Encryption == "AES256" {
+		common = append(common, oss.ServerSideEncryption("AES256"))
 	}
-	return o.bucket.PutObject(key, r, oo...)
+	if !plan.Multipart {
+		oo := append([]oss.Option(nil), common...)
+		if plan.Size >= 0 {
+			oo = append(oo, oss.ContentLength(plan.Size))
+		}
+		err := o.bucket.PutObject(plan.Key, plan.Reader, oo...)
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return normalizeOSSNotFound(err)
+	}
+	var imur oss.InitiateMultipartUploadResult
+	hooks := multipartHooks{
+		Initiate: func(context.Context) (string, error) {
+			var ierr error
+			imur, ierr = o.bucket.InitiateMultipartUpload(plan.Key, common...)
+			if ierr != nil {
+				return "", normalizeOSSNotFound(ierr)
+			}
+			return imur.UploadID, nil
+		},
+		UploadPart: func(_ context.Context, _ string, partNumber int, data []byte) (string, error) {
+			part, uerr := o.bucket.UploadPart(imur, bytes.NewReader(data), int64(len(data)), partNumber)
+			if uerr != nil {
+				return "", normalizeOSSNotFound(uerr)
+			}
+			return part.ETag, nil
+		},
+		Complete: func(_ context.Context, _ string, parts []multipartPart) error {
+			ossParts := make([]oss.UploadPart, len(parts))
+			for i, p := range parts {
+				ossParts[i] = oss.UploadPart{PartNumber: p.Number, ETag: p.ETag}
+			}
+			_, cerr := o.bucket.CompleteMultipartUpload(imur, ossParts)
+			return normalizeOSSNotFound(cerr)
+		},
+		Abort: func(_ context.Context, _ string) error {
+			return normalizeOSSNotFound(o.bucket.AbortMultipartUpload(imur))
+		},
+	}
+	err = runMultipartUpload(ctx, plan.Reader, plan.Size, CloudMultipartPartSize, hooks)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return normalizeOSSNotFound(err)
 }
 
 func (o *ossStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {

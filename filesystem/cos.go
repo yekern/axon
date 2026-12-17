@@ -3,6 +3,7 @@
 package filesystem
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -61,20 +62,62 @@ func (cosDriver) Open(cfg config.StorageDisk, _ string) (Storage, error) {
 }
 
 func (c *cosStorage) Put(ctx context.Context, key string, r io.Reader, size int64, opts ...PutOption) error {
-	p := resolvePutOptions(opts)
-	if p.ACL == "" {
-		p.ACL = c.acl
+	caps, _ := DriverCapabilities("cos")
+	plan, err := prepareCloudPut(ctx, key, r, size, opts, c.acl, caps)
+	if err != nil {
+		return err
 	}
-	h := &cos.ObjectPutHeaderOptions{ContentType: p.ContentType}
-	if size >= 0 {
-		h.ContentLength = size
+	h := &cos.ObjectPutHeaderOptions{ContentType: plan.ContentType}
+	if plan.Size >= 0 {
+		h.ContentLength = plan.Size
+	}
+	if plan.Encryption == "AES256" {
+		h.XCosServerSideEncryption = "AES256"
 	}
 	o := &cos.ObjectPutOptions{ObjectPutHeaderOptions: h}
-	if p.ACL != "" {
-		o.ACLHeaderOptions = &cos.ACLHeaderOptions{XCosACL: p.ACL}
+	if plan.ACL != "" {
+		o.ACLHeaderOptions = &cos.ACLHeaderOptions{XCosACL: plan.ACL}
 	}
-	_, err := c.client.Object.Put(ctx, key, r, o)
-	return normalizeCOSErr(err)
+	if !plan.Multipart {
+		_, err := c.client.Object.Put(ctx, plan.Key, plan.Reader, o)
+		return normalizeCOSErr(err)
+	}
+	hooks := multipartHooks{
+		Initiate: func(ctx context.Context) (string, error) {
+			res, _, ierr := c.client.Object.InitiateMultipartUpload(ctx, plan.Key, &cos.InitiateMultipartUploadOptions{
+				ACLHeaderOptions:       o.ACLHeaderOptions,
+				ObjectPutHeaderOptions: h,
+			})
+			if ierr != nil {
+				return "", normalizeCOSErr(ierr)
+			}
+			return res.UploadID, nil
+		},
+		UploadPart: func(ctx context.Context, uploadID string, partNumber int, data []byte) (string, error) {
+			resp, uerr := c.client.Object.UploadPart(ctx, plan.Key, uploadID, partNumber, bytes.NewReader(data), &cos.ObjectUploadPartOptions{ContentLength: int64(len(data))})
+			if uerr != nil {
+				return "", normalizeCOSErr(uerr)
+			}
+			etag := ""
+			if resp != nil {
+				etag = resp.Header.Get("ETag")
+			}
+			return etag, nil
+		},
+		Complete: func(ctx context.Context, uploadID string, parts []multipartPart) error {
+			cosParts := make([]cos.Object, len(parts))
+			for i, p := range parts {
+				cosParts[i] = cos.Object{PartNumber: p.Number, ETag: p.ETag}
+			}
+			_, _, cerr := c.client.Object.CompleteMultipartUpload(ctx, plan.Key, uploadID, &cos.CompleteMultipartUploadOptions{Parts: cosParts})
+			return normalizeCOSErr(cerr)
+		},
+		Abort: func(ctx context.Context, uploadID string) error {
+			_, aerr := c.client.Object.AbortMultipartUpload(ctx, plan.Key, uploadID)
+			return normalizeCOSErr(aerr)
+		},
+	}
+	return normalizeCOSErr(runMultipartUpload(ctx, plan.Reader, plan.Size, CloudMultipartPartSize, hooks))
 }
 
 func (c *cosStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
