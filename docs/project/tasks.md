@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 已排期,待实施。
 
 ### 任务分类总览
 
@@ -1268,3 +1268,151 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **依赖**：T106
 - **验收线**：`go test ./... -count=1`、`go test -race ./... -count=1`、`go vet ./...` 全绿；`go build ./...` 与 `go build -tags axon_core ./...` 通过；`go test ./bootstrap/...` 全绿；内部包反向 import 检查通过；默认/最小生成项目 `go mod tidy && go build ./... && go test ./...` 通过；拆分行数/依赖度量记录入文档，无公共 API 破坏。
 - **回归测试**：公共 facade 编译与行为契约、各内部包单元测试、依赖 DAG 断言、生成项目默认/最小构建、全量 race、CLI/reencrypt 行为回归；**状态**:已实现
+
+---
+
+## 阶段 10 · 全仓包边界与代码体量治理规划（T108–T122）
+
+> 设计依据：[package-boundaries.md](../architecture/package-boundaries.md)。目标是在保持公开 import 路径、生成项目模板、build tag 矩阵与全部行为语义不变的前提下，按领域拆出低耦合内部实现包/叶子 contract 包，解决大包、大文件和长函数问题，避免机械按行数拆公开包。每项任务独立提交，先补回归/编译基线，再迁移实现，完成依赖方向与规模门禁。
+
+### 优先级总览
+
+| 任务 | 等级 | 目标包/边界 | 主题 | 依赖 |
+|---|---|---|---|---|
+| T108 | **P2** | 全仓度量/门禁 | `scripts/measure-packages.sh`、包边界文档与复杂度/依赖门禁基线 | 无 |
+| T109 | **P2** | `config` | public facade + `config/types` + 内部 defaults/sections/load 拆分 | T108 |
+| T110 | **P2** | `apidoc` | `internal/schema` + `internal/openapi` 拆分，公开 API 不变 | T108 |
+| T111 | **P2/P3** | `view` | `render.go` 模板加载/FuncMap/构造阶段化 | T108 |
+| T112 | **P3** | `scaffold` | 生成计划/模板渲染/元数据/事务写入阶段化 | T108 |
+| T113 | **P3** | `bootstrap/internal/reencrypt` | `runReencrypt`/rollback 阶段化，保持 T95/T100 WAL 语义 | T108 |
+| T114 | **P2/P3** | `database` | migration 子系统内部化 + pagination 文件拆分，Migrator facade 保持 | T108 |
+| T115 | **P2/P3** | `filesystem` | `internal/cloudupload` 抽离上传计划/校验/分片引擎 | T108 |
+| T116 | **P3** | `filesystem` drivers | `filesystem/driver` contract + 可选云驱动子包，保留 build tag 矩阵 | T115 |
+| T117 | **P2/P3** | `queue` core | `queue/contract` 叶子契约 + retry/核心驱动内部文件拆分 | T108 |
+| T118 | **P3** | `queue` drivers | RocketMQ/RabbitMQ/NSQ driver 子包化与细粒度标签注册 | T117 |
+| T119 | **P3** | `mail` | `mail/driver` contract + 可选云驱动子包，保留 log/smtp 核心 | T108 |
+| T120 | **P3** | `sms` | `sms/driver` contract + 可选云驱动子包，保留 log 核心 | T108 |
+| T121 | **P3** | `cache` | 保持公开 facade，拆分 backend/选项/辅助实现文件与内部包 | T108 |
+| T122 | **P3** | `router` | 保持公开 facade，抽离 pathmatch/metadata 内部 helper 与文件拆分 | T108 |
+
+### T108 包边界度量、门禁与基线（P2）
+- **来源**：T107 后 `bootstrap` 已有度量与门禁，但全仓仍有 54 个 package；`queue`/`filesystem`/`config`/`database`/`cache` 等体量与高 fan-in/fan-out 没有统一基线，后续拆分容易失去目标或破坏依赖方向。
+- **行为**：新增 `scripts/measure-packages.sh`，输出每个 package 生产/测试行数与文件数、大文件/大函数 Top N、内部 package fan-in/fan-out、关键依赖；新增/完善包边界架构测试，断言内部包不反向 import 公开 facade、公开 facade 不直接依赖禁止的能力实现；固化 `docs/architecture/package-boundaries.md` 的分阶段顺序与验收门槛；记录拆分前基线。
+- **候选文件**：`scripts/measure-packages.sh`（或扩展 `scripts/measure-minimal.sh`）、`docs/architecture/package-boundaries.md`、`docs/architecture/framework-overview.md`、`docs/project/tasks.md`、`*_deps_test.go`（按包族新增）
+- **依赖**：无
+- **验收线**：脚本可重复运行并产出基线；`go test ./... -count=1` 通过；门禁测试在现有仓库全绿，并能感知新增反向 import/超限函数；文档记录当前 package/文件/函数/依赖基线。
+- **回归测试**：度量脚本输出、依赖方向断言、公开 API 编译基线、既有 `bootstrap/deps_test.go` 门禁不回归；**状态**:未开始
+
+### T109 `config` public facade 与 types/defaults/sections 拆分（P2）
+- **来源**：`config` 21 文件/2603 行，fan-in 28 为全仓最高；`defaults.go` 的 `defaults` 单函数 230 行，section loader/store 约 435 行；直接拆公开包会破坏大量调用方。
+- **行为**：保持 `config` 公开 import 路径与 `config.Config`/各段类型/`Load`/`Env` 等 API 兼容；按 `bootstrap/options` 模式评估并落地 `config/types`（公开 leaf）+ `type` 别名兼容；将 defaults 按配置域拆成内部 helper；将 section snapshot/merge/loader/store 与 load 流程放入 `config/internal/*`；保留 `.env` 精确恢复、override、校验与默认值顺序。
+- **候选文件**：`config/{config.go,defaults.go,env.go,section*.go,*.go}`、`config/types/*`、`config/internal/{defaults,sections,load}/*`、`config/*_test.go`、`docs/architecture/config-system.md`
+- **依赖**：T108
+- **验收线**：`go test ./config ./... -count=1` 与 `go test -race ./config ./... -count=1` 全绿；外部 `config.Config{...}`/`config.Load`/段类型编译兼容；`defaults` 长函数拆分达到门禁；section 合并/环境变量/文件覆盖/默认值测试不回归。
+- **回归测试**：全配置段默认值、TOML/环境变量/`.env` 精确恢复、`ConfigSections` 合并顺序、section store 临时/持久覆盖、非法配置错误文本、公开类型别名编译；**状态**:未开始
+
+### T110 `apidoc` schema/openapi 内部边界拆分（P2）
+- **来源**：`apidoc` 3 文件 1182 行，`schema.go` 650 行、`openapi.go` 483 行；reflection schema 与 OpenAPI 文档生成耦合在少量大文件中。
+- **行为**：保持 `apidoc` 公开 API 不变；拆出 `apidoc/internal/schema`（反射模型/字段/类型映射/循环引用处理）与 `apidoc/internal/openapi`（Operation/Parameter/Response/JSON 结构生成）；顶部 `apidoc` 仅保留 facade 和兼容导出；拆分 `operation` 长函数。
+- **候选文件**：`apidoc/{apidoc.go,schema.go,openapi.go,*_test.go}`、`apidoc/internal/{schema,openapi}/*`、`router` 元数据消费测试、`docs/architecture/api-docs.md`
+- **依赖**：T108
+- **验收线**：`go test ./apidoc ./router ./bootstrap -count=1` 与 `-race` 全绿；生成 OpenAPI JSON 字段/顺序/DTO/递归类型/错误行为不回归；公开 API 与 `docs:generate` 输出兼容。
+- **回归测试**：struct/指针/切片/map/time/自定义类型 schema、循环引用、Operation/参数/响应生成、API docs 生产禁用、`docs:generate` CLI 输出；**状态**:未开始
+
+### T111 `view` 模板加载与渲染构造阶段化（P2/P3）
+- **来源**：`view/render.go` 426 行，`New` 单函数约 190 行；目录校验、模板加载、FuncMap 注册、Renderer 构造混在一起。
+- **行为**：保持 `view.Renderer`/`New`/`Render` 公开 API 不变；拆为 `loader.go`、`funcs.go`、`render.go` 或内部 helper；保留模板缺失/语法错误/目录不存在错误语义与并发渲染行为。
+- **候选文件**：`view/{render.go,*_test.go}`、`view/{loader.go,funcs.go}`、`docs/architecture/view.md`
+- **依赖**：T108
+- **验收线**：`go test ./view ./bootstrap -count=1` 与 `-race` 全绿；`New` 函数达到规模门禁；模板/布局/函数/静态渲染/错误路径行为不回归。
+- **回归测试**：模板加载与布局、FuncMap、并发 Render、缺失目录/非法模板、生成项目 view 构建；**状态**:未开始
+
+### T112 `scaffold` 生成流程阶段化（P3）
+- **来源**：`scaffold/scaffold.go` 473 行，`generateWithTemplate` 约 131 行；目录规划、模板遍历、写入、元数据和事务回滚交织。
+- **行为**：保持 `Generate`/`GenerateMinimal`/模板与元数据格式兼容；拆为计划、模板渲染/重命名、元数据、原子写入/回滚 helper；保留拒绝覆盖非空目录、临时目录生成后原子移动、模板版本 metadata 语义。
+- **候选文件**：`scaffold/{scaffold.go,*_test.go}`、`scaffold/{plan.go,render.go,metadata.go}`、`docs/architecture/scaffold.md`
+- **依赖**：T108
+- **验收线**：`go test ./scaffold -count=1` 与 `-race` 全绿；默认/最小模板生成、构建、CLI `axon new --minimal`、拒绝覆盖/回滚行为不回归；`generateWithTemplate` 达到规模门禁。
+- **回归测试**：默认/最小模板文件与 metadata、非空目录拒绝、生成失败清理、`make` 生成回归、生成项目 build/test；**状态**:未开始
+
+### T113 `bootstrap/internal/reencrypt` engine/rollback 阶段化（P3）
+- **来源**：`runReencrypt` 约 201 行仍混合扫描、pending 计算、事务 journal 写、DB 更新与汇总；`runReencryptRollback` 虽已抽出 reader 但仍较长。
+- **行为**：保持 `crypt:reencrypt` CLI/JSONL/T95 pre-commit fsync/T100 尾部恢复/rollback 校验/production `--force` 全部语义；将 `runReencrypt` 拆为 batch scan、pending build、journal transaction、result/summary 阶段；将 rollback 批处理和错误汇总拆为小函数；不改变错误文本和注入 seam。
+- **候选文件**：`bootstrap/internal/reencrypt/{engine.go,journal.go,rollback.go,command.go,*_test.go}`、`docs/manual/crypt.md`、`docs/architecture/crypt.md`
+- **依赖**：T108
+- **验收线**：`go test ./bootstrap/internal/reencrypt ./crypt -count=1` 与 `-race` 全绿；`runReencrypt` 达到规模门禁；T95/T100 崩溃、尾部恢复、幂等、续跑、生产 guard 回归全通过。
+- **回归测试**：dry-run/幂等/续跑、pre-commit journal 写入失败/事务失败截断、尾部半行修复、中间损坏拒绝、rollback 字段/重复/顺序、production `--force`；**状态**:未开始
+
+### T114 `database` migration 内部化与分页文件拆分（P2/P3）
+- **来源**：`database` 2024 行/11 文件；`migrate.go` 412 行承载 goose provider/dialect/lock/迁移流程，`pagination.go` 529 行混合 offset/cursor 与 Repository helper。
+- **行为**：`database.Manager`/`Scope`/`Repository`/`Migrator` 公开 API 保持不变；将 goose 供给、dialect、session locker、迁移状态/回滚流程迁入 `database/internal/migrate`，公开 `Migrator` 委托；拆分 `pagination.go` 为 cursor/offset/helper 文件并保持泛型与 SQL 行为；不改变 AutoMigrate/Scope/生产拒绝语义。
+- **候选文件**：`database/{migrate.go,pagination.go,repository.go,manager.go,*_test.go}`、`database/internal/migrate/*`、`docs/architecture/database.md`
+- **依赖**：T108
+- **验收线**：`go test ./database ./bootstrap ./bootstrap/internal/cli -count=1` 与 `-race` 全绿；Migrator 公开 API/错误/迁移锁定行为不回归；cursor/offset 分页与事务 propagation 测试全通过；内部包不反向 import database facade。
+- **回归测试**：migrate up/down/status/fresh、mysql locker 限制、生产 AutoMigrate、Scope/AutoMigrate、cursor/keyset/offset 分页、事务传播、CLI migrate；**状态**:未开始
+
+### T115 `filesystem` cloud upload engine 内部化（P2/P3）
+- **来源**：`filesystem` 2761 行/17 文件，`helpers.go` 503 行集中 prepareCloudPut/uploadReader/分片重试/Abort/checksum/ACL/SSE 计划；local/云 driver 与公共 Storage facade 混在同一包。
+- **行为**：保持 `filesystem.Storage`/`Options`/`With*`/`Driver`/`Filesystem` 公开 API 与能力矩阵；将云上传计划、校验 reader、multipart 执行、错误/大小/校验和/取消语义迁入 `filesystem/internal/cloudupload`（或等价内部包）；`filesystem` 公开实现只做适配；保持 local/memory/S3/OSS/COS/OBS/Kodo 行为与 T90/T97 测试不回归。
+- **候选文件**：`filesystem/{filesystem.go,storage.go,helpers.go,local.go,memory.go,*_test.go}`、`filesystem/internal/cloudupload/*`、`docs/architecture/storage.md`、`docs/manual/storage.md`
+- **依赖**：T108
+- **验收线**：`go test ./filesystem ./bootstrap -count=1` 与 `-race` 全绿；云上传 mock/真实集成、16 MiB 分片、未知长度流式、checksum/size/cancel/Abort/ACL/SSE 回归全通过；filesystem 公开 API 无破坏。
+- **回归测试**：local/memory、s3/oss/cos/obs/kodo 能力矩阵、multipart 重试/Abort/checksum mismatch、Kodo ResumeUploader、OBS SSE 拒绝、云凭据 skip、文件 root-safe；**状态**:未开始
+
+### T116 `filesystem` driver contract 与可选驱动子包（P3）
+- **来源**：T99 已用细粒度 build tag 隔离可选云驱动，但 5 个云驱动仍在 filesystem 包内并依赖包内 helpers；T115 抽离上传引擎后具备真正子包化条件。
+- **行为**：评估并抽离公开 `filesystem/driver` 叶子 contract（Driver/Storage/Options 类型兼容 alias），将 s3/oss/cos/obs/kodo 驱动移至可独立 import 的 driver 子包或注册包；保留 `axon_core`/`axon_s3`/`axon_no_*` build tag 矩阵与默认完整自动注册；`filesystem.S3Driver()` 等显式注册入口兼容；禁止 driver 反向 import public filesystem。
+- **候选文件**：`filesystem/*.go`、`filesystem/driver/*`、`filesystem/drivers/*`、`filesystem/*_test.go`、`scripts/verify-driver-tags.sh`、`docs/manual/storage.md`、`docs/architecture/framework-overview.md`
+- **依赖**：T115
+- **验收线**：`go test ./filesystem/... ./bootstrap -count=1`、`go test -tags axon_core ./filesystem -count=1`、`scripts/verify-driver-tags.sh` 全绿；默认完整与 selected/no driver 构建均通过；显式构造器/`Options.FilesystemDrivers` 与真实云 skip 行为不回归。
+- **回归测试**：云驱动构造/能力矩阵、build tag 组合、driver 注册/覆盖、upload/Abort/checksum、真实云集成 skip 与默认行为；**状态**:未开始
+
+### T117 `queue` contract 与核心包内部拆分（P2/P3）
+- **来源**：`queue` 2829 行/15 文件，公共 Queue/Message/Options/Driver 类型、核心 redis/database/sync/memory 驱动、retry 与外部队列驱动混在一起；`rabbitmq.go` 619、`database.go` 504、`redis.go` 492 行。
+- **行为**：保持公开 `queue` API 与 custom driver 注入、Queue/Probe/Retry/DLQ 语义；抽离 `queue/contract`（或等价公开叶子）承载共享接口/消息/选项类型并通过 alias 兼容；将 retry/延迟/DLQ helper、核心驱动按职责拆文件/内部包；保持 `axon_core` 与可选驱动 build tag 注册机制。
+- **候选文件**：`queue/{queue.go,drivers.go,retry.go,redis.go,database.go,sync.go,memory.go,*_test.go}`、`queue/contract/*`、`docs/architecture/queue.md`
+- **依赖**：T108
+- **验收线**：`go test ./queue ./bootstrap -count=1` 与 `-race` 全绿；核心 redis/database/sync 行为、retry/DLQ/延迟/lease/Probe 语义不回归；public facade/alias 编译兼容；核心文件达到门禁。
+- **回归测试**：Redis Streams、database lease/retry/DLQ、sync、message envelope、Publish/Consume options、Ping/Close/context、生产校验、T96 probe；**状态**:未开始
+
+### T118 `queue` 可选外部队列驱动子包化（P3）
+- **来源**：T99 的细粒度 build tag 仍将 RocketMQ/RabbitMQ/NSQ 实现放在 queue 包；T90 真实验收已覆盖本地 broker，但 driver 体量与 SDK 依赖应彻底可选。
+- **行为**：将 rocketmq/rabbitmq/nsq 驱动迁入独立可 import 子包/注册包（保留细粒度 build tag 与默认自动注册）；通过 `queue/contract` 实现 Driver；保留 `queue.RocketMQDriver()` 等显式注册入口、T90 真实集成测试、T96 RocketMQ `probe_mode=unverified|nameserver` 与 NSQ 多 nsqd Probe；禁止 driver 反向 import public queue。
+- **候选文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go,rocketmq_probe.go,*_test.go}`、`queue/drivers/*`、`queue/contract/*`、`scripts/verify-driver-tags.sh`、`docs/architecture/queue.md`、`docs/manual/queue.md`
+- **依赖**：T117
+- **验收线**：`go test ./queue/... ./bootstrap -count=1`、`go test -tags axon_core ./queue -count=1`、`scripts/verify-driver-tags.sh` 全绿；真实 broker 脚本或可运行环境回归不回归；driver 子包无反向依赖；默认 full build 自动注册，core/selected/exclude tags 正确。
+- **回归测试**：RocketMQ/NSQ/RabbitMQ 单测与集成、Probe 策略、重试/DLQ/headers/批量/优雅关闭、build tag 组合、显式构造器注入、无 broker skip；**状态**:未开始
+
+### T119 `mail` 可选云驱动 contract 与子包化（P3）
+- **来源**：`mail` 857 行/10 文件，aliyun/tencent/sendcloud 云驱动与核心 smtp/log 混在同一包，虽已有 build tag 但 SDK 依赖/文件边界可进一步独立。
+- **行为**：保持公开 `mail.Mailer`/`Message`/`Driver`/`New`/`CheckProduction` 兼容；评估叶子 contract + 可选 driver 子包（或注册包），将 aliyun/tencent/sendcloud 迁出公开核心包；保留细粒度 build tag、显式构造器、生产 log 拒绝与凭据校验语义；禁止 driver 反向 import public mail。
+- **候选文件**：`mail/{mail.go,drivers*.go,aliyun.go,tencent.go,sendcloud.go,*_test.go}`、`mail/driver/*`、`mail/drivers/*`、`docs/architecture/mail.md`、`docs/manual/mail.md`
+- **依赖**：T108
+- **验收线**：`go test ./mail ./bootstrap -count=1` 与 `-race` 全绿；`go test -tags axon_core ./mail`、full/selected/no-driver 构建通过；log/smtp 与云 driver 行为、生产校验、build tag 注册不回归。
+- **回归测试**：smtp/log/云 driver 构造与发送 mock、凭据/收件人校验、生产保护、build tag 矩阵、默认注册与显式注入；**状态**:未开始
+
+### T120 `sms` 可选云驱动 contract 与子包化（P3）
+- **来源**：`sms` 763 行/9 文件，aliyun/tencent/huawei 云驱动与核心 log 混在同一包，已有 build tag 但可进一步拆出可选 SDK。
+- **行为**：保持公开 `sms.Sender`/`SendRequest`/`SendResult`/`Driver`/`New`/`CheckProduction` 兼容；评估叶子 contract + 可选 driver 子包/注册包，将 aliyun/tencent/huawei 迁出公开核心包；保留细粒度 build tag、显式构造器、生产 log 拒绝与参数校验；禁止 driver 反向 import public sms。
+- **候选文件**：`sms/{sms.go,drivers*.go,aliyun.go,tencent.go,huawei.go,*_test.go}`、`sms/driver/*`、`sms/drivers/*`、`docs/architecture/sms.md`、`docs/manual/sms.md`
+- **依赖**：T108
+- **验收线**：`go test ./sms ./bootstrap -count=1` 与 `-race` 全绿；`go test -tags axon_core ./sms`、full/selected/no-driver 构建通过；log 核心与云 driver、生产校验、build tag 注册不回归。
+- **回归测试**：log/云 driver 构造与发送 mock、Params/ParamsMap 校验、凭据/生产保护、build tag 矩阵、默认注册与显式注入；**状态**:未开始
+
+### T121 `cache` 高 fan-in facade 内部实现整理（P3）
+- **来源**：`cache` 1841 行/8 文件，约 96 个导出函数；高 fan-in(11) 且 `cache/database.go` 460 行、多种 backend/选项/fetch 语义集中在公开包中。
+- **行为**：保持 `cache.CacheInterface`/`ErrorAwareCache`/`Fetch`/GETDEL/AtomicLockStore/DistributedLockStore 等公开 API 与各 backend 行为不变；不拆公开 package/import 路径；将内部编码、backend 共享 helper、选项校验/legacy adapter、database backend 内部实现按职责拆文件或 `cache/internal/*`；保留 legacy cache adapter、corrupt payload、unavailable/error 语义和分布式锁能力。
+- **候选文件**：`cache/{cache.go,compat.go,memory.go,redis.go,database.go,ristretto.go,atomic.go,*_test.go}`、`cache/internal/*`、`docs/architecture/cache.md`
+- **依赖**：T108
+- **验收线**：`go test ./cache ./database ./lock ./bootstrap -count=1` 与 `-race` 全绿；全部 cache backend/legacy adapter/ErrorAware/Fetch/GETDEL/DistributedLockStore 测试不回归；无公开 import 变更。
+- **回归测试**：memory/redis/database/ristretto CRUD/TTL/GETDEL、Fetch/FetchAndDelete/ErrorAware、legacy adapter、corrupt/unavailable、AtomicLock/DistributedLock、生产锁检测；**状态**:未开始
+
+### T122 `router` 高 fan-in facade 内部 helper 整理（P3）
+- **来源**：`router` 1600 行/13 文件，约 92 个导出函数；`router.go` 608 行，高 fan-in(7) 且被 routerwire/middleware/apidoc 广泛依赖。
+- **行为**：保持 `Router`/`Context`/`RouteInfo`/`Route`/`Auth`/`Middleware`/`Handler` 等公开 API、路由材料化顺序、group/middleware/name/conflict 错误语义不变；不拆公开 package/import 路径；将路径匹配/参数解析/路由元数据纯 helper 与内部文件拆分到 `router/internal/*` 或包内文件；保留 Raw+Auth 拒绝、WebSocket/service injector、TrailingSlash、trusted proxies 等行为。
+- **候选文件**：`router/{router.go,route.go,context.go,group.go,handlers.go,*_test.go}`、`router/internal/{pathmatch,metadata}/*`、`docs/architecture/core-architecture.md`
+- **依赖**：T108
+- **验收线**：`go test ./router ./bootstrap ./bootstrap/internal/routerwire ./middleware ./apidoc -count=1` 与 `-race` 全绿；路由注册/分组/参数/命名/冲突/Raw+Auth/health/docs 测试全通过；公开 API 无破坏。
+- **回归测试**：路由树匹配/参数/优先级、group/middleware 顺序、命名路由/权限元数据、Raw+Auth/409/冲突、service injector、healthz/readyz/api docs、静态 handler 交互；**状态**:未开始
+
+> 后续观察清单（完成 T108-T122 后按度量结果决定是否单列 T123+）：`cron/lease/session/notification/httpclient/websocket` 包内文件拆分；`util/convert.go` 与根包 `app_*.go` 文件整理；大测试文件（`session_test.go`、`httpclient/client_test.go`、`notification/notification_test.go`、`tracing/tracing_test.go`、`queue/integration_test.go`）按行为域拆分；每个任务继续单个模块一提交，禁止为文件行数机械拆公开包。
