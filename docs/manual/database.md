@@ -126,15 +126,17 @@ err = repo.Transaction(ctx, func(txCtx context.Context) error {
 ```go
 func (h *Handler) Update(c *router.Context) {
     var post models.Post
-    if err := database.FromRoute(c.Context, h.repo, "post", &post); err != nil {
-        c.Fail(err) // *axonhttp.Error(404/400)
+    if err := router.BindByID(c, h.repo, "post", &post); err != nil {
+        c.Fail(err) // *axonhttp.Error(404/500),内部错误携带 cause
         return
     }
     // ...
 }
 ```
 
-`database.FromRoute[T](gc *gin.Context, repo *Repository[T], param string, dest *T) *axonhttp.Error` 自动解析 `:param` 为 ID 并查库;也支持 `c.MustGet`/手动 `ParamInt64`。
+`router.BindByID[T](c *router.Context, repo *Repository[T], param string, dest *T) *axonhttp.Error` 在 router 适配层读取 `:param` 并调用数据层纯 API `database.BindByID(ctx, repo, id, dest)`;缺失参数/记录映射 404,其它数据库错误映射内部错误副本(保留 cause,不泄露客户端)。
+
+兼容说明:旧 `database.FromRoute[T](gc database.RouteContext, repo, param, dest) *axonhttp.Error` 仍可用并保持相同 404/内部错误语义(返回类型与 `*axonhttp.Error` 别名兼容),但已标记 Deprecated;`database` 包不直接依赖 gin 或 `axon/http`,需要 `context.Context + Param(key)` 的 neutral 接口即可,新代码请使用 `router.BindByID`。也支持 `c.MustGet`/手动 `ParamInt64`。
 
 ## 5. 迁移(command 与 CLI)
 

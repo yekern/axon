@@ -135,15 +135,19 @@ type CursorResult[T any] struct {
 - **分页与 HTTP 层联动**：`List` 的 offset 分页与 `Context.Paginate` 对应；`ListCursor` 的 keyset 分页与 `Context.CursorPaginate`/`Context.SuccessCursor` 对应。
 - **游标分页实现**：按 `Order` + 自动补齐的主键 tie-breaker 构造 keyset 条件；同一方向用 SQL 行值比较 `(col1,col2) < (?,?)`（可走索引范围扫描），混合 `ASC/DESC` 用 `(a > ?) OR (a = ? AND b < ?)` 展开；游标为 base64url JSON（版本+排序列签名+按类型编码的列值，长度上限 4KiB），校验 `Order` 不匹配/损坏/非法列即返回错误；一次取 `Limit+1` 计算 `HasMore`，默认不执行 `COUNT`；排序列出现 NULL 时拒绝生成游标（避免跨数据库 NULL 排序歧义，提示改用非空排序列或 offset 分页）；排序字段值须在翻页期间保持稳定。
 - **事务**：`Transaction(ctx, fn)` 把事务绑到 `fn` 的 ctx，`fn` 内调用同一 Repository 的任意方法自动走事务（事务传播，Laravel-for-Go 模型）；跨表事务同理，方法内 `resolveDB(ctx, …)` 取事务连接；`From(ctx)`/`DB()` 逃逸回裸 gorm。
-- **路由参数绑模型**（借鉴 Laravel Go `model.FromRoute`）：
+- **路由参数绑定与数据层解耦(T87)**：数据层只保留纯查询 API 和 neutral 参数接口,不再直接依赖 gin / `axon/http`：
 
 ```go
-// database/bind.go（database 只 import gin + http，不 import router）
-func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *T) *http.Error
-// 读 gc.Param(param)（如 "id"）→ repo.FirstByID → dest；找不到返回 http.ErrNotFound；成功返回 nil
+// database/bind.go（仅 context/gorm/support/apierror）
+type RouteContext interface {
+    context.Context
+    Param(key string) string // *gin.Context 满足
+}
+func BindByID[T any](ctx context.Context, repo *Repository[T], id string, dest *T) error // 找不到返回 gorm.ErrRecordNotFound
+func FromRoute[T any](gc RouteContext, repo *Repository[T], param string, dest *T) *apierror.Error // Deprecated 兼容包装
 ```
 
-  业务 handler 里 `if e := database.FromRoute(c.Context, repo, "id", &user); e != nil { c.Fail(e) }` 一行完成「取参 + 查库 + 404」。
+  推荐在 router/HTTP 适配层绑定:`router.BindByID(c, repo, "id", &user)`(`*axonhttp.Error`:缺参/记录 404、其它错误 ErrInternal 副本并携带 cause);旧 `database.FromRoute(c.Context, repo, "id", &user)` 仍兼容并保留相同 404/内部错误语义,但已弃用。`database` 包自身不 import gin、`net/http` 或 `axon/http`;`axon/http.Error` 与 neutral `support/apierror.Error` 为类型别名,保持返回类型兼容。
 
 ## 3. redis
 
@@ -172,3 +176,4 @@ func FromRoute[T any](gc *gin.Context, repo *Repository[T], param string, dest *
 - T3 gorm / redis / cache Provider（连接池、单例、预热、命名策略）
 - T30 多数据源 Manager（default + connections.*，懒实例化、Boot 校验、DB(name)/Database()）
 - T29 gorm 二次封装：`Model` 基类（雪花 ID + 软删）+ 泛型 `Repository` + `Query/ListResult` + ID 策略可配；验收 `go test ./database -run 'TestModel|TestRepository|TestList|TestSoftDelete|TestTransaction|TestSnowflake'`
+- T87 数据绑定与 router 解耦：neutral `RouteContext`/纯 `database.BindByID`、`router.BindByID` 适配层、`database.FromRoute` 弃用兼容、database 无 gin/http 依赖回归。

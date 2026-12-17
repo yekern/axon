@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T86 已完成;阶段 6 后续演进任务 T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T87 已完成;阶段 6 后续演进任务全部完成。
 
 ### 任务分类总览
 
@@ -902,7 +902,7 @@
 - **行为**：把 route param/HTTP 依赖绑定适配移至 router/http 适配层（或注入 neutral 参数接口），`database` 仅保留纯数据查询/绑定 API；保留 `database.FromRoute` 兼容包装并将弃用说明写入文档，新增无 gin 依赖编译/接口测试。
 - **候选文件**：`database/{bind.go,bind_test.go}`、`router/` 适配文件与测试、`docs/architecture/database.md`、`docs/manual/database.md`
 - **依赖**：T34
-- **验收线**：`go test ./database ./router -count=1` 全绿；database 包无 gin/http 直接依赖（依赖图/测试验证）；旧 `FromRoute` 兼容语义保持（404/内部错误 cause）；**状态**：未开始
+- **验收线**：`go test ./database ./router -count=1` 全绿；database 包无 gin/http 直接依赖（依赖图/测试验证）；旧 `FromRoute` 兼容语义保持（404/内部错误 cause）；**状态**：已实现
 
 ---
 
