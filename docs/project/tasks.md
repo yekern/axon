@@ -316,11 +316,11 @@
 
 ### T39 追踪（OTel）
 
-- **行为**：`tracing.Init`（TracerProvider + OTLP exporter）+ gin 中间件/gorm 插件/httpclient transport/queue 四埋点 + request-id 打通 + 采样/禁用（no-op）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`tracing/tracing.go`、各埋点接入、`bootstrap/bootstrap.go`（追加）
+- **行为**：`tracing.Init(config.TracingConfig)`（SDK TracerProvider + OTLP gRPC exporter，`sample_ratio` 校验/`TraceIDRatioBased` 采样；`enabled=false` 安装 no-op provider 且 hooks 直接返回不包装）+ 四埋点：`middleware.Tracing` gin server span（提取 W3C traceparent、span 属性带 `request_id`、5xx Error 状态）、`tracing.OnGorm(*gorm.DB)`（create/query/update/delete/row/raw 回调 span + SQL/rows/error）、`tracing.OnHTTPClient(*http.Client)`（transport client span + traceparent/request-id 注入）、`tracing.OnQueue(queue.Queue)`（publish/consume span + header traceparent 传播，返回包装后的 Queue）；`logger.WithContext` 输出 `trace_id`（span context 存在时）与 `request_id`；bootstrap 在 logger 后初始化 tracing（close hook 最后关闭）、启用时注册 gin 中间件、assemble 包装 queue、providers 后对 gorm 连接与 queue 调 hooks。
+- **文件**：`tracing/{tracing.go,gorm.go,http.go,queue.go,tracing_test.go}`、`middleware/{tracing.go,tracing_test.go}`、`logger/{context.go,context_trace_test.go}`、`bootstrap/bootstrap.go`、`docs/architecture/{tracing.md,middleware.md,core-architecture.md}`
 - **依赖**：T12（logger）
 - **验收线**：`go test ./tracing -run 'TestInit|TestDisabled|TestSample'` 全绿；`enabled=false` 时 no-op 零开销；span 带 trace_id 且与 request-id 关联
-- **状态**：未开始
+- **状态**：已实现
 
 ### T35 Vite 资产管线
 

@@ -11,7 +11,7 @@
 
 1. `AccessLog`（最外层访问日志，带 request-id；在 Recovery 之外以便 panic 被恢复后仍记录到最终 5xx 状态）
 2. `Recovery`（捕获一切 panic）
-3. `request-id`（注入 context，供日志关联）
+3. `request-id`（注入 context，供日志关联；`tracing.enabled=true` 时其后紧跟 `Tracing` span 中间件）
 4. `CORS`
 5. `body_limit`（`server.max_body_bytes` 413，请求体解析前）
 6. `i18n` 语言解析（`?lang=` → `Accept-Language` → 默认；用户偏好由业务在鉴权后 `c.SetLang()` 覆盖）

@@ -144,8 +144,8 @@ func Run(opts Options) error
 
 1. `NewApplication(name, version)` 建立组合根；
 2. 加载配置（viper：默认值 → `config.toml` → 环境变量覆盖 → 反序列化到 `config.Config`）；配置格式固定 TOML（服务器上 vim 编辑 YAML 易缩进/格式出错），`--config` 仅指定配置文件路径；按 `app.timezone` 设 `time.Local`，按 `server.trusted_proxies` 设 `gin.SetTrustedProxies`；
-3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`）；
-4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→CORS→BodyLimit）；
+3. 初始化统一日志（`logger.Init`：按 `app.env` 选 console/prod preset，绑定 gorm/gin 适配器，装配旋转 writer，见 [logger.md](logger.md)）；随后初始化 tracing（`tracing.Init`：`enabled=true` 用 OTLP gRPC exporter，否则 no-op；shutdown 以 close hook 逆序最后执行）；并挂上失败清理 `defer`（后续任一步失败都跑 close hook + `logger.Sync`）；
+4. 构建路由骨架：`app.Router()` 建好后，`bootstrap` 按 [middleware.md](middleware.md) §1 的固定顺序 `r.Use(...)` 装配框架中间件（AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit）；
 5. `assemble` 按依赖顺序直接构造内置单例（DB→Redis→Cache→JWT/Authorizer→Filesystem），每建一个资源即注册其 close hook；
 6. 运行业务 Provider（`func(app *Application) error`）挂业务路由、覆盖默认；
 7. `finalizeRouter` 注入鉴权钩子（§4.3）、限流、WebSocket hub、健康检查，并校验路由；

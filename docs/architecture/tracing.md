@@ -15,11 +15,19 @@
 
 ```go
 // tracing/tracing.go
-func Init(cfg TracingConfig) (shutdown func(), error)  // TracerProvider + OTLP exporter
+func Init(cfg config.TracingConfig) (shutdown func(), error) // TracerProvider + OTLP gRPC exporter
+func Enabled() bool
+func Tracer() trace.Tracer
+func Propagator() propagation.TextMapPropagator
+
+// opt-in hooks (no-op when enabled=false)
+func OnGorm(db *gorm.DB)
+func OnHTTPClient(c *http.Client)
+func OnQueue(q queue.Queue) queue.Queue
 ```
 
-- **埋点**：gin 中间件（span 包裹请求）、gorm 插件（span 包裹 SQL）、httpclient transport（span + W3C `traceparent` 传播）、queue 发布/消费。
-- **松耦合**：gorm/httpclient/queue 的埋点经可选 hook（`tracing.OnGorm(db)`/`OnHTTPClient(c)`/`OnQueue(q)`）在 Provider func 后调用，能力包不编译期依赖 tracing；`enabled=false` 时这些 hook 为 no-op。
+- **埋点**：gin 中间件 `middleware.Tracing()`（`enabled=true` 时注册在 `request-id` 之后，span 包裹请求并提取/传播 W3C `traceparent`）、gorm 插件（替换 SQL 回调，defer 结束 span 且 panic 安全）、httpclient transport `OnHTTPClient(*http.Client)`（span + W3C `traceparent`/`X-Request-ID` 注入）、queue `OnQueue(queue.Queue) queue.Queue`（发布/消费 span + header 传播 + request-id 恢复）。
+- **松耦合**：gorm/httpclient/queue 的埋点经可选 hook（`tracing.OnGorm(db)`/`OnHTTPClient(c)`/`OnQueue(q)`）在 Provider func 后调用（`OnQueue` 返回包装后的 Queue，bootstrap 在 event/notification 消费前包装内置队列），能力包不编译期依赖 tracing；`enabled=false` 时这些 hook 为 no-op。
 - **与 logger 打通**：span 的 `trace_id` 写入日志字段（关联 [logger.md](logger.md) request-id）。
 - **采样/禁用**：`sample_ratio`（prod 建议低采样）；`enabled=false` 时 no-op provider（零开销）。
 
