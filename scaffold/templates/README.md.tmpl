@@ -6,7 +6,8 @@
 
 ```bash
 go mod tidy
-go run . migrate        # 执行 migrations/ 下的版本化迁移（SQLite 默认 storage/app.db）
+go run . migrate        # 执行 starter posts 表迁移（SQLite 默认 storage/app.db）
+go run . seed           # 运行 starter PostSeeder（写入 2 条 posts）
 go run . serve          # 启动 HTTP 服务（默认 :8080）
 ```
 
@@ -19,6 +20,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `go run . routes:list` | 列出路由/权限/命名路由 |
 | `go run . worker` | 运行异步消费者（事件队列桥、异步通知、注册的 job） |
 | `go run . seed --only <name>` | 运行数据库填充器 |
+| `go run . token:issue <user-id> [--tenant t1] [--roles admin,user]` | 签发默认 guard 的演示 JWT（production 需 `--force`） |
 | `go run . hello [name]` | 示例业务命令（`CommandProvider` + 惰性 boot） |
 | `go run . key:generate` | 生成 `app.key` 与 `jwt.secret` |
 | `axon make <kind> <Name>` | 生成业务文件，见下方 make 表 |
@@ -26,22 +28,26 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 ## 目录结构
 
 - `app/`: 组合与接线（`providers.go` 装配 Provider/Commands/Middleware，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
-- `internal/`: 业务代码（`handlers/`、`services/`、`requests/`、`models/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
-- `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation）；随 `go build ./...` 编译校验，不影响运行入口
-- `database/`: `factories/` 模型工厂、`seeders/` 数据填充（通过 `init` 注册）
-- `migrations/`: goose 迁移文件（`make migration` 生成）
+- `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
+- `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n）；随 `go build ./...` 编译校验，不影响运行入口
+- `database/`: `factories/` 模型工厂（starter `posts`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
+- `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `make migration` 生成）
+- `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源
 - `config.toml`: 全量配置参考（默认值见 Axon 文档），`.env` 保存本机密钥
 
 ## 已带示例
 
 - Web: `GET /` 渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + cookie + CSRF 表单（`views/prefs.html` 内的 `_csrf`）。
-- API: `GET /api/ping?name=axon` 演示 service 构造注入；`POST /api/echo` 演示 `requests.EchoRequest` + `c.BindAndValidate`（JSON 校验失败返回 422）。
-- Console: `app/console/hello.go` 演示 `CommandProvider`、惰性 `boot()` 与自动 teardown；`app/console/worker.go` 演示异步消费者。
+- API: `GET /api/ping?name=axon` 演示 service 构造注入；`POST /api/echo` 演示 `requests.EchoRequest` + `c.BindAndValidate`（JSON 校验失败返回 422）；`GET /api/me` 演示 `.Auth()` JWT 保护（无 token 401）。
+- Auth: `go run . token:issue u1 --roles admin` 签发演示 token，再 `curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me` 返回身份 JSON（见 `examples/auth.go`、`internal/handlers/auth.go`）。
+- WebSocket: `GET /ws` 已用 `.Auth()` 保护；浏览器用 `new WebSocket(url, ["Bearer", token])` 握手，连接建立后收到 welcome 帧（见 `app/routes/ws.go`、`examples/captcha_ws.go`）。
+- Database: starter `internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`go run . migrate && go run . seed` 后可通过 `examples/database.go` 的 `CreatePostDemo` 读写。
+- Console: `app/console/hello.go` 演示惰性 boot；`app/console/token.go` 演示 JWT 签发；`app/console/worker.go` 演示异步消费者。
 - Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
 - Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
-- Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`。
-- 测试: `go test ./...`；HTTP/数据库测试可参考 Axon `testutil` 包。
+- Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`；邮件/短信直发见 `examples/mail_sms.go`。
+- 测试: `go test ./...`；HTTP 测试可参考 `make test <Name>` 生成的 handler 测试与 Axon `testutil` 包。
 
 ## examples/ 文件示例
 
@@ -56,6 +62,9 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `examples/storage_http.go` | 本地/对象存储、出站 HTTP 客户端 | `StorageDemo`、`HTTPGetDemo` |
 | `examples/captcha_ws.go` | 验证码生成、WebSocket 广播/定向推送 | `CaptchaDemo`、`WebSocketBroadcastDemo`、`WebSocketSendToUserDemo` |
 | `examples/validation.go` | validate tag 与 i18n 校验消息键说明 | `ValidateExample` |
+| `examples/database.go` | starter Post 模型 + Repository + 迁移后持久化 | `CreatePostDemo` |
+| `examples/mail_sms.go` | Mailer / SMS 直发（本地 log 驱动） | `SendMailDemo`、`SendSMSDemo` |
+| `examples/i18n.go` | 后台/非请求上下文翻译 | `TranslateDemo` |
 
 这些示例文件只用于演示 API 用法，不注册路由也不在启动时执行；复制到 `internal/services` 或 handler 中调用即可。
 
@@ -66,7 +75,9 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | 命令 | 生成位置 | 用途 |
 |---|---|---|
 | `axon make model User --fields "name:string email:string"` | `internal/models/user.go` | gorm 模型（支持内置类型与 `time.Time`） |
+| `axon make repository User` | `internal/repositories/user.go` | 基于 `database.Repository[models.User]` 的仓储骨架 |
 | `axon make handler User` | `internal/handlers/user.go` | HTTP 处理器骨架 |
+| `axon make test User` | `internal/handlers/user_test.go` | handler `Index` 的 `testutil` 测试骨架（先生成 handler） |
 | `axon make service User` | `internal/services/user.go` | 业务服务骨架 |
 | `axon make request CreateUser --fields "name:string"` | `internal/requests/create_user.go` | 带 `json/form/validate` tag 的请求 DTO + `BindAndValidate` |
 | `axon make event OrderPaid --fields "order_id:string amount:int"` | `internal/events/order_paid.go` | 事件结构 + `Name()` + 自动注册（队列桥可反序列化） |

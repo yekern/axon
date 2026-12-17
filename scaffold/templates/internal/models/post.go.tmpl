@@ -1,0 +1,11 @@
+package models
+
+import "github.com/yekern/axon/database"
+
+// Post is a starter model demonstrating database.Model (snowflake/auto ID,
+// timestamps, soft delete) and gorm/json tags.
+type Post struct {
+	database.Model
+	Title string `gorm:"size:200;not null" json:"title"`
+	Body  string `gorm:"type:text" json:"body"`
+}

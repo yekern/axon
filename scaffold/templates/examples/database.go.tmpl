@@ -1,0 +1,21 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+
+	"{{.Module}}/internal/models"
+	"{{.Module}}/internal/repositories"
+)
+
+// CreatePostDemo persists a starter Post through the repository layer. Run
+// `go run . migrate` first so the posts table exists.
+func CreatePostDemo(app *axon.Application, ctx context.Context, title, body string) (uint64, error) {
+	repo := repositories.NewPostRepository(app)
+	post := &models.Post{Title: title, Body: body}
+	if err := repo.Create(ctx, post); err != nil {
+		return 0, err
+	}
+	return post.ID, nil
+}

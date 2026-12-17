@@ -1,0 +1,9 @@
+package examples
+
+import "github.com/yekern/axon"
+
+// TranslateDemo translates a message outside a request Context using the
+// configured i18n manager (locales/<lang>.toml).
+func TranslateDemo(app *axon.Application, lang string) string {
+	return app.I18n().TLang(lang, "welcome")
+}

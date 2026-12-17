@@ -1,0 +1,22 @@
+package routes
+
+import (
+	"encoding/json"
+
+	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/websocket"
+)
+
+// registerWS mounts a protected WebSocket endpoint. Browsers pass the JWT via
+// subprotocol: new WebSocket(url, ["Bearer", accessToken]).
+func registerWS(r *router.Router) {
+	r.Upgrade("/ws", func(_ *router.Context, conn *websocket.Connection) {
+		id := conn.Identity()
+		if id == nil {
+			_ = conn.Send([]byte(`{"type":"error","message":"unauthorized"}`))
+			return
+		}
+		msg, _ := json.Marshal(map[string]any{"type": "welcome", "user_id": id.UserID})
+		_ = conn.Send(msg)
+	}).Auth().Name("ws.connect")
+}

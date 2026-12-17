@@ -4,7 +4,7 @@ import (
 	appconsole "{{.Module}}/app/console"
 	approutes "{{.Module}}/app/routes"
 	_ "{{.Module}}/database/factories"
-	_ "{{.Module}}/database/seeders"
+	appseeders "{{.Module}}/database/seeders"
 	appevents "{{.Module}}/internal/events"
 	applisteners "{{.Module}}/internal/listeners"
 	_ "{{.Module}}/internal/policies"
@@ -16,6 +16,7 @@ import (
 // Providers lists the business providers that run after the framework built-ins
 // are assembled (core-architecture §3). Add your assembly funcs here.
 var Providers = []axon.Provider{
+	databaseProvider,
 	routes,
 	events,
 	tasks,
@@ -26,7 +27,14 @@ var Providers = []axon.Provider{
 // automatically torn down after it returns.
 var Commands = []axon.CommandProvider{
 	appconsole.NewHello(),
+	appconsole.NewToken(),
 	appconsole.NewWorker(),
+}
+
+// databaseProvider injects the default DB handle into the starter seeder.
+func databaseProvider(app *axon.Application) error {
+	appseeders.DB = app.DB()
+	return nil
 }
 
 // routes mounts business middleware and routes.

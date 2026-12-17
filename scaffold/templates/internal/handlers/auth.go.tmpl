@@ -1,0 +1,24 @@
+package handlers
+
+import (
+	axonhttp "github.com/yekern/axon/http"
+	"github.com/yekern/axon/router"
+)
+
+// AuthHandler demonstrates protected routes using JWT authentication.
+type AuthHandler struct{}
+
+// NewAuthHandler constructs AuthHandler.
+func NewAuthHandler() *AuthHandler {
+	return &AuthHandler{}
+}
+
+// Me returns the authenticated identity injected by `.Auth()` middleware.
+func (h *AuthHandler) Me(c *router.Context) {
+	id := c.Identity()
+	if id == nil {
+		c.Fail(axonhttp.ErrUnauthorized)
+		return
+	}
+	c.Success(id)
+}

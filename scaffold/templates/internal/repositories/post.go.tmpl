@@ -1,0 +1,18 @@
+package repositories
+
+import (
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/database"
+
+	"{{.Module}}/internal/models"
+)
+
+// PostRepository wraps the generic database.Repository for models.Post.
+type PostRepository struct {
+	*database.Repository[models.Post]
+}
+
+// NewPostRepository constructs PostRepository over the default DB connection.
+func NewPostRepository(app *axon.Application) *PostRepository {
+	return &PostRepository{Repository: database.NewRepository[models.Post](app.DB())}
+}

@@ -10,8 +10,12 @@ import (
 // registerAPI mounts JSON API routes under /api.
 func registerAPI(r *router.Router) {
 	ping := handlers.NewPingHandler(services.NewGreeter())
+	auth := handlers.NewAuthHandler()
 	api := r.Group("/api")
 	api.GET("/ping", ping.Ping).Name("api.ping")
+	// Protected route: requires Authorization: Bearer <token> (or the
+	// WebSocket subprotocol form); missing/invalid tokens return 401.
+	api.GET("/me", auth.Me).Auth().Name("api.me")
 	// Public demo endpoint without cookie auth: opt out of CSRF explicitly.
 	// Bearer-authenticated API routes are CSRF-exempt automatically.
 	api.POST("/echo", ping.Echo).NoCSRF().Name("api.echo")

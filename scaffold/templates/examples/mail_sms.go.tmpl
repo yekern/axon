@@ -1,0 +1,30 @@
+package examples
+
+import (
+	"context"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/mail"
+	"github.com/yekern/axon/sms"
+)
+
+// SendMailDemo sends a plain mail through the configured [mail] driver. With
+// the default local log driver it only writes to the application log.
+func SendMailDemo(app *axon.Application, ctx context.Context, to string) error {
+	return app.Mailer().Send(ctx, mail.Message{
+		To:      []string{to},
+		Subject: "Hello from {{.AppName}}",
+		Text:    "This is an example mail from the generated project.",
+	})
+}
+
+// SendSMSDemo sends a template SMS through the configured [sms] driver. With
+// the default local log driver it writes to the application log.
+func SendSMSDemo(app *axon.Application, ctx context.Context, phone string) error {
+	_, err := app.SMS().Send(ctx, sms.SendRequest{
+		Phones:    []string{phone},
+		TemplateID: "demo",
+		ParamsMap: map[string]string{"code": "1234"},
+	})
+	return err
+}

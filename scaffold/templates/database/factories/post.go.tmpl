@@ -1,0 +1,21 @@
+package factories
+
+import (
+	"github.com/brianvoe/gofakeit/v7"
+
+	"github.com/yekern/axon/factory"
+
+	"{{.Module}}/internal/models"
+)
+
+func init() {
+	factory.Define("posts", func(f *gofakeit.Faker) models.Post {
+		return models.Post{
+			Title: f.Sentence(4),
+			Body:  f.Paragraph(2, 4),
+		}
+	}).State("draft", func(p models.Post) models.Post {
+		p.Title = "Draft: " + p.Title
+		return p
+	})
+}

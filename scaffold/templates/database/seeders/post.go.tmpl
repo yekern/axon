@@ -1,0 +1,31 @@
+package seeders
+
+import (
+	"context"
+	"errors"
+
+	"github.com/yekern/axon/factory"
+	"github.com/yekern/axon/seed"
+	"gorm.io/gorm"
+
+	"{{.Module}}/internal/models"
+)
+
+// DB is injected by app/providers.go (databaseProvider) before seed runs.
+var DB *gorm.DB
+
+// PostSeeder seeds starter posts using the registered "posts" factory.
+type PostSeeder struct{}
+
+// Run implements seed.Seeder.
+func (s *PostSeeder) Run(ctx context.Context) error {
+	if DB == nil {
+		return errors.New("post seeder: DB not injected")
+	}
+	factory.Count[models.Post]("posts", 2, DB.WithContext(ctx))
+	return nil
+}
+
+func init() {
+	seed.Register("posts", &PostSeeder{})
+}
