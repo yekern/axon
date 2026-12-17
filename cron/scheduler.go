@@ -17,7 +17,11 @@ import (
 
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/lock"
 )
+
+// lockKeyPrefix namespaces cron job locks in the shared cache.
+const lockKeyPrefix = "cron:lock:"
 
 // JobOption configures a job registered with Add.
 type JobOption func(*jobOptions)
@@ -38,7 +42,7 @@ type Scheduler struct {
 	cfg       config.CronConfig
 	logger    *zap.Logger
 	cron      *robfig.Cron
-	lockStore cache.AtomicLockStore
+	lockCache cache.CacheInterface
 	lockTTL   time.Duration
 
 	mu    sync.Mutex
@@ -83,8 +87,8 @@ func New(cfg config.CronConfig, logger *zap.Logger, store cache.CacheInterface) 
 	}
 	if cfg.LockTTL > 0 {
 		s.lockTTL = time.Duration(cfg.LockTTL) * time.Second
-		if ls, ok := store.(cache.AtomicLockStore); ok {
-			s.lockStore = ls
+		if _, ok := store.(cache.AtomicLockStore); ok {
+			s.lockCache = store
 		}
 	}
 	return s
@@ -109,7 +113,7 @@ func (s *Scheduler) Add(spec, name string, job func(ctx context.Context) error, 
 	if o.timeout < 0 {
 		return fmt.Errorf("cron: job %q timeout must not be negative", name)
 	}
-	if s.cfg.Enabled && s.lockTTL > 0 && s.lockStore == nil {
+	if s.cfg.Enabled && s.lockTTL > 0 && s.lockCache == nil {
 		return errors.New("cron: lock_ttl > 0 requires a cache backend with atomic lock support")
 	}
 
@@ -193,12 +197,8 @@ func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptio
 	}
 
 	if s.lockTTL > 0 {
-		l, err := newJobLock(s.lockStore, lockKeyPrefix+name, s.lockTTL)
-		if err != nil {
-			s.logger.Error("cron: lock owner token", zap.String("job", name), zap.Error(err))
-			return
-		}
-		ok, err := l.acquire(ctx)
+		l := lock.New(s.lockCache, lockKeyPrefix+name, s.lockTTL)
+		ok, err := l.Acquire(ctx)
 		if err != nil {
 			s.logger.Error("cron: acquire lock", zap.String("job", name), zap.Error(err))
 			return
@@ -210,7 +210,7 @@ func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptio
 		stopRenew := s.startRenew(l, name)
 		defer func() {
 			stopRenew()
-			if _, err := l.release(context.Background()); err != nil {
+			if _, err := l.Release(context.Background()); err != nil {
 				s.logger.Warn("cron: release lock", zap.String("job", name), zap.Error(err))
 			}
 		}()
@@ -230,7 +230,7 @@ func (s *Scheduler) run(name string, job func(context.Context) error, o jobOptio
 
 // startRenew refreshes the lock periodically while the job runs so a job that
 // outlives lock_ttl keeps ownership. The returned function stops the renewer.
-func (s *Scheduler) startRenew(l *jobLock, name string) func() {
+func (s *Scheduler) startRenew(l *lock.Lock, name string) func() {
 	interval := s.lockTTL / 3
 	if interval < time.Millisecond {
 		interval = time.Millisecond
@@ -245,7 +245,7 @@ func (s *Scheduler) startRenew(l *jobLock, name string) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				ok, err := l.renew(context.Background())
+				ok, err := l.Renew(context.Background())
 				if err != nil {
 					s.logger.Warn("cron: renew lock", zap.String("job", name), zap.Error(err))
 					continue
