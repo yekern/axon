@@ -777,6 +777,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
 		return fmt.Errorf("bootstrap: queue: %w", err)
 	}
+	if cfg.App.Env == "production" {
+		switch cfg.Queue.Driver {
+		case "nsq", "rocketmq":
+			app.Logger().Warn("queue driver is experimental and has not been verified against a real broker; batch ack/failover semantics require independent integration acceptance",
+				zap.String("queue.driver", cfg.Queue.Driver))
+		}
+	}
 	q, err := queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.QueueDrivers...)
 	if err != nil {
 		return fmt.Errorf("bootstrap: queue: %w", err)

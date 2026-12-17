@@ -17,6 +17,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	goredis "github.com/redis/go-redis/v9"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/grpc"
 
@@ -856,6 +857,36 @@ func TestBootstrapProductionSecurityValidation(t *testing.T) {
 			},
 			want: "api_docs.enabled must be false in production",
 		},
+		{
+			name: "rocketmq_missing_endpoint",
+			mutate: func(c *config.Config) {
+				c.Queue.Driver = "rocketmq"
+			},
+			want: "no endpoint",
+		},
+		{
+			name: "rocketmq_half_credentials",
+			mutate: func(c *config.Config) {
+				c.Queue.Driver = "rocketmq"
+				c.Queue.RocketMQ = config.RocketMQConfig{Endpoint: "127.0.0.1:9876", AccessKey: "ak"}
+			},
+			want: "access_key and secret_key",
+		},
+		{
+			name: "nsq_empty_nsqd",
+			mutate: func(c *config.Config) {
+				c.Queue.Driver = "nsq"
+			},
+			want: "no nsqd",
+		},
+		{
+			name: "nsq_invalid_nsqd",
+			mutate: func(c *config.Config) {
+				c.Queue.Driver = "nsq"
+				c.Queue.NSQ.NSQD = []string{"not-an-address"}
+			},
+			want: "invalid nsqd",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -875,6 +906,95 @@ func TestBootstrapProductionSecurityValidation(t *testing.T) {
 			bootstrap.RunCloseHooks()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Bootstrap error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+type staticQueueDriver struct {
+	name string
+	q    queue.Queue
+}
+
+func (d staticQueueDriver) Name() string { return d.name }
+func (d staticQueueDriver) Open(config.QueueConfig, *goredis.Client) (queue.Queue, error) {
+	return d.q, nil
+}
+
+type probeQueue struct {
+	probeErr error
+}
+
+func (q *probeQueue) Publish(context.Context, string, *queue.Message, ...queue.PublishOption) error {
+	return nil
+}
+func (q *probeQueue) Consume(context.Context, string, string, queue.Handler, ...queue.ConsumeOption) error {
+	return nil
+}
+func (q *probeQueue) Close() error { return nil }
+func (q *probeQueue) Probe(context.Context) error {
+	return q.probeErr
+}
+
+func TestBootstrapQueueProbeReportsFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	pq := &probeQueue{probeErr: errors.New("queue probe failed")}
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "queue-probe", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+		QueueDrivers: []queue.Driver{staticQueueDriver{name: "redis", q: pq}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	w := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "queue probe failed") {
+		t.Fatalf("/readyz = %d body=%s, want queue probe failure", w.Code, w.Body.String())
+	}
+}
+
+func TestBootstrapProductionExperimentalQueueWarns(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, driver := range []string{"nsq", "rocketmq"} {
+		t.Run(driver, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			cfgPath := testConfig(t, mr.Addr())
+			logPath := filepath.Join(t.TempDir(), driver+".log")
+			qcfg := config.QueueConfig{Driver: driver}
+			switch driver {
+			case "nsq":
+				qcfg.NSQ.NSQD = []string{"127.0.0.1:4150"}
+			case "rocketmq":
+				qcfg.RocketMQ = config.RocketMQConfig{Endpoint: "127.0.0.1:9876", AccessKey: "ak", SecretKey: "sk"}
+			}
+			app, err := bootstrap.Bootstrap(bootstrap.Options{
+				Name: "experimental-queue", Version: "0.0.0", ConfigPath: cfgPath,
+				MailDrivers: productionMailDrivers(),
+				SmsDrivers:  productionSmsDrivers(),
+				QueueDrivers: []queue.Driver{
+					staticQueueDriver{name: driver, q: &probeQueue{}},
+				},
+				Configure: func(cfg *config.Config) error {
+					configureProductionBase(cfg, logPath)
+					cfg.Queue = qcfg
+					return nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("Bootstrap %s: %v", driver, err)
+			}
+			_ = app
+			bootstrap.RunCloseHooks()
+			logger.Sync()
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatalf("read log: %v", err)
+			}
+			got := string(raw)
+			if !strings.Contains(got, "experimental") || !strings.Contains(got, "not been verified against a real broker") {
+				t.Fatalf("production %s log missing experimental warning: %q", driver, got)
 			}
 		})
 	}

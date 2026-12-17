@@ -21,19 +21,23 @@ stream_max_len = 10000         # 每 stream 的 MAXLEN 保留上限(<=0 使用�
 # [queue.database]
 # table = "queue_jobs"
 # poll_interval = "100ms"
-# [queue.rocketmq]
-# endpoint = "127.0.0.1:9876"
-# ... producer_group / consumer_group / access_key / secret_key
+# [queue.rocketmq]                # 实验性:未做真实 broker 验收;需业务独立集成测试
+# endpoint = "127.0.0.1:9876"    # production 必填;access_key/secret_key 必须成对配置
+# access_key = ""
+# secret_key = ""
+# producer_group = ""
+# consumer_group = ""
 # [queue.rabbitmq]
 # url = "amqp://guest:guest@127.0.0.1:5672/"
 # exchange = "app.exchange"
-# [queue.nsq]
-# nsqd = ["127.0.0.1:4150"]
+# [queue.nsq]                     # 实验性:未做真实 broker 验收;单 nsqd 故障转移未验证
+# nsqd = ["127.0.0.1:4150"]       # production 必填且必须是合法 host:port
 # lookupd = ["127.0.0.1:4161"]
 ```
 
 - `sync`:进程内直接执行(仅开发/测试,生产启动校验拒绝)。
 - `database`:需要先 `go run . migrate` 建队列表(或生产由迁移管理;启动校验禁止 production AutoMigrate)。
+- `rocketmq`/`nsq` 当前为**实验性驱动**,未在真实 broker 上完成集成验收:批确认、重连与单 nsqd 故障转移语义未验证,生产使用前必须做业务独立集成测试。production 下 bootstrap 会输出明确警告;`CheckProduction` 校验 RocketMQ `endpoint` 必填且 `access_key`/`secret_key` 必须成对配置(半配置直接启动失败),NSQ 要求非空且合法的 `nsqd` `host:port` 列表。RocketMQ 的健康探针无法由 SDK 验证,会明确返回未验证错误使 `/readyz` 503(不静默健康);NSQ `Probe` 仅覆盖 configured producer 到首个 nsqd 的连接,不代表 consumer/lookupd/故障转移健康。
 - 队列消费是独立长进程:生成项目用 `go run . worker` 启动内置消费者,详见 [worker.md](worker.md)。
 
 ## 2. 发布消息

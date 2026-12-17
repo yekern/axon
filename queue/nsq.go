@@ -182,10 +182,18 @@ func (q *nsqQueue) Close() error {
 	return nil
 }
 
-// Probe verifies the NSQ producer connection is reachable.
-func (q *nsqQueue) Probe(context.Context) error {
-	if q.producer == nil {
+// Probe verifies only the NSQ producer connection to the first configured
+// nsqd. It does not verify consumers, lookupd discovery, batch ack semantics or
+// multi-nsqd failover; the NSQ driver is experimental and requires independent
+// broker integration acceptance.
+func (q *nsqQueue) Probe(ctx context.Context) error {
+	if q == nil || q.producer == nil {
 		return errors.New("queue: nsq producer unavailable")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	return q.producer.Ping()
 }

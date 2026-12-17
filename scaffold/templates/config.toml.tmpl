@@ -109,6 +109,23 @@ stream_max_len = 10000           # per-stream MAXLEN retention (<=0 uses default
 table = "queue_jobs"
 poll_interval = "100ms"
 
+# Experimental / not verified against a real broker:
+# - RocketMQ: requires endpoint in production; access_key + secret_key must be
+#   set together (half-configured credentials are rejected).
+# - NSQ: requires a non-empty valid nsqd host:port list; batch ack and single
+#   nsqd failover are not verified. Run business-level broker integration tests
+#   before production use. RocketMQ /readyz probe reports an explicit unverified
+#   error instead of healthy.
+# [queue.rocketmq]
+# endpoint = "127.0.0.1:9876"
+# access_key = ""
+# secret_key = ""
+# producer_group = ""
+# consumer_group = ""
+# [queue.nsq]
+# nsqd = ["127.0.0.1:4150"]
+# lookupd = ["127.0.0.1:4161"]
+
 [cron]
 enabled = true
 timezone = ""                    # empty follows app.timezone

@@ -188,7 +188,30 @@ func (q *rocketMQQueue) Consume(ctx context.Context, topic, group string, handle
 	return ctx.Err()
 }
 
-func (q *rocketMQQueue) Close() error { return q.producer.Shutdown() }
+func (q *rocketMQQueue) Close() error {
+	if q == nil || q.producer == nil {
+		return nil
+	}
+	return q.producer.Shutdown()
+}
+
+// Probe reports that RocketMQ broker health cannot be verified through this
+// SDK. Returning an explicit unverified error keeps /readyz fail-closed instead
+// of silently reporting a healthy queue when the experimental driver has not
+// been validated against a real broker.
+func (q *rocketMQQueue) Probe(ctx context.Context) error {
+	if q == nil || q.producer == nil {
+		return fmt.Errorf("%w: producer unavailable", ErrProbeUnverified)
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: RocketMQ SDK exposes no producer/broker health check; batch ack and broker failover require independent integration acceptance", ErrProbeUnverified)
+}
+
+var _ Prober = (*rocketMQQueue)(nil)
 
 // rocketMQDelayLevels mirrors the broker's default messageDelayLevel ladder
 // (1s 5s 10s 30s 1m ... 2h); levels are 1-based.

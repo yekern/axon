@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,95 @@ func TestNSQUnsupported(t *testing.T) {
 	err := q.Publish(context.Background(), "t", &Message{Body: []byte("x")}, WithDelay(time.Second))
 	if !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("want ErrUnsupported, got %v", err)
+	}
+}
+
+func TestCheckProductionRocketMQCredentialsAndNSQD(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  config.QueueConfig
+		want string
+	}{
+		{
+			name: "rocketmq missing endpoint",
+			cfg:  config.QueueConfig{Driver: "rocketmq"},
+			want: "endpoint",
+		},
+		{
+			name: "rocketmq whitespace endpoint",
+			cfg:  config.QueueConfig{Driver: "rocketmq", RocketMQ: config.RocketMQConfig{Endpoint: "  "}},
+			want: "endpoint",
+		},
+		{
+			name: "rocketmq access key only",
+			cfg:  config.QueueConfig{Driver: "rocketmq", RocketMQ: config.RocketMQConfig{Endpoint: "127.0.0.1:9876", AccessKey: "ak"}},
+			want: "secret_key",
+		},
+		{
+			name: "rocketmq secret key only",
+			cfg:  config.QueueConfig{Driver: "rocketmq", RocketMQ: config.RocketMQConfig{Endpoint: "127.0.0.1:9876", SecretKey: "sk"}},
+			want: "access_key",
+		},
+		{
+			name: "rocketmq paired credentials",
+			cfg:  config.QueueConfig{Driver: "rocketmq", RocketMQ: config.RocketMQConfig{Endpoint: "127.0.0.1:9876", AccessKey: "ak", SecretKey: "sk"}},
+		},
+		{
+			name: "nsq empty list",
+			cfg:  config.QueueConfig{Driver: "nsq"},
+			want: "nsqd",
+		},
+		{
+			name: "nsq blank address",
+			cfg:  config.QueueConfig{Driver: "nsq", NSQ: config.NSQConfig{NSQD: []string{"  "}}},
+			want: "nsqd",
+		},
+		{
+			name: "nsq missing port",
+			cfg:  config.QueueConfig{Driver: "nsq", NSQ: config.NSQConfig{NSQD: []string{"127.0.0.1"}}},
+			want: "nsqd",
+		},
+		{
+			name: "nsq invalid port",
+			cfg:  config.QueueConfig{Driver: "nsq", NSQ: config.NSQConfig{NSQD: []string{"127.0.0.1:99999"}}},
+			want: "nsqd",
+		},
+		{
+			name: "nsq valid list",
+			cfg:  config.QueueConfig{Driver: "nsq", NSQ: config.NSQConfig{NSQD: []string{"127.0.0.1:4150", "127.0.0.1:4151"}}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckProduction(tc.cfg, "production")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("CheckProduction() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("CheckProduction() = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRocketMQProbeReportsUnverified(t *testing.T) {
+	var _ Prober = (*rocketMQQueue)(nil)
+	err := (&rocketMQQueue{}).Probe(context.Background())
+	if err == nil || !errors.Is(err, ErrProbeUnverified) {
+		t.Fatalf("RocketMQ Probe = %v, want ErrProbeUnverified", err)
+	}
+	if !strings.Contains(err.Error(), "not verified") {
+		t.Fatalf("RocketMQ Probe error = %q, want explicit unverified wording", err)
+	}
+}
+
+func TestNSQProbeNilProducerFailsClosed(t *testing.T) {
+	var _ Prober = (*nsqQueue)(nil)
+	if err := (&nsqQueue{}).Probe(context.Background()); err == nil {
+		t.Fatal("NSQ Probe with nil producer should fail closed")
 	}
 }
 
