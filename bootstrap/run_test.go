@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,18 +12,141 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
+	"gorm.io/gorm"
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/seed"
 )
 
 type testSeedFunc func(context.Context) error
 
 func (f testSeedFunc) Run(ctx context.Context) error { return f(ctx) }
+
+func TestCLIMinimalBootWorksWithoutRedis(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir(filepath.Join(dir, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestMigration(t, dir, "00001_create_cli_probe.sql",
+		"CREATE TABLE cli_probe (id INTEGER PRIMARY KEY);", "DROP TABLE cli_probe;")
+	dbPath := filepath.Join(dir, "cli.db")
+	redisAddr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	cfgPath := filepath.Join(dir, "config.toml")
+	toml := fmt.Sprintf(`
+[app]
+name = "cli"
+env = "local"
+key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[database]
+default = "main"
+
+[database.connections.main]
+driver = "sqlite"
+database = %q
+
+[redis]
+addr = %q
+
+[cache]
+driver = "memory"
+
+[cron]
+enabled = false
+`, dbPath, redisAddr)
+	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var providerDB *gorm.DB
+	providers := []axon.Provider{func(a *axon.Application) error {
+		if a.DB() == nil {
+			return errors.New("minimal boot did not construct database")
+		}
+		if a.Router() == nil || a.EventDispatcher() == nil || a.Cron() == nil || a.Cache() == nil {
+			return errors.New("minimal boot missing provider scaffold")
+		}
+		providerDB = a.DB()
+		a.Router().GET("/cli-probe", func(c *router.Context) { c.String(200, "ok") }).Name("cli.probe")
+		return nil
+	}}
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		root, err := NewRootCommand(Options{
+			Name: "cli", Version: "0.0.0", ConfigPath: cfgPath, Providers: providers,
+		})
+		if err != nil {
+			return "", err
+		}
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		err = root.Execute()
+		return out.String(), err
+	}
+
+	if _, err := run("migrate"); err != nil {
+		t.Fatalf("migrate with Redis unavailable: %v", err)
+	}
+	mgr, err := database.NewManager(config.DatabaseConfig{
+		Default: "main",
+		Connections: map[string]config.DatabaseConnection{
+			"main": {Driver: "sqlite", Database: dbPath},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close() }()
+	if err := mgr.Validate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !mgr.DB("main").Migrator().HasTable("cli_probe") {
+		t.Fatal("migrate did not apply migration with minimal boot")
+	}
+
+	seederName := fmt.Sprintf("cli-probe-%d", time.Now().UnixNano())
+	var seeded atomic.Bool
+	seed.Register(seederName, testSeedFunc(func(ctx context.Context) error {
+		if providerDB == nil {
+			return errors.New("provider did not receive database during minimal boot")
+		}
+		if err := providerDB.WithContext(ctx).Exec("CREATE TABLE IF NOT EXISTS cli_seed_probe (id INTEGER)").Error; err != nil {
+			return err
+		}
+		seeded.Store(true)
+		return nil
+	}))
+	if _, err := run("seed", "--only", seederName); err != nil {
+		t.Fatalf("seed with Redis unavailable: %v", err)
+	}
+	if !seeded.Load() {
+		t.Fatal("seed command did not execute registered seeder")
+	}
+	if !mgr.DB("main").Migrator().HasTable("cli_seed_probe") {
+		t.Fatal("seeder did not use provider-injected database")
+	}
+
+	out, err := run("routes:list")
+	if err != nil {
+		t.Fatalf("routes:list with Redis unavailable: %v", err)
+	}
+	if !strings.Contains(out, "/cli-probe") || !strings.Contains(out, "name=cli.probe") {
+		t.Fatalf("routes:list output = %q", out)
+	}
+
+	// serve still uses the full boot profile and must contact Redis.
+	if _, err := run("serve"); err == nil || !strings.Contains(strings.ToLower(err.Error()), "redis") {
+		t.Fatalf("serve with Redis unavailable = %v, want redis error", err)
+	}
+}
 
 func TestGenerateKeys(t *testing.T) {
 	appKey, err := generateAppKey()

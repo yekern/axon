@@ -22,6 +22,7 @@
 生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure, ConfigSections: appconfig.Sections()})`(业务段定义在 `config/*.go`,TOML 可写 `config.toml [section]` 或同目录 `<section>.toml`):
 
 - 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`docs:generate [--out file] [--format json]`、`key:generate`、`seed [--only a,b] [--force]`;
+- **最小 boot profile**:`migrate` 系列、`seed`、`routes:list` 只加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件/cron 不启动、不连接 Redis/WebSocket/notification/queue);Redis 不可达时这些维护命令仍可工作。`serve`、`docs:generate`、`token:issue`、`worker`、业务命令仍使用完整 `Bootstrap`,要求 Redis 等完整依赖可用。最小 profile 下自定义 Provider 只能依赖 DB/Config/Logger/Router/内存 Cache/事件注册/Cron 注册,不应访问 Queue/Notifier/WebSocket 等完整运行时能力。
 - 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。
 
 自定义业务命令实现 `axon.CommandProvider`:
@@ -55,7 +56,7 @@ func (c *ReportCommand) Register(root *cobra.Command, boot func() (*axon.Applica
 
 ## 3. 生成项目模板与注册约定
 
-以下命令假设 `axon` CLI 已构建并在 `PATH` 中（见上文 `go build -o axon ./cmd`）；生成项目内命令需要 Redis 可达（bootstrap 启动校验 `[redis]`）。
+以下命令假设 `axon` CLI 已构建并在 `PATH` 中（见上文 `go build -o axon ./cmd`）。生成项目内 `routes:list`/`migrate`/`seed` 走最小 boot profile，不要求 Redis 可达；`serve`/`worker`/`token:issue`/`hello` 等完整启动命令仍会校验 `[redis]` 连通性。
 
 ```bash
 axon new example.com/demo
@@ -91,7 +92,7 @@ go build ./...
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | `init` 注册 seeder |
 
 - 注册表自动接线:`internal/events`/`internal/listeners`/`internal/tasks` 由对应的 `EventServiceProvider`/`CronServiceProvider` 绑定;`policies`/`factories`/`seeders` 通过 blank import + `init`;`internal/jobs` 由 `worker` 命令导入。
-- 业务装配:`app/providers.go` 定义 `ServiceProvider` 接口并用 `providerList(...)` 聚合 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`;框架内置能力仍由 `bootstrap`(kernel)装配,不在模板里再建容器或两阶段。
+- 业务装配:`app/providers.go` 定义 `ServiceProvider` 接口并用 `providerList(...)` 聚合 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`;框架内置能力仍由 `bootstrap`(kernel)装配,不在模板里再建容器或两阶段。最小 boot profile 也会顺序执行 Providers,以便注入 DB/路由/任务注册;但只提供轻量依赖(见上节)。
 - 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
 - `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
 - 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
@@ -99,7 +100,7 @@ go build ./...
 
 ## 4. 示例与验证
 
-以下示例假设在**框架仓库**构建 CLI（或将构建出的 `axon` 加入 `PATH`；已安装 CLI 可跳过前两行）;生成项目内命令需要 Redis 可达（bootstrap 启动校验 `[redis]`）：
+以下示例假设在**框架仓库**构建 CLI（或将构建出的 `axon` 加入 `PATH`；已安装 CLI 可跳过前两行）;`migrate`/`seed`/`routes:list` 使用最小 boot profile 不依赖 Redis,`serve`/`worker`/`token:issue` 等完整命令仍需要 Redis 可达：
 
 ```bash
 go build -o axon ./cmd

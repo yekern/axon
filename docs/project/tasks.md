@@ -660,11 +660,11 @@
 
 - **来源**：I-12、F-04（`migrate`/`seed`/`routes:list` 走完整 Bootstrap，强制 Redis/JWT/i18n 等）
 - **行为**：为 `migrate`/`seed`/`routes:list` 引入最小 boot profile，只构造命令所需依赖（至少数据库/配置/日志；不启动 Redis/WS/cron/notification 等无关组件）；`serve` 保持完整启动；不把驱动拆分子包的大重构纳入本任务。
-- **文件**：`bootstrap/run.go`、`bootstrap/migrate.go`、`bootstrap/seed.go`、`bootstrap/routes.go`、`bootstrap/options.go`、`bootstrap/bootstrap.go`、`bootstrap/run_test.go`、`docs/manual/cli-scaffold.md`、`docs/manual/getting-started.md`
+- **文件**：`bootstrap/bootstrap.go`、`bootstrap/run.go`、`bootstrap/run_test.go`、`docs/manual/cli-scaffold.md`、`docs/manual/getting-started.md`
 - **依赖**：T8、T48
 - **验收线**：`go test ./bootstrap -run 'TestMigrate|TestSeed|TestNewRootCommand'` 全绿；关闭 Redis 时 `migrate`/`seed` 仍可通过（在 SQLite/DB 可用时）；`serve` 仍要求完整依赖；`routes:list` 不依赖 Redis 生效。若因对外行为限制暂不实现，必须将本条保留为“建议修复”并在文档明确当前限制。
 - **回归测试**：新增关闭 Redis/miniredis 不可用情况下 `migrate`/`seed`/`routes:list` 测试，以及 `serve` 仍失败测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T66 文档、任务索引与测试示例同步（建议修复 · P2）
 

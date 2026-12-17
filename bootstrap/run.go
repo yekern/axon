@@ -36,46 +36,53 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 	configPath := opts.ConfigPath
 	root.PersistentFlags().StringVar(&configPath, "config", configPath, "config file path (default ./config.toml)")
 
-	var once sync.Once
-	var app *axon.Application
-	var bootErr error
-	bootWith := func(afterLoad func(*config.Config)) func() (*axon.Application, error) {
+	var once, minimalOnce sync.Once
+	var app, minimalApp *axon.Application
+	var bootErr, minimalBootErr error
+	bootWith := func(minimal bool, afterLoad func(*config.Config)) func() (*axon.Application, error) {
 		return func() (*axon.Application, error) {
-			once.Do(func() {
-				bootOpts := opts
-				bootOpts.ConfigPath = configPath
-				if afterLoad != nil {
-					prev := bootOpts.Configure
-					bootOpts.Configure = func(cfg *config.Config) error {
-						if prev != nil {
-							if err := prev(cfg); err != nil {
-								return err
-							}
+			bootOpts := opts
+			bootOpts.ConfigPath = configPath
+			if afterLoad != nil {
+				prev := bootOpts.Configure
+				bootOpts.Configure = func(cfg *config.Config) error {
+					if prev != nil {
+						if err := prev(cfg); err != nil {
+							return err
 						}
-						afterLoad(cfg)
-						return nil
 					}
+					afterLoad(cfg)
+					return nil
 				}
+			}
+			if minimal {
+				minimalOnce.Do(func() {
+					minimalApp, minimalBootErr = bootstrapMinimal(bootOpts)
+				})
+				return minimalApp, minimalBootErr
+			}
+			once.Do(func() {
 				app, bootErr = Bootstrap(bootOpts)
 			})
 			return app, bootErr
 		}
 	}
-	boot := bootWith(nil)
+	boot := bootWith(false, nil)
+	minimalBoot := bootWith(true, nil)
 	// docs:generate writes JSON to stdout when --out is omitted; route boot
 	// logs to stderr so the default output stays valid machine-readable JSON.
-	docsBoot := bootWith(func(cfg *config.Config) { cfg.Log.Output = "stderr" })
+	docsBoot := bootWith(false, func(cfg *config.Config) { cfg.Log.Output = "stderr" })
 
 	root.AddCommand(
 		newServeCmd(boot),
-		newMigrateCmd(boot),
-		newMigrateRollbackCmd(boot),
-		newMigrateStatusCmd(boot),
-		newMigrateFreshCmd(boot),
-		newRoutesCmd(boot),
+		newMigrateCmd(minimalBoot),
+		newMigrateRollbackCmd(minimalBoot),
+		newMigrateStatusCmd(minimalBoot),
+		newMigrateFreshCmd(minimalBoot),
+		newRoutesCmd(minimalBoot),
 		newDocsGenerateCmd(docsBoot),
 		newKeygenCmd(),
-		newSeedCmd(boot),
+		newSeedCmd(minimalBoot),
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).

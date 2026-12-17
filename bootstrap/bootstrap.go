@@ -144,12 +144,30 @@ func RunProbes() map[string]error {
 	return fallbackApp.RunProbes()
 }
 
+type bootProfile int
+
+const (
+	bootProfileFull bootProfile = iota
+	bootProfileMinimal
+)
+
 // Bootstrap builds the composition root (core §3): load config → logger →
 // init logger → register providers → boot providers → assemble the router →
 // validate. On any failure after resources are opened, it tears down whatever
 // was started (close hooks + logger.Sync) so a failed boot never leaks pools,
 // goroutines, or file handles.
 func Bootstrap(opts Options) (*axon.Application, error) {
+	return bootstrapWithProfile(opts, bootProfileFull)
+}
+
+// bootstrapMinimal loads config/logger/database/router and lightweight provider
+// scaffolding for maintenance commands (migrate/seed/routes:list) without
+// connecting Redis or starting WebSocket/cron/notification/queue components.
+func bootstrapMinimal(opts Options) (*axon.Application, error) {
+	return bootstrapWithProfile(opts, bootProfileMinimal)
+}
+
+func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application, error) {
 	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
@@ -275,6 +293,23 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	// Config section TTL timers/watchers stop with the app lifecycle.
 	app.OnClose(app.Config().Close)
 	cleanupCfg = false
+
+	if profile == bootProfileMinimal {
+		if err := assembleMinimal(app, cfg); err != nil {
+			return nil, err
+		}
+		for i, p := range opts.Providers {
+			if err := p(app); err != nil {
+				return nil, fmt.Errorf("bootstrap: provider %d: %w", i, err)
+			}
+		}
+		if err := validateRoutes(app); err != nil {
+			return nil, err
+		}
+		success = true
+		bootSucceeded = true
+		return app, nil
+	}
 
 	// Tracing provider (OTLP when enabled; no-op otherwise). Registered before
 	// router/assembly so the gin middleware and hooks see the active provider;
@@ -499,6 +534,56 @@ func closeCacheBackend(cl cache.CacheInterface) {
 	case interface{ Close() error }:
 		_ = x.Close()
 	}
+}
+
+// assembleMinimal constructs only what maintenance commands and their providers
+// need: database, router and lightweight event/cron scaffolds backed by an
+// in-memory cache. It never dials Redis, initializes tracing, starts cron, or
+// constructs WebSocket/notification/queue components.
+func assembleMinimal(app *axon.Application, cfg *config.Config) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if cfg.Log.GormLevel != "" {
+		for name, conn := range cfg.Database.Connections {
+			if conn.LogLevel == "" {
+				conn.LogLevel = cfg.Log.GormLevel
+				cfg.Database.Connections[name] = conn
+			}
+		}
+	}
+	db, err := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
+	if err != nil {
+		return fmt.Errorf("bootstrap: database: %w", err)
+	}
+	app.SetDatabase(db)
+	app.OnClose(func() {
+		if m := app.Database(); m != nil && m != db {
+			_ = m.Close()
+		}
+	})
+	app.OnClose(func() { _ = db.Close() })
+	if err := db.Validate(ctx); err != nil {
+		return err
+	}
+	if err := createRouter(app); err != nil {
+		return err
+	}
+	memCfg := config.CacheConfig{Driver: "memory", DefaultTTL: cfg.Cache.DefaultTTL}
+	memCache, err := cache.New(memCfg, nil)
+	if err != nil {
+		return fmt.Errorf("bootstrap: minimal cache: %w", err)
+	}
+	app.SetCache(memCache)
+	app.OnClose(func() { closeCacheBackend(memCache) })
+
+	dispatcher := event.NewDispatcher()
+	app.SetEventDispatcher(dispatcher)
+	app.OnClose(dispatcher.Close)
+
+	scheduler := cron.New(cfg.Cron, app.Logger(), memCache)
+	app.SetCron(scheduler)
+	app.OnClose(scheduler.Stop)
+	return nil
 }
 
 // assemble constructs the built-in singletons in dependency order (database →

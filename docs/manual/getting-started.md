@@ -15,7 +15,7 @@
 go version
 ```
 
-准备 Redis。**当前 `bootstrap.Bootstrap` 启动时会校验 `[redis]` 连通性**，即使业务暂时只用 memory cache，也需要 `[redis]` 可连接（默认 `127.0.0.1:6379`）。本地可用 Docker：
+准备 Redis。完整 `bootstrap.Bootstrap` 启动(`serve`/`worker`/`token:issue`/业务命令)会校验 `[redis]` 连通性，即使业务暂时只用 memory cache 也需要 `[redis]` 可连接（默认 `127.0.0.1:6379`）。维护命令 `migrate`/`migrate:*`/`seed`/`routes:list` 走最小 boot profile，仅需配置/日志/DB，可在 Redis 未启动时执行。本地可用 Docker：
 
 ```bash
 docker run --rm -d --name axon-redis -p 6379:6379 redis:7-alpine
@@ -84,7 +84,7 @@ func main() {
 }
 ```
 
-`bootstrap.Run` 会构建内置命令（`serve`、`migrate`、`seed`、`routes:list`、`key:generate`）并在需要时惰性启动应用。
+- `bootstrap.Run` 会构建内置命令（`serve`、`migrate`、`seed`、`routes:list`、`key:generate`）并在需要时惰性启动应用；`migrate`/`migrate:*`/`seed`/`routes:list` 使用最小 boot profile（跳过 Redis/WebSocket/notification/queue 与 cron 启动），`serve` 等完整命令仍要求完整依赖。
 
 ## 3. 创建项目
 
@@ -214,7 +214,7 @@ go run . key:generate
 | 现象 | 原因/处理 |
 |---|---|
 | `bootstrap: app.key is required` 或 `crypt: invalid key` | 缺少/错误 `AXON_APP_KEY`。生成项目检查 `.env` 是否存在；已有项目运行 `go run . key:generate` 生成 `.env` 兼容的两行输出（`AXON_APP_KEY=...` / `AXON_JWT_GUARDS_DEFAULT_SECRET=...`），命令只打印到 stdout，需把输出写入 `.env`（例如覆盖写入 `go run . key:generate > .env`）后重启。`app.key` 必须是 base64 编码的 32 字节（`base64:...`）。 |
-| `bootstrap: redis ... connection refused` | 当前 bootstrap 启动会校验 Redis 连通性。启动本地 Redis，或把 `[redis] addr` 指向可用实例。 |
+| `bootstrap: redis ... connection refused` | `serve`/`worker`/业务命令会校验 Redis 连通性，请启动本地 Redis 或把 `[redis] addr` 指向可用实例；`migrate`/`migrate:*`/`seed`/`routes:list` 使用最小 boot profile，不受 Redis 不可达影响。 |
 | `cron: distributed lock requires a multi-instance cache backend...` | `app.env=production` 且 `[cron] enabled=true`、`lock_ttl>0` 时，`[cache] driver` 必须是共享的 `redis` 或 `database`；`memory`/`ristretto` 只支持单实例。 |
 | 双机部署定时任务重复执行 | 检查两台是否共享 `[cache] driver=redis`（同一 Redis addr/db）或 `database`、`lock_ttl>0`、`app.env` 是否为 production；默认模板 `cache=memory` 不适合多实例。详见 [cron.md](cron.md)。 |
 | `go mod tidy` 下载 `github.com/yekern/axon` 失败 | 框架尚未发布到 Go module proxy，或 CLI 不是本地源码构建。使用本地 replace：`go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`；或从框架源码重新构建 `axon` 后执行 `axon new`（会自动写入 replace）。 |
