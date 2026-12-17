@@ -173,6 +173,16 @@ func TestMask(t *testing.T) {
 	if !strings.Contains(out, "***") {
 		t.Fatalf("expected masked marker in %q", out)
 	}
+
+	quoted := Mask("WHERE `users`.`password` = 's3cret' AND \"accounts\".\"token\" = 'tok123'")
+	for _, secret := range []string{"s3cret", "tok123"} {
+		if strings.Contains(quoted, secret) {
+			t.Fatalf("Mask leaked quoted SQL value %q in %q", secret, quoted)
+		}
+	}
+	if !strings.Contains(quoted, "***") {
+		t.Fatalf("quoted SQL values not masked: %q", quoted)
+	}
 }
 
 func TestRequestID(t *testing.T) {
