@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 已排期,待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108 已完成,T109-T122 待实施。
 
 ### 任务分类总览
 
@@ -1301,7 +1301,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`scripts/measure-packages.sh`（或扩展 `scripts/measure-minimal.sh`）、`docs/architecture/package-boundaries.md`、`docs/architecture/framework-overview.md`、`docs/project/tasks.md`、`*_deps_test.go`（按包族新增）
 - **依赖**：无
 - **验收线**：脚本可重复运行并产出基线；`go test ./... -count=1` 通过；门禁测试在现有仓库全绿，并能感知新增反向 import/超限函数；文档记录当前 package/文件/函数/依赖基线。
-- **回归测试**：度量脚本输出、依赖方向断言、公开 API 编译基线、既有 `bootstrap/deps_test.go` 门禁不回归；**状态**:未开始
+- **回归测试**：度量脚本输出、依赖方向断言、公开 API 编译基线、既有 `bootstrap/deps_test.go` 门禁不回归；**状态**:已实现
 
 ### T109 `config` public facade 与 types/defaults/sections 拆分（P2）
 - **来源**：`config` 21 文件/2603 行，fan-in 28 为全仓最高；`defaults.go` 的 `defaults` 单函数 230 行，section loader/store 约 435 行；直接拆公开包会破坏大量调用方。

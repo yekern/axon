@@ -7,7 +7,7 @@
 
 ## 1. 现状基线
 
-当前仓库有 54 个 Go package，生产代码约 36,577 行，测试代码约 36,681 行。Bootstrap 拆分完成后，组合根已不再是大包，剩余体量集中在能力包、可选驱动和少数内部工具包。
+当前仓库有 54 个 Go package，生产代码约 36,577 行，测试代码约 36,876 行(T108 新增架构门禁测试前为 36,681 行)。Bootstrap 拆分完成后，组合根已不再是大包，剩余体量集中在能力包、可选驱动和少数内部工具包。
 
 ### 1.1 体量最大的 package
 
@@ -214,3 +214,31 @@ queue/drivers/nsq.go
 - **选项/能力矩阵回归**:filesystem 的 ACL/SSE/Multipart/Streaming/Checksum、queue 的 Probe/Retry/DLQ/生产保护、mail/sms 的凭据校验必须有回归测试。
 - **性能回退**:抽象只在构造期和边界层，不在请求/上传热路径增加全量复制或额外 goroutine。
 - **过度拆分**:`middleware`、`logger`、`crypt`、`tracing` 等不做无意义 package 拆分；单文件拆分不等于 public subpackage。
+
+## 7. T108 度量脚本与门禁基线
+
+度量脚本:[`scripts/measure-packages.sh`](../../scripts/measure-packages.sh)。脚本输出仓库 package/生产/测试总行数、每个 package 的生产/测试行数与文件数、Top 生产文件、>=100 行生产函数、内部 package fan-in/fan-out、关键依赖数。
+
+T108 基线(当前仓库):
+
+| 指标 | 基线值 |
+|---|---:|
+| Go package 数 | 54 |
+| 生产代码行数 | 36,577 |
+| 测试代码行数 | 36,876(含 T108 门禁测试) |
+| 最大生产文件 | `cron/scheduler.go` 679 行 |
+| 最大生产函数 | `config/defaults.go:8` `defaults` 230 行 |
+| fan-in 最高 | `config` 28、`logger` 19、`cache` 11 |
+| fan-out 最高 | `bootstrap/internal/assemble` 28、根包 24、`bootstrap/options` 21 |
+| `go list -deps ./minimal` | 382 |
+| `go list -deps ./bootstrap` | 985 |
+| `go list -deps ./bootstrap/options` | 827 |
+| `go list -deps ./cmd` | 993 |
+
+自动化门禁由根包 `package_boundaries_test.go` 固化:
+
+1. **内部包反向依赖门禁**:任何 `.../internal/...` package 的依赖中不得出现其父公开 facade(如 `bootstrap/internal/*` 不得 import `bootstrap`,`config/internal/*` 不得 import `config`)。
+2. **核心能力独立门禁**:`config/logger/database/cache/queue/filesystem/router/middleware/.../minimal` 与根包能力不得依赖 `bootstrap` 或 `bootstrap/*`。
+3. **core tag 驱动门禁**:`go list -tags axon_core -deps ./filesystem ./sms ./mail ./queue` 不得包含 aliyun/tencent/huawei/minio/qiniu/rocketmq/nsqio/amqp091 等可选 SDK。
+4. **规模基线硬门禁(T108)**:生产单文件 ≤700 行、生产单函数 ≤240 行;新拆内部包目标单文件 ≤300 行;后续每个 T109-T122 任务完成时将门槛向目标收紧(最终目标生产单文件 ≤500 行、单函数 ≤160 行),不能通过跳过扫描或扩大全局阈值规避。
+5. 既有 `bootstrap/deps_test.go` 的 facade import allowlist、内部包反向 import 与单文件/单函数门禁继续保留。
