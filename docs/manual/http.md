@@ -107,7 +107,7 @@ func (h *Handler) Show(c *router.Context) {
 
 bootstrap 固定装配:
 
-0. `MethodOverride`(预路由):在路由匹配与全部全局中间件之前根据 `_method` 改写 POST→PUT/PATCH/DELETE;预路由读体受 `server.max_body_bytes` 限制。
+0. `MethodOverride`(预路由):先检查 query `_method`,无覆盖时才在 `server.max_body_bytes`/1MiB 预解析上限内检查 urlencoded/multipart body,并恢复 `req.Body`/`GetBody` 保证未改写请求的原始 body 可读;multipart 在内存中检查 `_method`,预路由不调用 `ParseMultipartForm`(不落盘);有效值改写 POST→PUT/PATCH/DELETE。
 1. `AccessLog`:访问日志(request_id/method/path/query/status/latency/client_ip),在 Recovery 外以记录最终 5xx。
 2. `Recovery`:panic 恢复,记录堆栈并返回 `ErrInternal` 500 信封。
 3. `RequestID`:生成/透传 `X-Request-ID`,写入请求 context 供 logger 关联。

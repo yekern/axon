@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"bytes"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -132,6 +133,130 @@ func TestMethodOverride(t *testing.T) {
 	w = serveMethod(r, req)
 	if w.Code != http.StatusOK || w.Body.String() != "store" {
 		t.Fatalf("JSON body = %d %q, want POST store", w.Code, w.Body.String())
+	}
+}
+
+func TestMethodOverridePreservesUnmodifiedBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := router.NewRouter("")
+	r.UseBeforeRouting(middleware.MethodOverride())
+	var rawBody, replayBody string
+	r.POST("/raw", func(c *router.Context) {
+		b, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.String(http.StatusInternalServerError, err.Error())
+			return
+		}
+		rawBody = string(b)
+		if c.Request.GetBody != nil {
+			rc, err := c.Request.GetBody()
+			if err == nil {
+				defer rc.Close()
+				b2, _ := io.ReadAll(rc)
+				replayBody = string(b2)
+			}
+		}
+		c.String(http.StatusOK, "raw")
+	})
+	body := "foo=bar&x=1"
+	req := httptest.NewRequest(http.MethodPost, "/raw", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := serveMethod(r, req)
+	if w.Code != http.StatusOK || w.Body.String() != "raw" {
+		t.Fatalf("POST /raw = %d %q", w.Code, w.Body.String())
+	}
+	if rawBody != body {
+		t.Fatalf("handler saw body %q, want %q", rawBody, body)
+	}
+	if replayBody != body {
+		t.Fatalf("GetBody replay = %q, want %q", replayBody, body)
+	}
+}
+
+func TestMethodOverrideQueryTakesPrecedenceOverBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newMethodOverrideRouter(t)
+	body := url.Values{"_method": {"DELETE"}}.Encode()
+	req := httptest.NewRequest(http.MethodPost, "/photos/7?_method=PUT", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := serveMethod(r, req)
+	if w.Code != http.StatusOK || w.Body.String() != "put:7" {
+		t.Fatalf("query override precedence = %d %q, want put:7", w.Code, w.Body.String())
+	}
+}
+
+func TestMethodOverrideMultipartDoesNotPreparseBody(t *testing.T) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("_method", "PATCH"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.WriteField("title", "multi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(nil), buf.Bytes()...)
+	req := httptest.NewRequest(http.MethodPost, "/photos/3", bytes.NewReader(original))
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	middleware.MethodOverride()(req)
+	if req.Method != http.MethodPatch {
+		t.Fatalf("method = %q, want PATCH", req.Method)
+	}
+	if req.MultipartForm != nil {
+		t.Fatal("pre-routing MethodOverride called ParseMultipartForm (spooled form)")
+	}
+	got, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("restored body differs: got %d bytes want %d", len(got), len(original))
+	}
+	if req.GetBody == nil {
+		t.Fatal("GetBody was not restored")
+	}
+	rc, err := req.GetBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	replayed, _ := io.ReadAll(rc)
+	if !bytes.Equal(replayed, original) {
+		t.Fatal("replayed body differs from original")
+	}
+}
+
+func TestMethodOverrideOversizedBodyStaysUnparsed(t *testing.T) {
+	const maxBounded = 1 << 20
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("_method", "DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.WriteField("pad", strings.Repeat("x", maxBounded+128)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(nil), buf.Bytes()...)
+	req := httptest.NewRequest(http.MethodPost, "/photos/7", bytes.NewReader(original))
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	middleware.MethodOverride()(req)
+	if req.Method != http.MethodPost {
+		t.Fatalf("oversized body was overridden to %q", req.Method)
+	}
+	if req.MultipartForm != nil {
+		t.Fatal("oversized multipart body was parsed")
+	}
+	got, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("oversized body was not fully restorable: got %d want %d", len(got), len(original))
 	}
 }
 

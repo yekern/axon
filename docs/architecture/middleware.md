@@ -9,7 +9,7 @@
 
 框架中间件由 **bootstrap（组合根）** 按固定顺序 `r.Use(...)` 装配（`Router` 只提供 `Use/Group`，不 import middleware；见 [core-architecture.md](core-architecture.md) §0/§4.3）。顺序如下，业务中间件插在「用户全局」之后：
 
-0. `MethodOverride`（预路由：在 gin 路由匹配与全部全局中间件之前改写 `_method`；读体受 `server.max_body_bytes` 限制）
+0. `MethodOverride`(预路由:在 gin 路由匹配与全部全局中间件之前改写 `_method`;先查 query,需要时在 `server.max_body_bytes`/1MiB 边界内检查表单 body 并恢复 `req.Body`/`GetBody`;multipart 仅内存扫描 `_method`,不预调用 `ParseMultipartForm`/不落盘)
    - **已知超限请求的提前拒绝**：`Content-Length > max_body_bytes` 时，路由链在挂载 Context / 标记 NoCSRF 后、业务全局中间件与前 10 项框架全局中间件之前直接返回 413（Raw 路由除外，但其 `Request.Body` 已包 `MaxBytesReader`）。这是有意的防放大取舍：该 413 不包含 CORS / Request-ID / AccessLog 处理；未知长度请求进入全局 `body_limit`，同链 CORS/RequestID/AccessLog 正常生效。
 1. `AccessLog`（最外层访问日志，带 request-id；在 Recovery 之外以便 panic 被恢复后仍记录到最终 5xx 状态）
 2. `Recovery`（捕获一切 panic）

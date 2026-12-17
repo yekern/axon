@@ -530,11 +530,11 @@
 
 - **来源**：I-8、F-09（全局预处理吞掉无 `_method` 的 form body，multipart 预认证解析）
 - **行为**：先检查 query 中的 `_method`；只有确认需要从 body 读取时才进行有界解析；解析前保存/解析后恢复 `req.Body` 与 `GetBody`，保证未改写请求的 handler 读到原始 body；避免在预路由阶段无条件调用 `ParseMultipartForm`（或改为显式 opt-in，默认不 spool）；保持 PUT/PATCH/DELETE 改写与 `BodyLimit` 行为。
-- **文件**：`middleware/method_override.go`、`middleware/method_override_test.go`、`bootstrap/bootstrap.go`（仅在注册边界确需调整时）
+- **文件**：`middleware/method_override.go`、`middleware/method_override_test.go`、`docs/manual/http.md`、`docs/architecture/middleware.md`
 - **依赖**：T8、T27
 - **验收线**：`go test ./middleware -run TestMethodOverride` 全绿；urlencoded POST（无 `_method`）handler 读到完整原 body；有 `_method` 时仍正确改写；multipart 大请求不会在鉴权/限流前无条件落盘；现有 CSRF/MethodOverride/BodyLimit 测试全绿。
 - **回归测试**：新增原始 body 保留测试、query 优先测试、multipart 预算/不 spool 测试、BodyLimit 组合测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T53 限流预认证覆盖、键空间与故障策略（必须修复 · P1）
 
