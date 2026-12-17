@@ -476,11 +476,11 @@
 
 - **来源**：I-5、F-03（`logger.Init` 修改全局 `global/skip/stopFn` 无同步）
 - **行为**：为 logger 全局状态添加同步或不可变快照替换，保证并发 `Init` 与 `L/Debug/Info/Warn/Error/With/Sync` 无数据竞争；保持现有日志格式、轮转、`Sync` 语义不变。
-- **文件**：`logger/logger.go`、`logger/logger_test.go`
+- **文件**：`logger/logger.go`、`logger/gin.go`、`logger/logger_test.go`
 - **依赖**：—
 - **验收线**：`go test -race ./logger -count=1` 全绿；并发 `Init` 与日志输出测试不再触发 DATA RACE；现有 `TestInit/TestRotate/TestGormAdapter/TestGinAdapter/TestMask` 全绿。
 - **回归测试**：新增并发 `Init` + `Info` + `Sync` 的 `-race` 测试；重复初始化后 rotation 停止/重启测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T48 生命周期 hooks/probes 归属与健壮性（必须修复 · P1）
 

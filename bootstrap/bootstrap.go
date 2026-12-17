@@ -190,17 +190,31 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 			logger.Sync()
 		}
 		if ginRedirected {
-			gin.DefaultWriter = prevGinWriter
-			gin.DefaultErrorWriter = prevGinErrWriter
+			if gin.DefaultWriter != prevGinWriter {
+				gin.DefaultWriter = prevGinWriter
+			}
+			if gin.DefaultErrorWriter != prevGinErrWriter {
+				gin.DefaultErrorWriter = prevGinErrWriter
+			}
 		}
 		if envApplied {
-			time.Local = prevLocal
-			gin.SetMode(prevGinMode)
+			if time.Local != prevLocal {
+				time.Local = prevLocal
+			}
+			if gin.Mode() != prevGinMode {
+				gin.SetMode(prevGinMode)
+			}
 		}
 		if dbChanged {
-			database.SetIDStrategy(prevDBStrategy)
-			database.SetEnv(prevDBEnv)
-			_ = database.SetNodeID(prevDBNode)
+			if database.IDStrategy() != prevDBStrategy {
+				database.SetIDStrategy(prevDBStrategy)
+			}
+			if database.CurrentEnv() != prevDBEnv {
+				database.SetEnv(prevDBEnv)
+			}
+			if database.SnowflakeNodeID() != prevDBNode {
+				_ = database.SetNodeID(prevDBNode)
+			}
 		}
 		if loggerInited {
 			logger.Restore(prevLogger)

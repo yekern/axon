@@ -66,10 +66,11 @@ type ginWriter struct{ lvl zapcore.Level }
 
 func (w ginWriter) Write(p []byte) (int, error) {
 	msg := strings.TrimSpace(string(p))
-	if msg == "" || global == nil {
+	s := loadState()
+	if msg == "" || s.global == nil {
 		return len(p), nil
 	}
-	global.Log(w.lvl, msg)
+	s.global.Log(w.lvl, msg)
 	return len(p), nil
 }
 

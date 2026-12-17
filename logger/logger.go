@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"sync/atomic"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -13,13 +15,28 @@ import (
 	"github.com/yekern/axon/config"
 )
 
-var (
+// loggerState is an immutable snapshot of the package-level logger fields.
+// Readers load it atomically; writers replace it under stateMu.
+type loggerState struct {
 	global *zap.Logger
 	// skip reports the caller of the package wrapper functions (Debug/Info/…)
 	// rather than the wrapper itself.
-	skip   = zap.NewNop()
+	skip   *zap.Logger
 	stopFn func() // stops the daily rotation goroutine
+}
+
+var (
+	stateMu      sync.Mutex
+	current      atomic.Pointer[loggerState]
+	defaultState = &loggerState{skip: zap.NewNop()}
 )
+
+func loadState() *loggerState {
+	if s := current.Load(); s != nil {
+		return s
+	}
+	return defaultState
+}
 
 // Init builds the global logger from cfg. It must be called (once) before any
 // logging; bootstrap invokes it as its step 3.
@@ -43,15 +60,17 @@ func Init(cfg config.LogConfig) error {
 	if err != nil {
 		return err
 	}
+	lg := zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCaller())
+	sk := lg.WithOptions(zap.AddCallerSkip(1))
 
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	// Stop any previous logger's rotation goroutine before replacing it (Init
 	// may run more than once in tests/embedded apps).
-	if stopFn != nil {
-		stopFn()
+	if old := current.Load(); old != nil && old.stopFn != nil {
+		old.stopFn()
 	}
-	global = zap.New(zapcore.NewCore(enc, zapcore.AddSync(w), level), zap.AddCaller())
-	skip = global.WithOptions(zap.AddCallerSkip(1))
-	stopFn = closeFn
+	current.Store(&loggerState{global: lg, skip: sk, stopFn: closeFn})
 	return nil
 }
 
@@ -86,41 +105,47 @@ type State struct {
 
 // Snapshot captures the current global logger state.
 func Snapshot() State {
-	return State{global: global, skip: skip, stopFn: stopFn}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	s := loadState()
+	return State{global: s.global, skip: s.skip, stopFn: s.stopFn}
 }
 
 // Restore stops the current logger's background writer, if any, and restores
 // the captured state. Callers that want to flush the current logger should
 // call Sync before Restore.
 func Restore(s State) {
-	if stopFn != nil {
-		stopFn()
-		stopFn = nil
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	if old := current.Load(); old != nil && old.stopFn != nil {
+		old.stopFn()
 	}
-	global = s.global
-	skip = s.skip
-	stopFn = s.stopFn
+	sk := s.skip
+	if sk == nil {
+		sk = defaultState.skip
+	}
+	current.Store(&loggerState{global: s.global, skip: sk, stopFn: s.stopFn})
 }
 
 // L returns the global logger. Before Init it returns a no-op logger.
 func L() *zap.Logger {
-	if global == nil {
-		return zap.NewNop()
+	if s := loadState(); s.global != nil {
+		return s.global
 	}
-	return global
+	return zap.NewNop()
 }
 
 // Debug logs at debug level.
-func Debug(msg string, fields ...zap.Field) { skip.Debug(msg, fields...) }
+func Debug(msg string, fields ...zap.Field) { loadState().skip.Debug(msg, fields...) }
 
 // Info logs at info level.
-func Info(msg string, fields ...zap.Field) { skip.Info(msg, fields...) }
+func Info(msg string, fields ...zap.Field) { loadState().skip.Info(msg, fields...) }
 
 // Warn logs at warn level.
-func Warn(msg string, fields ...zap.Field) { skip.Warn(msg, fields...) }
+func Warn(msg string, fields ...zap.Field) { loadState().skip.Warn(msg, fields...) }
 
 // Error logs at error level.
-func Error(msg string, fields ...zap.Field) { skip.Error(msg, fields...) }
+func Error(msg string, fields ...zap.Field) { loadState().skip.Error(msg, fields...) }
 
 // With returns a logger derived with the given structured fields.
 func With(fields ...zap.Field) *zap.Logger { return L().With(fields...) }
@@ -131,11 +156,14 @@ func Named(name string) *zap.Logger { return L().Named(name) }
 // Sync stops the rotation goroutine and flushes buffered logs. Call it on
 // shutdown (bootstrap defer).
 func Sync() {
-	if stopFn != nil {
-		stopFn()
-		stopFn = nil
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	s := loadState()
+	if s.stopFn != nil {
+		s.stopFn()
+		current.Store(&loggerState{global: s.global, skip: s.skip})
 	}
-	if global != nil {
-		_ = global.Sync()
+	if s.global != nil {
+		_ = s.global.Sync()
 	}
 }

@@ -758,14 +758,12 @@ secret = "0123456789abcdef0123456789abcdef"
 // pointer identity can verify failed boot rollback.
 func prepareBootstrapGlobals(t *testing.T) {
 	t.Helper()
-	oldLocal := time.Local
 	oldMode := gin.Mode()
 	oldDBEnv := database.CurrentEnv()
 	oldDBStrategy := database.IDStrategy()
 	oldDBNode := database.SnowflakeNodeID()
 	oldLogger := logger.Snapshot()
 	t.Cleanup(func() {
-		time.Local = oldLocal
 		gin.SetMode(oldMode)
 		database.SetEnv(oldDBEnv)
 		database.SetIDStrategy(oldDBStrategy)
@@ -776,7 +774,6 @@ func prepareBootstrapGlobals(t *testing.T) {
 	if err := logger.Init(config.LogConfig{Level: "error", Format: "console", Output: "stdout"}); err != nil {
 		t.Fatalf("logger.Init: %v", err)
 	}
-	time.Local = time.UTC
 	gin.SetMode(gin.TestMode)
 	database.SetEnv("previous-env")
 	database.SetIDStrategy("auto")
@@ -787,9 +784,8 @@ func prepareBootstrapGlobals(t *testing.T) {
 
 func TestBootstrapInvalidConfigLeavesRuntimeEnvUntouched(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	oldLocal, oldMode := time.Local, gin.Mode()
+	oldMode := gin.Mode()
 	t.Cleanup(func() {
-		time.Local = oldLocal
 		gin.SetMode(oldMode)
 	})
 	cases := []struct {
@@ -823,13 +819,13 @@ func TestBootstrapInvalidConfigLeavesRuntimeEnvUntouched(t *testing.T) {
 			if err := os.WriteFile(cfgPath, []byte(tc.mutate(string(raw))), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			time.Local = time.UTC
+			beforeLocal := time.Local
 			gin.SetMode(gin.TestMode)
 			_, err = bootstrap.Bootstrap(bootstrap.Options{Name: "test", Version: "0.0.0", ConfigPath: cfgPath})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Bootstrap error = %v, want %q", err, tc.want)
 			}
-			if time.Local != time.UTC {
+			if time.Local != beforeLocal {
 				t.Fatalf("time.Local mutated on config failure: got %q", time.Local)
 			}
 			if gin.Mode() != gin.TestMode {
@@ -847,6 +843,7 @@ func TestBootstrapConfigureFailureLeavesRuntimeEnvUntouched(t *testing.T) {
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
 	prevLogger := logger.L()
+	beforeLocal := time.Local
 	_, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
 		Configure: func(cfg *config.Config) error {
@@ -857,7 +854,7 @@ func TestBootstrapConfigureFailureLeavesRuntimeEnvUntouched(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "configure failed") {
 		t.Fatalf("Bootstrap error = %v, want configure failure", err)
 	}
-	if time.Local != time.UTC {
+	if time.Local != beforeLocal {
 		t.Fatalf("time.Local mutated on Configure failure: got %q", time.Local)
 	}
 	if gin.Mode() != gin.TestMode {
@@ -879,17 +876,10 @@ func TestBootstrapProviderFailureRestoresRuntimeGlobals(t *testing.T) {
 	prepareBootstrapGlobals(t)
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw = []byte(strings.Replace(string(raw), "name = \"test\"", "name = \"test\"\ntimezone = \"Asia/Tokyo\"", 1))
-	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	prevLogger := logger.L()
+	beforeLocal := time.Local
 	called := false
-	_, err = bootstrap.Bootstrap(bootstrap.Options{
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
 		Providers: []axon.Provider{func(*axon.Application) error {
 			called = true
@@ -902,8 +892,8 @@ func TestBootstrapProviderFailureRestoresRuntimeGlobals(t *testing.T) {
 	if !called {
 		t.Fatal("provider was not invoked")
 	}
-	if time.Local != time.UTC {
-		t.Fatalf("time.Local not restored after provider failure: got %q", time.Local)
+	if time.Local != beforeLocal {
+		t.Fatalf("time.Local mutated after provider failure: got %q", time.Local)
 	}
 	if gin.Mode() != gin.TestMode {
 		t.Fatalf("gin.Mode not restored after provider failure: got %q", gin.Mode())

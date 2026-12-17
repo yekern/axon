@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,4 +206,162 @@ func TestRequestID(t *testing.T) {
 	if got := readLog(t, cfg.File.Path); !strings.Contains(got, "req-123") {
 		t.Fatalf("WithContext missing request_id: %q", got)
 	}
+}
+
+func isolateLoggerState(t *testing.T) {
+	t.Helper()
+	orig := Snapshot()
+	t.Cleanup(func() {
+		Sync()
+		Restore(orig)
+	})
+}
+
+func TestConcurrentInitLoggingAndSync(t *testing.T) {
+	isolateLoggerState(t)
+	cfg := config.LogConfig{Level: "error", Format: "console", Output: "stdout"}
+	const (
+		logWorkers = 4
+		logIters   = 500
+		initIters  = 80
+		syncIters  = 50
+	)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan error, 1)
+	for range logWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := range logIters {
+				Debug("debug", zap.String("k", "v"))
+				Info("info", zap.String("k", "v"))
+				Warn("warn", zap.String("k", "v"))
+				if j%20 == 0 {
+					Error("error", zap.String("k", "v"))
+				}
+				_ = With(zap.String("k", "v"))
+				_ = Named("worker")
+				_ = L()
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range initIters {
+			if err := Init(cfg); err != nil {
+				select {
+				case errCh <- err:
+				default:
+				}
+				return
+			}
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range syncIters {
+			_ = Snapshot()
+			Sync()
+		}
+	}()
+	close(start)
+	wg.Wait()
+	select {
+	case err := <-errCh:
+		t.Fatalf("Init: %v", err)
+	default:
+	}
+}
+
+func TestInitAndSyncManageRotationLifecycle(t *testing.T) {
+	isolateLoggerState(t)
+
+	// Init must stop the previous logger's rotation hook before replacing it.
+	var oldStopped atomic.Bool
+	stateMu.Lock()
+	current.Store(&loggerState{
+		global: zap.NewNop(),
+		skip:   zap.NewNop(),
+		stopFn: func() { oldStopped.Store(true) },
+	})
+	stateMu.Unlock()
+	if err := Init(config.LogConfig{Level: "error", Format: "console", Output: "stdout"}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if !oldStopped.Load() {
+		t.Fatal("Init did not stop previous rotation hook")
+	}
+	if s := loadState(); s.stopFn != nil {
+		t.Fatal("stdout logger unexpectedly has a rotation stop hook")
+	}
+
+	// Sync must invoke and clear the stop hook while preserving the active logger.
+	var synced atomic.Bool
+	stateMu.Lock()
+	s := loadState()
+	current.Store(&loggerState{
+		global: s.global,
+		skip:   s.skip,
+		stopFn: func() { synced.Store(true) },
+	})
+	stateMu.Unlock()
+	Sync()
+	if !synced.Load() {
+		t.Fatal("Sync did not stop rotation hook")
+	}
+	if s2 := loadState(); s2.stopFn != nil || s2.global != s.global {
+		t.Fatal("Sync did not clear stop hook or preserve active logger")
+	}
+
+	// Re-initializing with daily file rotation replaces the hook; Sync stops it.
+	dir := t.TempDir()
+	cfg1 := testFileConfig(t)
+	cfg1.Output = "file"
+	cfg1.File.Path = filepath.Join(dir, "one.log")
+	cfg1.File.Daily = true
+	if err := Init(cfg1); err != nil {
+		t.Fatalf("Init cfg1: %v", err)
+	}
+	s1 := loadState()
+	if s1.stopFn == nil {
+		t.Fatal("daily file logger missing rotation stop hook")
+	}
+	cfg2 := testFileConfig(t)
+	cfg2.Output = "file"
+	cfg2.File.Path = filepath.Join(dir, "two.log")
+	cfg2.File.Daily = true
+	if err := Init(cfg2); err != nil {
+		t.Fatalf("Init cfg2: %v", err)
+	}
+	s2 := loadState()
+	if s2.stopFn == nil || s2.global == s1.global {
+		t.Fatal("re-Init did not replace rotation state")
+	}
+	Info("after-reinit")
+	Sync()
+	if s3 := loadState(); s3.stopFn != nil || s3.global != s2.global {
+		t.Fatal("Sync did not clear rotation hook for daily log")
+	}
+	if got := readLog(t, cfg2.File.Path); !strings.Contains(got, "after-reinit") {
+		t.Fatalf("re-initialized logger lost log output: %q", got)
+	}
+
+	// Rotation can be restarted after Sync.
+	cfg3 := testFileConfig(t)
+	cfg3.Output = "file"
+	cfg3.File.Path = filepath.Join(dir, "three.log")
+	cfg3.File.Daily = true
+	if err := Init(cfg3); err != nil {
+		t.Fatalf("Init cfg3: %v", err)
+	}
+	if s4 := loadState(); s4.stopFn == nil {
+		t.Fatal("logger did not restart rotation hook after Sync")
+	}
+	Sync()
 }
