@@ -349,7 +349,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		c = opts.Cache
 	} else {
 		var err error
-		c, err = cache.New(cfg.Cache, rc, opts.CacheDrivers...)
+		c, err = cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...)
 		if err != nil {
 			return fmt.Errorf("bootstrap: cache: %w", err)
 		}
@@ -483,13 +483,18 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	// cron scheduler (started by the serve command; lock uses the cache
 	// backend). Stays constructible when disabled so providers can register
 	// jobs regardless of the enabled flag.
+	if cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 {
+		if _, ok := c.(cache.DistributedLockStore); !ok {
+			if cfg.App.Env == "production" {
+				return errors.New("bootstrap: cron distributed lock requires a multi-instance cache backend (redis or database) in production")
+			}
+			app.Logger().Warn("cron: distributed lock requires a multi-instance cache backend (redis or database); memory/ristretto is single-instance only",
+				zap.String("cache.driver", cfg.Cache.Driver))
+		}
+	}
 	scheduler := cron.New(cfg.Cron, app.Logger(), c)
 	app.SetCron(scheduler)
 	OnClose(scheduler.Stop)
-	if cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 && cfg.Cache.Driver != "redis" {
-		app.Logger().Warn("cron: distributed lock requires cache driver redis; memory/ristretto is single-instance only",
-			zap.String("cache.driver", cfg.Cache.Driver))
-	}
 
 	// websocket hub (redis bus when enabled and available).
 	var bus websocket.Bus
@@ -603,9 +608,6 @@ func validateConfig(cfg *config.Config) error {
 		if _, err := time.LoadLocation(cfg.Cron.Timezone); err != nil {
 			return fmt.Errorf("bootstrap: invalid cron.timezone %q: %w", cfg.Cron.Timezone, err)
 		}
-	}
-	if cfg.App.Env == "production" && cfg.Cron.Enabled && cfg.Cron.LockTTL > 0 && cfg.Cache.Driver != "redis" {
-		return errors.New("bootstrap: cron distributed lock requires cache.driver=redis in production")
 	}
 	if err := sms.CheckProduction(&cfg.Sms, cfg.App.Env); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)

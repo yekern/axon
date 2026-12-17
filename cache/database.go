@@ -1,0 +1,379 @@
+package cache
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	goredis "github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/yekern/axon/config"
+)
+
+const (
+	defaultCacheTable = "cache_entries"
+	cacheSweepEvery   = 256
+)
+
+var cacheTableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+type cacheEntry struct {
+	Key       string     `gorm:"primaryKey;size:191;column:cache_key"`
+	Payload   []byte     `gorm:"not null"`
+	ExpiresAt *time.Time `gorm:"index"`
+}
+
+// databaseCache stores gob-encoded values in a SQL table, optionally expiring
+// them via expires_at. It implements CacheInterface and AtomicLockStore using
+// conditional SQL (upsert/do-nothing + conditional update/delete).
+type databaseCache struct {
+	db    *gorm.DB
+	table string
+	ttl   time.Duration
+	ready atomic.Bool
+	ops   atomic.Uint64
+}
+
+func normalizeCacheTable(raw string) (string, error) {
+	table := strings.TrimSpace(raw)
+	if table == "" {
+		table = defaultCacheTable
+	}
+	if !cacheTableName.MatchString(table) {
+		return "", fmt.Errorf("cache: invalid database cache table %q", table)
+	}
+	return table, nil
+}
+
+// EnsureDatabaseCacheTable creates/updates the database cache table using the
+// framework's GORM migrator. It is called by `axon migrate` (production path)
+// and by the driver itself in non-production environments. It is idempotent.
+func EnsureDatabaseCacheTable(db *gorm.DB, table string) error {
+	if db == nil {
+		return errors.New("cache: database driver requires a database connection")
+	}
+	name, err := normalizeCacheTable(table)
+	if err != nil {
+		return err
+	}
+	if err := db.Table(name).AutoMigrate(&cacheEntry{}); err != nil {
+		return fmt.Errorf("cache: migrate database cache table %s: %w", name, err)
+	}
+	// MySQL's default collation is case/accent-insensitive; force a binary
+	// collation so cache keys (and substr prefix comparisons) are byte-exact
+	// like the other backends. sqlite/postgres compare bytes already.
+	if db.Dialector.Name() == "mysql" {
+		stmt := fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `cache_key` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL", name)
+		if err := db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("cache: migrate database cache table %s binary collation: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func newDatabaseCache(cfg config.CacheConfig, db *gorm.DB, env string) (*databaseCache, error) {
+	if db == nil {
+		return nil, errors.New("cache: database driver requires a database connection")
+	}
+	table, err := normalizeCacheTable(cfg.Database.Table)
+	if err != nil {
+		return nil, err
+	}
+	c := &databaseCache{db: db, table: table, ttl: cfg.DefaultTTL}
+	if env != "production" {
+		if err := EnsureDatabaseCacheTable(db, table); err != nil {
+			return nil, err
+		}
+		c.ready.Store(true)
+	} else if db.Migrator().HasTable(table) {
+		c.ready.Store(true)
+	}
+	return c, nil
+}
+
+func (c *databaseCache) checkTable() error {
+	if c.ready.Load() {
+		return nil
+	}
+	if !c.db.Migrator().HasTable(c.table) {
+		return fmt.Errorf("cache: database table %q does not exist; run `axon migrate`", c.table)
+	}
+	c.ready.Store(true)
+	return nil
+}
+
+func normalizeCtx(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func (c *databaseCache) normalizeTTL(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		ttl = c.ttl
+	}
+	if ttl < 0 {
+		return 0
+	}
+	return ttl
+}
+
+func expiryAt(now time.Time, ttl time.Duration) *time.Time {
+	if ttl <= 0 {
+		return nil
+	}
+	t := now.Add(ttl)
+	return &t
+}
+
+func (c *databaseCache) sweep(ctx context.Context) {
+	if c.ops.Add(1)%cacheSweepEvery != 0 {
+		return
+	}
+	_ = c.db.WithContext(ctx).Table(c.table).
+		Where("expires_at IS NOT NULL AND expires_at <= ?", time.Now()).
+		Delete(&cacheEntry{}).Error
+}
+
+func (c *databaseCache) Get(ctx context.Context, key string) (any, bool) {
+	if err := c.checkTable(); err != nil {
+		return nil, false
+	}
+	ctx = normalizeCtx(ctx)
+	var rows []cacheEntry
+	if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, false
+	}
+	row := rows[0]
+	now := time.Now()
+	if row.ExpiresAt != nil && !row.ExpiresAt.After(now) {
+		_ = c.db.WithContext(ctx).Table(c.table).
+			Where("cache_key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now).
+			Delete(&cacheEntry{}).Error
+		return nil, false
+	}
+	v, err := decode(row.Payload)
+	if err != nil {
+		return nil, false
+	}
+	return v, true
+}
+
+func (c *databaseCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if err := c.checkTable(); err != nil {
+		return err
+	}
+	ctx = normalizeCtx(ctx)
+	ttl = c.normalizeTTL(ttl)
+	payload, err := encode(value)
+	if err != nil {
+		return err
+	}
+	entry := cacheEntry{Key: key, Payload: payload, ExpiresAt: expiryAt(time.Now(), ttl)}
+	err = c.db.WithContext(ctx).Table(c.table).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "cache_key"}},
+		DoUpdates: clause.Assignments(map[string]any{"payload": payload, "expires_at": entry.ExpiresAt}),
+	}).Create(&entry).Error
+	if err != nil {
+		return fmt.Errorf("cache: database set: %w", err)
+	}
+	c.sweep(ctx)
+	return nil
+}
+
+func (c *databaseCache) Delete(ctx context.Context, key string) error {
+	if err := c.checkTable(); err != nil {
+		return err
+	}
+	ctx = normalizeCtx(ctx)
+	if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Delete(&cacheEntry{}).Error; err != nil {
+		return fmt.Errorf("cache: database delete: %w", err)
+	}
+	return nil
+}
+
+func (c *databaseCache) Has(ctx context.Context, key string) bool {
+	if err := c.checkTable(); err != nil {
+		return false
+	}
+	ctx = normalizeCtx(ctx)
+	now := time.Now()
+	var n int64
+	err := c.db.WithContext(ctx).Table(c.table).
+		Where("cache_key = ? AND (expires_at IS NULL OR expires_at > ?)", key, now).
+		Count(&n).Error
+	return err == nil && n > 0
+}
+
+func (c *databaseCache) GetAndDelete(ctx context.Context, key string) (any, bool) {
+	if err := c.checkTable(); err != nil {
+		return nil, false
+	}
+	ctx = normalizeCtx(ctx)
+	for attempt := 0; attempt < 2; attempt++ {
+		var rows []cacheEntry
+		if err := c.db.WithContext(ctx).Table(c.table).Where("cache_key = ?", key).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+			return nil, false
+		}
+		row := rows[0]
+		now := time.Now()
+		if row.ExpiresAt != nil && !row.ExpiresAt.After(now) {
+			_ = c.db.WithContext(ctx).Table(c.table).
+				Where("cache_key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now).
+				Delete(&cacheEntry{}).Error
+			return nil, false
+		}
+		res := c.db.WithContext(ctx).Table(c.table).
+			Where("cache_key = ? AND payload = ? AND (expires_at IS NULL OR expires_at > ?)", key, row.Payload, now).
+			Delete(&cacheEntry{})
+		if res.Error != nil {
+			return nil, false
+		}
+		if res.RowsAffected > 0 {
+			// Consume first (like Redis GETDEL), then decode: corrupt payloads
+			// are removed rather than left Has=true forever.
+			v, err := decode(row.Payload)
+			if err != nil {
+				return nil, false
+			}
+			return v, true
+		}
+		// Another writer changed the row between read and delete; retry the
+		// read so we do not consume a newer value we never observed.
+	}
+	return nil, false
+}
+
+func (c *databaseCache) DeleteByPrefix(ctx context.Context, prefix string) error {
+	if err := c.checkTable(); err != nil {
+		return err
+	}
+	ctx = normalizeCtx(ctx)
+	// substr() is portable across sqlite/mysql/postgres and avoids LIKE
+	// wildcard escaping differences (prefix may contain % or _).
+	if err := c.db.WithContext(ctx).Table(c.table).
+		Where("substr(cache_key, 1, ?) = ?", utf8.RuneCountInString(prefix), prefix).
+		Delete(&cacheEntry{}).Error; err != nil {
+		return fmt.Errorf("cache: database DeleteByPrefix: %w", err)
+	}
+	return nil
+}
+
+func (c *databaseCache) Clear(ctx context.Context) error {
+	if err := c.checkTable(); err != nil {
+		return err
+	}
+	ctx = normalizeCtx(ctx)
+	if err := c.db.WithContext(ctx).Table(c.table).Where("1 = 1").Delete(&cacheEntry{}).Error; err != nil {
+		return fmt.Errorf("cache: database Clear: %w", err)
+	}
+	return nil
+}
+
+// --- atomic lock capability (AtomicLockStore) ------------------------------
+
+func (c *databaseCache) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if err := c.checkTable(); err != nil {
+		return false, err
+	}
+	ctx = normalizeCtx(ctx)
+	ttl = c.normalizeTTL(ttl)
+	payload, err := encode(value)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	entry := cacheEntry{Key: key, Payload: payload, ExpiresAt: expiryAt(now, ttl)}
+	res := c.db.WithContext(ctx).Table(c.table).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "cache_key"}},
+		DoNothing: true,
+	}).Create(&entry)
+	if res.Error != nil {
+		return false, fmt.Errorf("cache: database SetNX: %w", res.Error)
+	}
+	if res.RowsAffected > 0 {
+		c.sweep(ctx)
+		return true, nil
+	}
+	now = time.Now()
+	upd := c.db.WithContext(ctx).Table(c.table).
+		Where("cache_key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now).
+		Updates(map[string]any{"payload": payload, "expires_at": expiryAt(now, ttl)})
+	if upd.Error != nil {
+		return false, fmt.Errorf("cache: database SetNX takeover: %w", upd.Error)
+	}
+	return upd.RowsAffected > 0, nil
+}
+
+func (c *databaseCache) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	if err := c.checkTable(); err != nil {
+		return false, err
+	}
+	ctx = normalizeCtx(ctx)
+	payload, err := encode(value)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	res := c.db.WithContext(ctx).Table(c.table).
+		Where("cache_key = ? AND payload = ? AND (expires_at IS NULL OR expires_at > ?)", key, payload, now).
+		Delete(&cacheEntry{})
+	if res.Error != nil {
+		return false, fmt.Errorf("cache: database CompareAndDelete: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+func (c *databaseCache) CompareAndRenew(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if err := c.checkTable(); err != nil {
+		return false, err
+	}
+	ctx = normalizeCtx(ctx)
+	ttl = c.normalizeTTL(ttl)
+	payload, err := encode(value)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	match := "cache_key = ? AND payload = ? AND (expires_at IS NULL OR expires_at > ?)"
+	res := c.db.WithContext(ctx).Table(c.table).
+		Where(match, key, payload, now).
+		Updates(map[string]any{"expires_at": expiryAt(now, ttl)})
+	if res.Error != nil {
+		return false, fmt.Errorf("cache: database CompareAndRenew: %w", res.Error)
+	}
+	if res.RowsAffected > 0 {
+		return true, nil
+	}
+	// MySQL reports changed rows (not matched rows) by default; a renew to the
+	// same expiry value (e.g. ttl=0 / no expiry => NULL -> NULL, or same ms)
+	// reports 0 even though the owner still holds an unexpired lock. Verify.
+	var n int64
+	if err := c.db.WithContext(ctx).Table(c.table).Where(match, key, payload, now).Count(&n).Error; err != nil {
+		return false, fmt.Errorf("cache: database CompareAndRenew verify: %w", err)
+	}
+	return n > 0, nil
+}
+
+// databaseDriver uses the framework database connection injected through
+// Deps.DB (bootstrap passes app.DB() via NewWithDeps).
+func (*databaseCache) distributedLockStore() {}
+
+type databaseDriver struct{}
+
+func (databaseDriver) Name() string { return "database" }
+func (databaseDriver) Open(_ config.CacheConfig, _ *goredis.Client) (CacheInterface, error) {
+	return nil, errors.New("cache: database driver requires a database connection (use cache.NewWithDeps)")
+}
+
+func (databaseDriver) OpenWithDeps(cfg config.CacheConfig, deps Deps) (CacheInterface, error) {
+	return newDatabaseCache(cfg, deps.DB, deps.Env)
+}

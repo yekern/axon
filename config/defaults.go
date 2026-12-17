@@ -47,6 +47,7 @@ func defaults(v *viper.Viper) {
 	// cache
 	v.SetDefault("cache.driver", "memory")
 	v.SetDefault("cache.default_ttl", "5m")
+	v.SetDefault("cache.database.table", "cache_entries")
 
 	// jwt (multi-guard; per-guard defaults applied by auth.NewJWTManager)
 	v.SetDefault("jwt.default", "default")

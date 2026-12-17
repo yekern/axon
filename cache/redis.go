@@ -137,6 +137,8 @@ end
 return 0
 `)
 
+func (*redisCache) distributedLockStore() {}
+
 func (c *redisCache) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
 	ttl = c.normalizeTTL(ttl)
 	return c.client.SetNX(ctx, c.key(key), value, ttl).Result()

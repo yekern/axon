@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/queue"
 )
@@ -64,9 +65,16 @@ func runMigrate(app *axon.Application, connection string, rollback bool) error {
 	}
 	// Framework-managed schema for the database queue driver (idempotent,
 	// respects queue.database.table). Rollback never drops queue data.
-	if cfg := app.Config(); cfg != nil && cfg.Queue.Driver == "database" {
-		if err := queue.EnsureDatabaseQueueTable(app.DB(), cfg.Queue.Database.Table); err != nil {
-			return err
+	if cfg := app.Config(); cfg != nil {
+		if cfg.Queue.Driver == "database" {
+			if err := queue.EnsureDatabaseQueueTable(db, cfg.Queue.Database.Table); err != nil {
+				return err
+			}
+		}
+		if cfg.Cache.Driver == "database" {
+			if err := cache.EnsureDatabaseCacheTable(db, cfg.Cache.Database.Table); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

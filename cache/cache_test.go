@@ -19,6 +19,12 @@ type payload struct {
 	Age  int
 }
 
+func init() {
+	// gob serialization (redis/database backends) needs concrete types
+	// registered before first use.
+	gob.Register(payload{})
+}
+
 func TestMemory(t *testing.T) {
 	c, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
 	if err != nil {
@@ -38,7 +44,6 @@ func TestMemory(t *testing.T) {
 }
 
 func TestRedis(t *testing.T) {
-	gob.Register(payload{}) // custom struct types need registration for gob serialization
 	mr := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
 	defer client.Close()
@@ -205,8 +210,9 @@ func exerciseCache(t *testing.T, c cache.CacheInterface) {
 
 func TestAtomicLockStore(t *testing.T) {
 	type backend struct {
-		cache   cache.CacheInterface
-		advance func(time.Duration) // miniredis TTL uses a virtual clock
+		cache       cache.CacheInterface
+		advance     func(time.Duration) // miniredis TTL uses a virtual clock
+		distributed bool
 	}
 	backends := map[string]func(t *testing.T, defaultTTL time.Duration) backend{
 		"memory": func(t *testing.T, defaultTTL time.Duration) backend {
@@ -214,7 +220,7 @@ func TestAtomicLockStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return backend{cache: c, advance: time.Sleep}
+			return backend{cache: c, advance: time.Sleep, distributed: false}
 		},
 		"redis": func(t *testing.T, defaultTTL time.Duration) backend {
 			mr := miniredis.RunT(t)
@@ -224,14 +230,24 @@ func TestAtomicLockStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return backend{cache: c, advance: mr.FastForward}
+			return backend{cache: c, advance: mr.FastForward, distributed: true}
 		},
 		"ristretto": func(t *testing.T, defaultTTL time.Duration) backend {
 			c, err := cache.New(config.CacheConfig{Driver: "ristretto", DefaultTTL: defaultTTL}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return backend{cache: c, advance: time.Sleep}
+			return backend{cache: c, advance: time.Sleep, distributed: false}
+		},
+		"database": func(t *testing.T, defaultTTL time.Duration) backend {
+			c, err := cache.NewWithDeps(
+				config.CacheConfig{Driver: "database", DefaultTTL: defaultTTL},
+				cache.Deps{DB: openCacheTestDB(t), Env: "local"},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return backend{cache: c, advance: time.Sleep, distributed: true}
 		},
 	}
 	for name, mk := range backends {
@@ -240,6 +256,10 @@ func TestAtomicLockStore(t *testing.T) {
 			ls, ok := b.cache.(cache.AtomicLockStore)
 			if !ok {
 				t.Fatal("built-in backend must implement AtomicLockStore")
+			}
+			_, distributed := b.cache.(cache.DistributedLockStore)
+			if distributed != b.distributed {
+				t.Fatalf("DistributedLockStore = %v, want %v", distributed, b.distributed)
 			}
 			ctx := context.Background()
 			if acquired, err := ls.SetNX(ctx, "lock", "a", time.Minute); err != nil || !acquired {

@@ -24,3 +24,13 @@ type AtomicLockStore interface {
 	// value.
 	CompareAndRenew(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
+
+// DistributedLockStore marks built-in backends whose AtomicLockStore
+// coordinates locks across instances (redis, database). memory/ristretto are
+// single-instance only and intentionally do not implement this sealed
+// interface, so cron's production lock check inspects the actual assembled
+// cache rather than trusting a config string or custom driver override.
+type DistributedLockStore interface {
+	AtomicLockStore
+	distributedLockStore()
+}

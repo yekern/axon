@@ -157,7 +157,8 @@ func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
 	mgr, err := database.NewManager(config.DatabaseConfig{
 		Default: "main",
 		Connections: map[string]config.DatabaseConnection{
-			"main": {Driver: "sqlite", Database: ":memory:"},
+			"main":  {Driver: "sqlite", Database: ":memory:"},
+			"other": {Driver: "sqlite", Database: ":memory:"},
 		},
 	}, 0)
 	if err != nil {
@@ -168,10 +169,16 @@ func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 
-	cfg := &config.Config{Queue: config.QueueConfig{
-		Driver:   "database",
-		Database: config.QueueDatabaseConfig{Table: "mig_queue_jobs"},
-	}}
+	cfg := &config.Config{
+		Queue: config.QueueConfig{
+			Driver:   "database",
+			Database: config.QueueDatabaseConfig{Table: "mig_queue_jobs"},
+		},
+		Cache: config.CacheConfig{
+			Driver:   "database",
+			Database: config.CacheDatabaseConfig{Table: "mig_cache_entries"},
+		},
+	}
 	app := axon.NewApplication("test", "0.0.0")
 	app.SetConfig(cfg)
 	app.SetDatabase(mgr)
@@ -180,6 +187,17 @@ func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
 	}
 	if !app.DB().Migrator().HasTable("mig_queue_jobs") {
 		t.Fatal("runMigrate did not ensure the database queue table")
+	}
+	if !app.DB().Migrator().HasTable("mig_cache_entries") {
+		t.Fatal("runMigrate did not ensure the database cache table")
+	}
+	// --connection must ensure framework tables on the selected connection.
+	if err := runMigrate(app, "other", false); err != nil {
+		t.Fatalf("runMigrate other: %v", err)
+	}
+	if !app.DB("other").Migrator().HasTable("mig_queue_jobs") ||
+		!app.DB("other").Migrator().HasTable("mig_cache_entries") {
+		t.Fatal("runMigrate other connection did not ensure framework tables")
 	}
 }
 

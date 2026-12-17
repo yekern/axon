@@ -2,6 +2,7 @@ package cache
 
 import (
 	goredis "github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"github.com/yekern/axon/config"
 )
@@ -17,10 +18,23 @@ type Driver interface {
 	Open(cfg config.CacheConfig, client *goredis.Client) (CacheInterface, error)
 }
 
+// Deps carries optional framework dependencies for cache drivers that need
+// more than a redis client (database needs the GORM connection + env).
+type Deps struct {
+	Redis *goredis.Client
+	DB    *gorm.DB
+	Env   string // app.env; production disables driver auto-migration
+}
+
+// DepsDriver is implemented by drivers that need Deps instead of only Redis.
+type DepsDriver interface {
+	OpenWithDeps(cfg config.CacheConfig, deps Deps) (CacheInterface, error)
+}
+
 // defaultDrivers lists the built-in backends; each type is declared next to
 // its implementation.
 func defaultDrivers() []Driver {
-	return []Driver{memoryDriver{}, redisDriver{}, ristrettoDriver{}}
+	return []Driver{memoryDriver{}, redisDriver{}, ristrettoDriver{}, databaseDriver{}}
 }
 
 // mergeDrivers overlays custom drivers on the built-ins (same name wins).

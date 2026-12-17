@@ -21,6 +21,7 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/mail"
@@ -572,6 +573,47 @@ func TestBootstrapDatabaseQueue(t *testing.T) {
 		t.Fatal("database queue message not delivered")
 	}
 	cancel()
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapDatabaseCache(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.Cache.Driver = "database"
+			cfg.Cache.Database.Table = "bootstrap_cache"
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	c := app.Cache()
+	if c == nil {
+		t.Fatal("Cache is nil")
+	}
+	ctx := context.Background()
+	if err := c.Set(ctx, "k", "v", 0); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if v, ok := c.Get(ctx, "k"); !ok || v != "v" {
+		t.Fatalf("Get = %v, %v", v, ok)
+	}
+	ls, ok := c.(cache.AtomicLockStore)
+	if !ok {
+		t.Fatal("database cache must implement AtomicLockStore")
+	}
+	tok := "owner"
+	if acquired, err := ls.SetNX(ctx, "lock", tok, time.Minute); err != nil || !acquired {
+		t.Fatalf("SetNX = %v, %v", acquired, err)
+	}
+	if deleted, err := ls.CompareAndDelete(ctx, "lock", tok); err != nil || !deleted {
+		t.Fatalf("CompareAndDelete = %v, %v", deleted, err)
+	}
 	bootstrap.RunCloseHooks()
 }
 

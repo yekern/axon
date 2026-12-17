@@ -33,6 +33,12 @@ type RedisConfig struct {
 
 // CacheConfig holds the cache backend settings.
 type CacheConfig struct {
-	Driver     string        `mapstructure:"driver"`      // memory|redis|ristretto
-	DefaultTTL time.Duration `mapstructure:"default_ttl"` // parsed from "5m" etc.
+	Driver     string              `mapstructure:"driver"`      // memory|redis|ristretto|database
+	DefaultTTL time.Duration       `mapstructure:"default_ttl"` // parsed from "5m" etc.
+	Database   CacheDatabaseConfig `mapstructure:"database"`
+}
+
+// CacheDatabaseConfig holds the database-backed cache settings.
+type CacheDatabaseConfig struct {
+	Table string `mapstructure:"table"`
 }
