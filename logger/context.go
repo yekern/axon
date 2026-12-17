@@ -3,6 +3,7 @@ package logger
 import (
 	"context"
 
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -24,15 +25,22 @@ func FromRequestID(ctx context.Context) string {
 	return ""
 }
 
-// WithContext returns a logger carrying the request id (and any trace id once
-// tracing lands) from ctx. It never returns nil.
+// WithContext returns a logger carrying the request id and the OTel trace id
+// (when a span is active in ctx) from ctx. It never returns nil.
 func WithContext(ctx context.Context) *zap.Logger {
 	l := L()
 	if ctx == nil {
 		return l
 	}
+	fields := make([]zap.Field, 0, 2)
 	if id := FromRequestID(ctx); id != "" {
-		return l.With(zap.String("request_id", id))
+		fields = append(fields, zap.String("request_id", id))
 	}
-	return l
+	if sc := trace.SpanContextFromContext(ctx); sc.TraceID().IsValid() {
+		fields = append(fields, zap.String("trace_id", sc.TraceID().String()))
+	}
+	if len(fields) == 0 {
+		return l
+	}
+	return l.With(fields...)
 }

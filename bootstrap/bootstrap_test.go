@@ -1,16 +1,22 @@
 package bootstrap_test
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
@@ -207,6 +213,106 @@ func TestBootstrapNotifier(t *testing.T) {
 		if w.Code != http.StatusOK || w.Body.String() != "ok" {
 			t.Fatalf("GET %s = %d %q", path, w.Code, w.Body.String())
 		}
+	}
+}
+
+type bootstrapTraceCollector struct {
+	coltracepb.UnimplementedTraceServiceServer
+	mu    sync.Mutex
+	spans []bootstrapCollectedSpan
+}
+
+type bootstrapCollectedSpan struct {
+	name    string
+	service string
+}
+
+func (c *bootstrapTraceCollector) Export(_ context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, rs := range req.GetResourceSpans() {
+		service := ""
+		if res := rs.GetResource(); res != nil {
+			for _, kv := range res.GetAttributes() {
+				if kv.GetKey() == "service.name" {
+					service = kv.GetValue().GetStringValue()
+				}
+			}
+		}
+		for _, ss := range rs.GetScopeSpans() {
+			for _, sp := range ss.GetSpans() {
+				c.spans = append(c.spans, bootstrapCollectedSpan{name: sp.GetName(), service: service})
+			}
+		}
+	}
+	return &coltracepb.ExportTraceServiceResponse{}, nil
+}
+
+func (c *bootstrapTraceCollector) find(name string) (bootstrapCollectedSpan, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, sp := range c.spans {
+		if sp.name == name {
+			return sp, true
+		}
+	}
+	return bootstrapCollectedSpan{}, false
+}
+
+func TestBootstrapTracing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := grpc.NewServer()
+	col := &bootstrapTraceCollector{}
+	coltracepb.RegisterTraceServiceServer(srv, col)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open config: %v", err)
+	}
+	_, _ = fmt.Fprintf(f, "\n[tracing]\nenabled = true\nendpoint = %q\nsample_ratio = 1\n", lis.Addr().String())
+	_ = f.Close()
+
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/trace", func(c *router.Context) { c.String(http.StatusOK, "ok") })
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	w := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/trace", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /trace = %d %q", w.Code, w.Body.String())
+	}
+	// Flush the tracing provider via the LIFO close hooks; the collector stays
+	// up until the span is observed.
+	bootstrap.RunCloseHooks()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if sp, ok := col.find("GET /trace"); ok {
+			if sp.service != "test" {
+				t.Fatalf("span service.name = %q, want app.name %q", sp.service, "test")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("trace span was not exported to the OTLP collector")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

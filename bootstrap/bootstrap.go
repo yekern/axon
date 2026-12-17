@@ -37,6 +37,7 @@ import (
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/support"
+	"github.com/yekern/axon/tracing"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
 )
@@ -154,6 +155,19 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 		}
 	}()
 
+	// Tracing provider (OTLP when enabled; no-op otherwise). Registered before
+	// router/assembly so the gin middleware and hooks see the active provider;
+	// the shutdown hook runs last (close hooks are LIFO).
+	tcfg := cfg.Tracing
+	if tcfg.ServiceName == "" {
+		tcfg.ServiceName = cfg.App.Name
+	}
+	shutdownTracing, err := tracing.Init(tcfg)
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
+	OnClose(shutdownTracing)
+
 	// Create the router (fixed middleware) before business providers mount
 	// routes (core-architecture §3 step 6).
 	if err := createRouter(app); err != nil {
@@ -174,6 +188,21 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	for i, p := range opts.Providers {
 		if err := p(app); err != nil {
 			return nil, fmt.Errorf("bootstrap: provider %d: %w", i, err)
+		}
+	}
+
+	// Tracing hooks run after providers so provider-built/overridden abilities
+	// are instrumented too; hooks are no-ops when tracing is disabled.
+	if tracing.Enabled() {
+		if m := app.Database(); m != nil {
+			for _, name := range m.Names() {
+				tracing.OnGorm(m.DB(name))
+			}
+		}
+		if q := app.Queue(); q != nil {
+			if wrapped := tracing.OnQueue(q); wrapped != q {
+				app.SetQueue(wrapped)
+			}
 		}
 	}
 
@@ -258,6 +287,9 @@ func createRouter(app *axon.Application) error {
 	r.Use(middleware.AccessLog())
 	r.Use(middleware.Recovery())
 	r.Use(middleware.RequestID())
+	if cfg.Tracing.Enabled {
+		r.Use(middleware.Tracing())
+	}
 	r.Use(middleware.CORS(cfg.Cors))
 	r.Use(middleware.BodyLimit(cfg.Server.MaxBodyBytes))
 	r.Use(middleware.Lang(cfg.I18n.Default))
@@ -352,6 +384,9 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("bootstrap: queue: %w", err)
 	}
+	// Wrap before event/notification consume the queue so those paths are
+	// traced too (no-op unchanged when tracing is disabled).
+	q = tracing.OnQueue(q)
 	app.SetQueue(q)
 	OnClose(func() { _ = q.Close() })
 
