@@ -17,10 +17,9 @@ func Recovery() router.MiddlewareFunc {
 	return func(c *router.Context) {
 			defer func() {
 				if r := recover(); r != nil {
-					logger.L().Error("panic recovered",
+					logger.WithContext(c.Request.Context()).Error("panic recovered",
 						zap.Any("panic", r),
 						zap.Stack("stack"),
-						zap.String("request_id", c.RequestID()),
 					)
 					c.Abort()
 					// If the handler already committed a response, the status is

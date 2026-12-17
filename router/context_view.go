@@ -64,5 +64,21 @@ func (c *Context) csrfToken() string {
 		return ""
 	}
 	tok, _ := v.(string)
+	if tok == "" {
+		return ""
+	}
+	// A token bound to a previous session ID (Session.Regenerate in this same
+	// request) must rotate now, or a form rendered after login would submit a
+	// stale token and get 403 on first POST.
+	if boundVal, ok := s.Get(csrf.SessionIDKey); ok {
+		if bound, _ := boundVal.(string); bound != "" && bound != s.ID() {
+			tok = (&csrf.CSRF{}).Token()
+			if tok == "" {
+				return ""
+			}
+			s.Set(csrf.SessionKey, tok)
+			s.Set(csrf.SessionIDKey, s.ID())
+		}
+	}
 	return tok
 }

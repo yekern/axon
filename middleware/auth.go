@@ -63,17 +63,57 @@ func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc {
 
 // bearer extracts the token from an Authorization: Bearer header or, for
 // WebSocket handshakes where browsers cannot set Authorization, from the
-// Sec-WebSocket-Protocol subprotocol header ("Bearer <token>").
+// Sec-WebSocket-Protocol subprotocol header. Supported forms:
+//   - raw clients: "Bearer <token>" (contains a space)
+//   - browsers: two valid HTTP protocol tokens "Bearer, <token>"
+//   - browsers: a single JWT-shaped protocol token
 func bearer(r *nethttp.Request) string {
 	const prefix = "Bearer "
 	if h := r.Header.Get("Authorization"); len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
 		return h[len(prefix):]
 	}
-	for _, p := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
-		p = strings.TrimSpace(p)
+	var protocols []string
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, p := range strings.Split(line, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				protocols = append(protocols, p)
+			}
+		}
+	}
+	for _, p := range protocols {
 		if len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix) {
-			return p[len(prefix):]
+			return strings.TrimSpace(p[len(prefix):])
+		}
+	}
+	for i, p := range protocols {
+		if strings.EqualFold(p, "Bearer") && i+1 < len(protocols) {
+			return protocols[i+1]
+		}
+	}
+	for _, p := range protocols {
+		if looksLikeJWT(p) {
+			return p
 		}
 	}
 	return ""
+}
+
+// looksLikeJWT reports whether s has the three dot-separated base64url parts
+// of a JWT (so browsers can pass a single protocol token without spaces).
+func looksLikeJWT(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		for _, ch := range p {
+			if !(ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }

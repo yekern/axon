@@ -35,6 +35,7 @@ type Route struct {
 	guard       string // auth guard name ("" → default)
 	permissions []string
 	noCSRF      bool
+	raw         bool             // bypass mountContext and the global middleware chain
 	middleware  []MiddlewareFunc // route-level (group middleware is prepended)
 }
 
@@ -76,6 +77,11 @@ func (r *Route) Middleware(mws ...MiddlewareFunc) *Route {
 
 // NoCSRF opts the route out of CSRF protection.
 func (r *Route) NoCSRF() *Route { r.noCSRF = true; return r }
+
+// Raw marks the route as raw: it bypasses mountContext and the entire global
+// middleware chain (session/CSRF/rate limiting/access log). Intended for
+// liveness/readiness probes.
+func (r *Route) Raw() *Route { r.raw = true; return r }
 
 // info snapshots the route metadata for introspection.
 func (r *Route) info() RouteInfo {

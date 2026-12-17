@@ -85,8 +85,12 @@ func fillParams(pattern string, params map[string]string) (string, error) {
 			return "", fmt.Errorf("router: missing param %q for %q", name, pattern)
 		}
 		if ch == ':' {
-			// A :param is a single path segment: escape so '/', '?', '#' or
-			// spaces in the value cannot change routing/query/fragment semantics.
+			// A :param is a single path segment. net/http decodes %2F back into
+			// '/' before gin matches (UseRawPath is off), so reject '/' outright:
+			// escaping alone would still let the value change route segments.
+			if strings.Contains(v, "/") {
+				return "", fmt.Errorf("router: param %q value must not contain '/'", name)
+			}
 			b.WriteString(url.PathEscape(v))
 		} else {
 			// A *param is a catch-all: preserve '/' boundaries but escape each

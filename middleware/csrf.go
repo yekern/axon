@@ -14,7 +14,7 @@ import (
 // csrfSessionIDKey binds the CSRF token to the session ID, so Session.Regenerate
 // (login/privilege elevation) invalidates the previous token and the next
 // request rotates it.
-const csrfSessionIDKey = "_csrf_sid"
+const csrfSessionIDKey = csrf.SessionIDKey
 
 const (
 	defaultCSRFHeader = "X-CSRF-Token"

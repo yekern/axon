@@ -1,6 +1,9 @@
 package router
 
 import (
+	"errors"
+	nethttp "net/http"
+
 	"github.com/yekern/axon/http"
 	"github.com/yekern/axon/validate"
 )
@@ -11,12 +14,17 @@ import (
 // returns false; on success it returns true.
 func (c *Context) BindAndValidate(obj any) bool {
 	if err := c.ShouldBind(obj); err != nil {
+		var maxErr *nethttp.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.Fail(http.ErrPayloadTooLarge)
+			return false
+		}
 		c.Fail(http.ErrBadRequest)
 		return false
 	}
 	v := c.validator()
 	if v == nil {
-		return true
+		v = validate.New(nil)
 	}
 	errs := v.Struct(obj)
 	if len(errs) == 0 {

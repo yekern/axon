@@ -80,8 +80,15 @@ func templateData(args []any) map[string]any {
 		return nil
 	}
 	if len(args) == 1 {
-		if m, ok := args[0].(map[string]any); ok {
+		switch m := args[0].(type) {
+		case map[string]any:
 			return m
+		case map[string]string:
+			out := make(map[string]any, len(m))
+			for k, v := range m {
+				out[k] = v
+			}
+			return out
 		}
 	}
 	m := make(map[string]any, len(args)/2)

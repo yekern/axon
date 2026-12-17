@@ -13,6 +13,10 @@ import (
 // SessionKey is the session value key holding the current CSRF token.
 const SessionKey = "_csrf_token"
 
+// SessionIDKey is the session value key binding the CSRF token to the session
+// ID (rotated together with Session.Regenerate).
+const SessionIDKey = "_csrf_sid"
+
 // tokenBytes is the entropy size of a CSRF token (hex-encoded to 64 chars).
 const tokenBytes = 32
 

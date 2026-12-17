@@ -1,6 +1,10 @@
 package middleware
 
 import (
+	"sort"
+	"strconv"
+	"strings"
+
 	"github.com/yekern/axon/router"
 	"golang.org/x/text/language"
 )
@@ -29,11 +33,38 @@ func resolveLang(c *router.Context, defaultLang string) string {
 
 // parseAcceptLanguage returns the base subtag of the highest-priority language
 // in an Accept-Language header (e.g. "zh" from "zh-CN,zh;q=0.9,en;q=0.8").
+// Malformed entries are skipped individually so one bad token does not discard
+// the whole header.
 func parseAcceptLanguage(h string) string {
-	tags, _, err := language.ParseAcceptLanguage(h)
-	if err != nil || len(tags) == 0 {
+	type candidate struct {
+		tag language.Tag
+		q   float64
+	}
+	var cands []candidate
+	for _, raw := range strings.Split(h, ",") {
+		parts := strings.Split(raw, ";")
+		tag, err := language.Parse(strings.TrimSpace(parts[0]))
+		if err != nil {
+			continue
+		}
+		q := 1.0
+		for _, p := range parts[1:] {
+			p = strings.TrimSpace(p)
+			if len(p) > 2 && (p[0] == 'q' || p[0] == 'Q') && p[1] == '=' {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); err == nil {
+					q = v
+				}
+			}
+		}
+		if q <= 0 {
+			continue
+		}
+		cands = append(cands, candidate{tag: tag, q: q})
+	}
+	if len(cands) == 0 {
 		return ""
 	}
-	base, _ := tags[0].Base()
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].q > cands[j].q })
+	base, _ := cands[0].tag.Base()
 	return base.String()
 }

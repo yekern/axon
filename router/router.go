@@ -45,6 +45,7 @@ type Router struct {
 	i18n          *i18n.Manager         // localization (set via SetI18n)
 	validator     *validate.Validator   // struct validation (set via SetValidator)
 	pool          sync.Pool
+	buildMu       sync.Mutex
 	built         bool
 }
 
@@ -52,8 +53,9 @@ type Router struct {
 // bootstrap assembles the fixed order, middleware.md §1).
 func NewRouter(baseURL string) *Router {
 	r := &Router{
-		engine:  gin.New(),
-		baseURL: baseURL,
+		engine:    gin.New(),
+		baseURL:   baseURL,
+		validator: validate.New(nil),
 	}
 	r.pool.New = func() any { return &Context{} }
 	return r
@@ -147,12 +149,12 @@ func (r *Router) Routes() []RouteInfo {
 // read by them are bounded by SetMaxBodyBytes and panics are recovered.
 func (r *Router) Handler() http.Handler {
 	r.Build()
-	if len(r.beforeRouting) == 0 {
-		return r.engine
-	}
 	engine := r.engine
 	pre := append([]func(*http.Request){}, r.beforeRouting...)
 	maxBody := r.maxBodyBytes
+	if len(pre) == 0 && maxBody <= 0 {
+		return engine
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		defer func() {
 			if p := recover(); p != nil {
@@ -163,7 +165,10 @@ func (r *Router) Handler() http.Handler {
 		}()
 		if maxBody > 0 {
 			if req.ContentLength > maxBody {
-				writeRouterError(w, axonhttp.ErrPayloadTooLarge)
+				// Skip pre-routing body parsers (they would waste work); the
+				// route-chain body-limit handler rejects with 413 through the
+				// normal middleware chain (CORS/request-id/access-log included).
+				engine.ServeHTTP(w, req)
 				return
 			}
 			if req.Body != nil {
@@ -184,13 +189,14 @@ func writeRouterError(w http.ResponseWriter, err *axonhttp.Error) {
 }
 
 // Build registers every recorded route into the gin engine with its final
-// middleware/auth/permission chain. Idempotent; routes and middleware must be
-// registered before the first Build.
+// middleware/auth/permission chain. Idempotent and concurrency-safe; routes and
+// middleware must be registered before the first Build.
 func (r *Router) Build() {
+	r.buildMu.Lock()
+	defer r.buildMu.Unlock()
 	if r.built {
 		return
 	}
-	r.built = true
 	// Fail fast when a protected route has no auth/permission factory wired —
 	// otherwise .Auth()/.Perm() routes would silently serve anonymously.
 	for _, rt := range r.routes {
@@ -202,23 +208,26 @@ func (r *Router) Build() {
 		}
 	}
 	for _, rt := range r.routes {
+		if rt.raw {
+			r.engine.Handle(rt.method, rt.path, r.wrapRaw(rt.handler))
+			continue
+		}
 		r.engine.Handle(rt.method, rt.path, r.buildChain(*rt)...)
 	}
 	r.registerPreflightOptions()
-	if r.fallback != nil {
-		chain := r.buildChain(Route{method: http.MethodGet, path: "<fallback>", handler: r.fallback})
-		// Fallback only handles unmatched GET/HEAD requests; other methods keep
-		// the default 404 response without running the fallback chain.
-		guard := func(c *gin.Context) {
-			if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
-				c.Next()
-				return
-			}
-			c.String(http.StatusNotFound, "404 page not found")
-			c.Abort()
+	fallback := r.fallback
+	terminal := func(c *Context) {
+		if fallback != nil && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
+			fallback(c)
+			return
 		}
-		r.engine.NoRoute(append([]gin.HandlerFunc{guard}, chain...)...)
+		c.String(http.StatusNotFound, "404 page not found")
 	}
+	// Always run unmatched requests through the global middleware chain so
+	// CORS headers, request-id, access logs, recovery, and body limits apply to
+	// 404s and CORS preflights too.
+	r.engine.NoRoute(r.buildChain(Route{method: http.MethodGet, path: "<no-route>", handler: terminal})...)
+	r.built = true
 }
 
 // registerPreflightOptions auto-registers an OPTIONS(204) route for every path
@@ -231,18 +240,39 @@ func (r *Router) Build() {
 // an explicit OPTIONS route has a static/param segment).
 func (r *Router) registerPreflightOptions() {
 	has := map[string]bool{}
+	wildcardPrefixes := map[string]bool{}
 	for _, rt := range r.routes {
+		if rt.raw {
+			continue
+		}
+		norm := normalizePattern(rt.path)
 		if rt.method == http.MethodOptions {
-			has[normalizePattern(rt.path)] = true
+			has[norm] = true
+		}
+		if i := strings.Index(norm, "/*"); i >= 0 {
+			wildcardPrefixes[norm[:i]] = true
 		}
 	}
 	handler := func(c *Context) { c.Status(http.StatusNoContent) }
 	for _, rt := range r.routes {
-		if rt.method == http.MethodOptions {
+		if rt.method == http.MethodOptions || rt.raw {
 			continue
 		}
 		norm := normalizePattern(rt.path)
 		if has[norm] {
+			continue
+		}
+		// A catch-all and static/param siblings under the same prefix would
+		// collide in gin's per-method tree. Skip synthesizing OPTIONS there;
+		// CORS preflights still reach the global chain through NoRoute.
+		conflict := false
+		for prefix := range wildcardPrefixes {
+			if strings.HasPrefix(norm, prefix+"/") || strings.HasPrefix(norm, prefix+"*") {
+				conflict = true
+				break
+			}
+		}
+		if conflict {
 			continue
 		}
 		has[norm] = true
@@ -301,6 +331,14 @@ func (r *Router) Upgrade(path string, onConnect func(*Context, *websocket.Connec
 		if err != nil {
 			return // upgrade failed (e.g. not a WebSocket handshake)
 		}
+		defer func() {
+			if p := recover(); p != nil {
+				// Setup failed after upgrade: close/unregister instead of leaking
+				// an open socket with no pumps running.
+				conn.Close()
+				panic(p)
+			}
+		}()
 		onConnect(c, conn)
 		r.ws.Run(conn) // blocks until the connection closes
 	}, nil)
@@ -318,7 +356,8 @@ func (r *Router) add(method, path string, h HandlerFunc, groupMW []MiddlewareFun
 }
 
 // buildChain assembles the gin handler chain in the documented fixed order:
-// mountContext → global → (group+route) middleware → auth → perm → handler.
+// mountContext → global → body limit → (group+route) middleware → auth → perm
+// → post-auth → handler.
 func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 	chain := []gin.HandlerFunc{r.mountContext()}
 	if route.noCSRF {
@@ -329,6 +368,17 @@ func (r *Router) buildChain(route Route) []gin.HandlerFunc {
 		})
 	}
 	chain = append(chain, r.wrapMW(r.global...)...)
+	if r.maxBodyBytes > 0 {
+		maxBody := r.maxBodyBytes
+		chain = append(chain, r.wrap(func(c *Context) {
+			if c.Request.ContentLength > maxBody {
+				c.Fail(axonhttp.ErrPayloadTooLarge)
+				c.Abort()
+				return
+			}
+			c.Next()
+		}))
+	}
 	chain = append(chain, r.wrapMW(route.middleware...)...)
 	if route.auth != AuthNone && r.authFactory != nil {
 		chain = append(chain, r.wrap(r.authFactory(route.auth, route.guard)))
@@ -361,6 +411,15 @@ func (r *Router) mountContext() gin.HandlerFunc {
 func (r *Router) wrap(fn func(*Context)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		fn(c.MustGet(contextInstanceKey).(*Context))
+	}
+}
+
+// wrapRaw adapts a raw route handler (bypasses mountContext and the global
+// middleware chain, e.g. health probes that must not create sessions or count
+// against rate limits).
+func (r *Router) wrapRaw(fn func(*Context)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		fn(&Context{Context: c, router: r})
 	}
 }
 
