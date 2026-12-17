@@ -571,6 +571,7 @@ func TestBootstrapHTTPClient(t *testing.T) {
 		Configure: func(cfg *config.Config) error {
 			cfg.HttpClient.Timeout = 2
 			cfg.HttpClient.Retry = 0
+			cfg.HttpClient.AllowPrivateIPs = true // httptest server listens on loopback
 			return nil
 		},
 		Providers: []axon.Provider{func(a *axon.Application) error {

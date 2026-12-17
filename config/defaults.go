@@ -44,6 +44,10 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("http_client.max_idle_conns", 100)
 	v.SetDefault("http_client.max_idle_conns_per_host", 10)
 	v.SetDefault("http_client.max_response_bytes", int64(10<<20))
+	v.SetDefault("http_client.allowed_schemes", []string{"http", "https"})
+	v.SetDefault("http_client.allowed_hosts", []string{})
+	v.SetDefault("http_client.allow_private_ips", false)
+	v.SetDefault("http_client.max_redirects", 10)
 	v.SetDefault("http_client.skip_verify", false)
 
 	// cache

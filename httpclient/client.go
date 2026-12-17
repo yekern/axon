@@ -109,12 +109,12 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	if overallDur < tlsTimeout {
 		tlsTimeout = overallDur
 	}
+	policy := newSafePolicy(cfg, connectDur)
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   connectDur,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		// SafeURL validates the actual destination IP at dial time; an
+		// environment proxy would hide the target address from that check.
+		Proxy:                 nil,
+		DialContext:           policy.dialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          maxIdle,
 		MaxIdleConnsPerHost:   maxIdlePerHost,
@@ -126,7 +126,10 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 			MinVersion:         tls.VersionTLS12,
 		},
 	}
-	hc := &http.Client{Transport: transport}
+	hc := &http.Client{
+		Transport:     &safeRoundTripper{base: transport, policy: policy},
+		CheckRedirect: policy.checkRedirect,
+	}
 	r := resty.NewWithClient(hc)
 	r.SetTimeout(time.Duration(timeoutSec) * time.Second)
 	r.SetRetryCount(retry)
@@ -297,7 +300,7 @@ func (c *Client) shouldRetry(resp *resty.Response, err error) bool {
 		return false
 	}
 	if err != nil {
-		if errors.Is(err, resty.ErrResponseBodyTooLarge) {
+		if errors.Is(err, resty.ErrResponseBodyTooLarge) || errors.Is(err, ErrUnsafeURL) {
 			return false
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

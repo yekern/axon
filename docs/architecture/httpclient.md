@@ -34,8 +34,9 @@ func (c *Client) R(ctx context.Context) *resty.Request  // 逃逸口：复杂请
 - **JSON 便捷**：`Get/Post/Put/Delete` 自动 `Content-Type: application/json` + 序列化/反序列化；非 2xx 返回错误（含 status + body 摘要）。
 - **响应硬上限**：`max_response_bytes`（默认 10 MiB，`<=0` 配置校验拒绝）通过 resty `SetResponseBodyLimit` 对 2xx/4xx/5xx 普通响应统一生效；超限在限制处中止读取、不将完整 body 读入内存、不重试，返回包含上限字节数的明确错误（保留 `resty.ErrResponseBodyTooLarge` 可 `errors.Is`）。
 - **TLS**：`skip_verify`（仅测试/联调用）；客户端证书首版不做。
-- **逃逸口**：`R(ctx)` 返回预配置（超时/重试/日志/request-id）的 `*resty.Request`，复杂场景（multipart、自定义头、原始 body）直接链式，不锁死。`retry>0` 时首次请求会把 `io.Reader` body 缓冲到内存以支持重放；`retry=0` 时不缓冲，保留流式上传行为。客户端级 `max_response_bytes` 同样作用于逃逸口请求。
-- **信任边界（当前版本明确限制）**：本客户端仅用于**服务端可信目标**（内部服务、固定第三方 API），**禁止直接请求用户提供的 URL**。它不提供 SSRF/SafeURL 防护：没有 scheme/host/IP/私网地址校验，未限制跨主机/降级重定向，未做 DNS rebinding 钉扎；不可信 URL 场景必须由应用层自行实现 allowlist、私网/回环/链路本地阻断、重定向目标校验与 DNS 钉扎（完整 F-25 策略留未来版本）。不得把当前客户端宣传为不可信 URL 安全客户端。
+- **逃逸口**：`R(ctx)` 返回预配置（超时/重试/日志/request-id）的 `*resty.Request`，复杂场景（multipart、自定义头、原始 body）直接链式，不锁死。`retry>0` 时首次请求会把 `io.Reader` body 缓冲到内存以支持重放；`retry=0` 时不缓冲，保留流式上传行为。客户端级 `max_response_bytes` 与 SafeURL 策略同样作用于逃逸口请求。
+- **SafeURL(默认开启)**：自定义 `safeRoundTripper` 在请求前校验 scheme allowlist 与 host allowlist;自定义 `DialContext` 在 dial 时解析一次主机名、逐 IP 校验并直接连接校验后的 IP(DNS 钉扎防 rebinding),默认阻断 loopback/private/link-local/multicast/unspecified/CGNAT/benchmark/保留地址及 IPv4-mapped IPv6,云元数据地址始终阻断(`allow_private_ips` 也不放行);`CheckRedirect` 逐跳重校验、限制跳数、禁止 HTTPS→HTTP 降级并在跨 origin 时剥离敏感请求头。策略拒绝返回 `ErrUnsafeURL` 且不重试。为避免环境代理绕过 dial-time 目标校验,SafeURL 客户端不使用 `HTTP(S)_PROXY`。
+- **信任边界**：SafeURL 覆盖常见 SSRF 向量,但仍会对任意公网主机发起请求(除非配置 `allowed_hosts`),不是 DLP/内容安全方案;处理不可信用户 URL 时应配置最小 `allowed_hosts`、保持 `allow_private_ips=false`,且业务不得通过 `HTTPClient()` 改写 transport/CheckRedirect 绕过策略。
 
 ## 3. 配置
 
@@ -46,10 +47,14 @@ type HttpClientConfig struct {
     Retry          int    `mapstructure:"retry"`           // 重试次数，默认 2
     RetryWait      string `mapstructure:"retry_wait"`      // 退避初始，默认 "200ms"
     RetryMaxWait   string `mapstructure:"retry_max_wait"`  // 退避上限，默认 "2s"
-    MaxIdleConns   int    `mapstructure:"max_idle_conns"`
-    MaxIdlePerHost int    `mapstructure:"max_idle_conns_per_host"`
+    MaxIdleConns int `mapstructure:"max_idle_conns"`
+    MaxIdlePerHost int `mapstructure:"max_idle_conns_per_host"`
     MaxResponseBytes int64 `mapstructure:"max_response_bytes"` // 响应体硬上限；默认 10 MiB，<=0 校验拒绝
-    SkipVerify     bool   `mapstructure:"skip_verify"`     // 跳过 TLS 校验（仅测试/联调）
+    AllowedSchemes []string `mapstructure:"allowed_schemes"` // 默认 http,https
+    AllowedHosts []string `mapstructure:"allowed_hosts"` // 空=任意主机；支持 exact / *.suffix
+    AllowPrivateIPs bool `mapstructure:"allow_private_ips"` // 可信内网显式开启；云元数据始终阻断
+    MaxRedirects int `mapstructure:"max_redirects"` // 默认 10；负数校验拒绝
+    SkipVerify bool `mapstructure:"skip_verify"` // 跳过 TLS 校验（仅测试/联调）
 }
 ```
 
@@ -63,6 +68,10 @@ retry_max_wait = "2s"
 max_idle_conns = 100
 max_idle_conns_per_host = 10
 max_response_bytes = 10485760
+allowed_schemes = ["http", "https"]
+allowed_hosts = []
+allow_private_ips = false
+max_redirects = 10
 skip_verify = false
 ```
 
@@ -75,3 +84,4 @@ skip_verify = false
 ## 5. 任务
 
 - T31 HTTP 客户端：resty 封装（默认超时/重试退避/JSON 便捷/request-id 传播/日志脱敏/连接池/TLS skip_verify）+ `R(ctx)` 逃逸口。
+- T75 HTTPClient SafeURL/SSRF 策略:scheme/host allowlist、IP 阻断、dial-time DNS 钉扎、重定向降级/跨域凭据防护,覆盖 `R(ctx)`。

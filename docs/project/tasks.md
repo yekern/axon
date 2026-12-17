@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度：T44–T74 已完成；阶段 6 后续演进任务 T75–T87 已按优先级规划（待排期实施）。
+> 当前进度:T44-T75 已完成;阶段 6 后续演进任务 T76-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -792,10 +792,10 @@
 
 - **来源**：F-25（T72 已做响应硬上限与可信 URL 警示，仍未阻止 SSRF）
 - **行为**：为 `httpclient` 增加默认/可配置 SafeURL 策略：scheme allowlist；host allowlist；解析后 IP 阻断 loopback/private/link-local/multicast/unspecified/云元数据地址及 IPv4-mapped IPv6；dial-time 复核与 DNS 钉扎防 rebinding；`CheckRedirect` 逐跳重校验、限制跳数、禁止 HTTPS→HTTP 降级、跨域剥离敏感头；策略同时覆盖便捷方法与 `R(ctx)` 逃逸口；保留现有超时/重试/脱敏/响应体硬上限行为。
-- **候选文件**：`httpclient/{client.go,client_test.go,regression_test.go}`、`config/{http.go,defaults.go,config.go}`、`bootstrap/bootstrap.go`、`docs/manual/httpclient.md`、`docs/architecture/httpclient.md`、`scaffold/templates/{config.toml.tmpl,examples/storage_http.go.tmpl}`
+- **候选文件**：`httpclient/{client.go,safeurl.go,client_test.go,regression_test.go,safeurl_internal_test.go}`、`config/{http.go,defaults.go,config.go}`、`bootstrap/bootstrap.go`、`docs/manual/httpclient.md`、`docs/architecture/httpclient.md`、`scaffold/templates/{config.toml.tmpl,examples/storage_http.go.tmpl}`
 - **依赖**：T31、T72
 - **验收线**：`go test ./httpclient ./config ./bootstrap ./scaffold -count=1` 与 `go test -race ./httpclient ./config -count=1` 全绿；恶意 URL、私网/回环/元数据、重定向降级、跨域凭据、DNS rebinding 测试全部拒绝；可信白名单目标正常；既有重试/超时/脱敏/body limit 测试不回归；文档与生成配置/示例明确 SafeURL 默认与配置项。
-- **回归测试**：恶意 scheme/host/IP、DNS 解析后替换（rebinding）、跨主机/降级重定向、敏感 header 跨域剥离、`R(ctx)` 覆盖、配置默认/覆盖/非法值；**状态**：未开始
+- **回归测试**：恶意 scheme/host/IP、DNS 解析后替换（rebinding）、跨主机/降级重定向、敏感 header 跨域剥离、`R(ctx)` 覆盖、配置默认/覆盖/非法值；**状态**：已实现
 
 ### T76 收尾验收自动化门禁（P0）
 

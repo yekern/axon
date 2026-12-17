@@ -93,6 +93,13 @@ retry_wait = "200ms"
 retry_max_wait = "2s"
 max_idle_conns = 100
 max_idle_conns_per_host = 10
+# SafeURL (enabled by default): blocks loopback/private/link-local/metadata IPs,
+# pins DNS and guards redirects. Configure allowed_hosts for untrusted input;
+# allow_private_ips is an explicit trusted-internal opt-in (metadata stays blocked).
+allowed_schemes = ["http", "https"]
+allowed_hosts = []
+allow_private_ips = false
+max_redirects = 10
 skip_verify = false
 
 [queue]

@@ -27,11 +27,12 @@ import (
 
 func fastConfig() config.HttpClientConfig {
 	return config.HttpClientConfig{
-		Timeout:        2,
-		ConnectTimeout: 1,
-		Retry:          0,
-		RetryWait:      "1ms",
-		RetryMaxWait:   "5ms",
+		Timeout:         2,
+		ConnectTimeout:  1,
+		Retry:           0,
+		RetryWait:       "1ms",
+		RetryMaxWait:    "5ms",
+		AllowPrivateIPs: true, // httptest servers listen on loopback
 	}
 }
 
