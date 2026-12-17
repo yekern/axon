@@ -28,6 +28,13 @@ import (
 // caller never writes a DSN by hand; only host/port/database/credentials are
 // configured, with driver-specific defaults (database.md §1).
 func BuildDSN(conn config.DatabaseConnection) (string, error) {
+	return buildDSN(conn, time.Local)
+}
+
+func buildDSN(conn config.DatabaseConnection, loc *time.Location) (string, error) {
+	if loc == nil {
+		loc = time.Local
+	}
 	switch conn.Driver {
 	case "mysql":
 		if conn.Host == "" || conn.Database == "" {
@@ -44,7 +51,7 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 		cfg.Addr = net.JoinHostPort(conn.Host, strconv.Itoa(port))
 		cfg.DBName = conn.Database
 		cfg.ParseTime = true
-		cfg.Loc = time.Local
+		cfg.Loc = loc
 		cfg.Params = map[string]string{"charset": "utf8mb4"}
 		for k, v := range conn.Params {
 			switch strings.ToLower(k) {
@@ -136,7 +143,18 @@ func ensureSQLiteDir(dsn string) error {
 // pooling. It does not connect (gorm opens lazily) — connectivity is validated
 // during assemble via Ping.
 func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
-	dsn, err := BuildDSN(conn)
+	return NewGormWithScope(conn, slowSQL, nil)
+}
+
+// NewGormWithScope builds a gorm instance whose DSN location, timestamps and
+// Model ID generation are scoped to scope (nil preserves global/default
+// behavior).
+func NewGormWithScope(conn config.DatabaseConnection, slowSQL int, scope *Scope) (*gorm.DB, error) {
+	loc := time.Local
+	if scope != nil && scope.Location != nil {
+		loc = scope.Location
+	}
+	dsn, err := buildDSN(conn, loc)
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +200,9 @@ func NewGorm(conn config.DatabaseConnection, slowSQL int) (*gorm.DB, error) {
 	}
 	if conn.ConnMaxLifetime > 0 {
 		sqlDB.SetConnMaxLifetime(time.Duration(conn.ConnMaxLifetime) * time.Second)
+	}
+	if scope != nil {
+		ApplyScope(db, *scope)
 	}
 	return db, nil
 }

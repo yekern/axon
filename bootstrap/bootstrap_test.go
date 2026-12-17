@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/brianvoe/gofakeit/v7"
 	"github.com/gin-gonic/gin"
 	goredis "github.com/redis/go-redis/v9"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -28,6 +29,7 @@ import (
 	"github.com/yekern/axon/cookie"
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
+	"github.com/yekern/axon/factory"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
@@ -1268,6 +1270,186 @@ func TestBootstrapReadyzRecoversPanicProbe(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "panic") {
 		t.Fatalf("/readyz body missing panic detail: %s", w.Body.String())
+	}
+}
+
+type scopedPolicyA struct{}
+type scopedPolicyB struct{}
+type scopeFactoryUser struct {
+	ID   uint
+	Name string
+}
+type scopeRecord struct {
+	database.Model
+	Name string
+}
+
+type scopeSeeder struct{ called *bool }
+
+func (s scopeSeeder) Run(context.Context) error {
+	*s.called = true
+	return nil
+}
+
+type allowScopedPolicy struct{}
+
+func (allowScopedPolicy) Authorize(*support.Identity, string, any) bool { return true }
+
+func TestTwoApplicationsScopedStateIsolation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgA := testConfig(t, mr.Addr())
+	cfgB := testConfig(t, mr.Addr())
+	appA, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-a", Version: "0.0.0", ConfigPath: cfgA,
+		Configure: func(cfg *config.Config) error {
+			cfg.App.Name = "app-a"
+			cfg.App.Env = "local"
+			cfg.App.Timezone = "UTC"
+			cfg.App.SnowflakeNode = 11
+			cfg.App.Key = "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap A: %v", err)
+	}
+	appB, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-b", Version: "0.0.0", ConfigPath: cfgB,
+		Configure: func(cfg *config.Config) error {
+			cfg.App.Name = "app-b"
+			cfg.App.Env = "dev"
+			cfg.App.Timezone = "Asia/Shanghai"
+			cfg.App.SnowflakeNode = 22
+			cfg.App.Key = "base64:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap B: %v", err)
+	}
+	t.Cleanup(func() {
+		appA.Close()
+		appB.Close()
+		bootstrap.RunCloseHooks()
+	})
+	if appA.Env() != "local" || appB.Env() != "dev" {
+		t.Fatalf("env isolation: A=%q B=%q", appA.Env(), appB.Env())
+	}
+	if appA.Location().String() != "UTC" || appB.Location().String() != "Asia/Shanghai" {
+		t.Fatalf("location isolation: A=%s B=%s", appA.Location(), appB.Location())
+	}
+	if appA.SnowflakeNode() != 11 || appB.SnowflakeNode() != 22 {
+		t.Fatalf("node isolation: A=%d B=%d", appA.SnowflakeNode(), appB.SnowflakeNode())
+	}
+	if appA.Logger() == nil || appB.Logger() == nil || appA.Logger() == appB.Logger() {
+		t.Fatal("logger instances are not isolated")
+	}
+	if appA.Cipher() == appB.Cipher() || appA.CryptScope().Default() != appA.Cipher() || appB.CryptScope().Default() != appB.Cipher() {
+		t.Fatal("cipher scope isolation failed")
+	}
+	ctA, err := appA.Cipher().Encrypt("a-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := appA.CryptScope().Default().Decrypt(ctA); err != nil || got != "a-secret" {
+		t.Fatalf("appA scoped decrypt = %q, %v", got, err)
+	}
+	if _, err := appB.Cipher().Decrypt(ctA); err == nil {
+		t.Fatal("appB cipher decrypted appA ciphertext")
+	}
+
+	// Policy registries are per Application while still seeing the default
+	// compatibility registry fallback.
+	appA.RegisterPolicy("scopedPolicyA", allowScopedPolicy{})
+	id := &support.Identity{UserID: "u1"}
+	if !appA.PolicyRegistry().Can(id, nil, "read", scopedPolicyA{}) {
+		t.Fatal("appA scoped policy not visible to appA")
+	}
+	if appB.PolicyRegistry().Can(id, nil, "read", scopedPolicyA{}) {
+		t.Fatal("appA scoped policy leaked into appB")
+	}
+	appB.RegisterPolicy("scopedPolicyB", allowScopedPolicy{})
+	if appA.PolicyRegistry().Can(id, nil, "read", scopedPolicyB{}) {
+		t.Fatal("appB scoped policy leaked into appA")
+	}
+
+	// Factory registries are per Application.
+	factory.DefineIn(appA.Factories(), "scope_user_a", func(f *gofakeit.Faker) scopeFactoryUser {
+		return scopeFactoryUser{Name: f.Name()}
+	})
+	gotUser := factory.MakeIn[scopeFactoryUser](appA.Factories(), "scope_user_a")
+	if gotUser.Name == "" {
+		t.Fatal("appA factory produced empty name")
+	}
+	for _, name := range appB.Factories().Names() {
+		if name == "scope_user_a" {
+			t.Fatal("appA factory definition leaked into appB")
+		}
+	}
+
+	// Seeder registries are per Application.
+	seeded := false
+	appA.Seeders().Register("scope_seed_a", scopeSeeder{called: &seeded})
+	if err := appA.Seeders().Run(context.Background(), "scope_seed_a"); err != nil || !seeded {
+		t.Fatalf("appA seeder run = %v, called=%v", err, seeded)
+	}
+	for _, name := range appB.Seeders().Names() {
+		if name == "scope_seed_a" {
+			t.Fatal("appA seeder leaked into appB")
+		}
+	}
+
+	// Database Model ID/NowFunc scope is per Application even though the
+	// compatibility globals currently point at appB.
+	if err := appA.DB().AutoMigrate(&scopeRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := appB.DB().AutoMigrate(&scopeRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	recA := scopeRecord{Name: "a"}
+	if err := appA.DB().Create(&recA).Error; err != nil {
+		t.Fatal(err)
+	}
+	recB := scopeRecord{Name: "b"}
+	if err := appB.DB().Create(&recB).Error; err != nil {
+		t.Fatal(err)
+	}
+	nodeA := (uint64(recA.ID) >> 12) & 0x3ff
+	nodeB := (uint64(recB.ID) >> 12) & 0x3ff
+	if nodeA != 11 || nodeB != 22 {
+		t.Fatalf("database node scope leaked: A=%d B=%d", nodeA, nodeB)
+	}
+	if appA.DB().Config.NowFunc().Location().String() != "UTC" ||
+		appB.DB().Config.NowFunc().Location().String() != "Asia/Shanghai" {
+		t.Fatal("database timestamp location scope leaked")
+	}
+
+	// Failed startup with conflicting scoped config must restore compatibility
+	// globals and leave the running Application's scoped state intact.
+	failPath := testConfig(t, mr.Addr())
+	_, err = bootstrap.Bootstrap(bootstrap.Options{
+		Name: "app-fail", Version: "0.0.0", ConfigPath: failPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.App.Name = "app-fail"
+			cfg.App.Env = "local"
+			cfg.App.Timezone = "UTC"
+			cfg.App.SnowflakeNode = 99
+			return nil
+		},
+		Providers: []axon.Provider{func(*axon.Application) error {
+			return errors.New("provider fail after scope apply")
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected failing Bootstrap")
+	}
+	if appA.SnowflakeNode() != 11 || appB.SnowflakeNode() != 22 || appA.Location().String() != "UTC" {
+		t.Fatal("failed bootstrap mutated existing Application scoped state")
+	}
+	if database.SnowflakeNodeID() != 22 {
+		t.Fatalf("failed bootstrap did not restore global compatibility node: %d", database.SnowflakeNodeID())
 	}
 }
 

@@ -255,6 +255,23 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
+	appLoc := time.Local
+	if cfg.App.Timezone != "" {
+		loc, err := time.LoadLocation(cfg.App.Timezone)
+		if err != nil {
+			return nil, fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
+		}
+		appLoc = loc
+	}
+	if err := app.SetLocation(appLoc); err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
+	if err := app.SetIDStrategy(cfg.App.IDStrategy); err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
+	if err := app.SetSnowflakeNode(cfg.App.SnowflakeNode); err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
 
 	// Snapshot process-global state before mutating it so a failed boot restores
 	// the previous runtime environment.
@@ -459,18 +476,14 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	return app, nil
 }
 
-// applyEnv sets the process timezone, gin trusted proxies, and gin mode.
+// applyEnv applies process-level Gin mode/proxy settings. T80a keeps the
+// Application timezone scoped on the Application (and its DB connections)
+// instead of mutating process-global time.Local, which otherwise races with
+// background goroutines of another running Application.
 func applyEnv(cfg *config.Config) error {
 	if cfg.App.Timezone != "" {
-		loc, err := time.LoadLocation(cfg.App.Timezone)
-		if err != nil {
+		if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
 			return fmt.Errorf("bootstrap: invalid app.timezone %q: %w", cfg.App.Timezone, err)
-		}
-		// Avoid a redundant write to the process-global time.Local when the
-		// timezone is already applied (repeated bootstrap in tests/tools);
-		// concurrent time.Now calls would otherwise race with the assignment.
-		if time.Local.String() != loc.String() {
-			time.Local = loc
 		}
 	}
 	if cfg.App.Env == "production" {
@@ -545,6 +558,7 @@ func registerProbes(app *axon.Application) {
 func createRouter(app *axon.Application) error {
 	cfg := app.Config()
 	r := router.NewRouter(cfg.App.URL)
+	r.SetPolicyRegistry(app.PolicyRegistry())
 	r.SetMaxBodyBytes(cfg.Server.MaxBodyBytes)
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return fmt.Errorf("bootstrap: invalid server.trusted_proxies: %w", err)
@@ -615,6 +629,12 @@ func assembleMinimal(app *axon.Application, cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("bootstrap: database: %w", err)
 	}
+	db.SetScope(database.Scope{
+		Env:           cfg.App.Env,
+		IDStrategy:    app.IDStrategy(),
+		SnowflakeNode: app.SnowflakeNode(),
+		Location:      app.Location(),
+	})
 	app.SetDatabase(db)
 	app.OnClose(func() {
 		if m := app.Database(); m != nil && m != db {
@@ -687,6 +707,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	if err != nil {
 		return fmt.Errorf("bootstrap: database: %w", err)
 	}
+	db.SetScope(database.Scope{
+		Env:           cfg.App.Env,
+		IDStrategy:    app.IDStrategy(),
+		SnowflakeNode: app.SnowflakeNode(),
+		Location:      app.Location(),
+	})
 	// Store the manager before Validate so a validation failure still closes
 	// any pools it opened. The second hook closes a provider override; the
 	// captured instance is always closed even if the getter was never set.

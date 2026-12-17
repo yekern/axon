@@ -17,9 +17,7 @@ type seedFunc struct {
 func (s seedFunc) Run(ctx context.Context) error { return s.run(ctx) }
 
 func resetRegistry() {
-	registryMu.Lock()
-	registry = nil
-	registryMu.Unlock()
+	defaultRegistry = NewRegistry()
 }
 
 func TestRegisterAndRun(t *testing.T) {

@@ -39,6 +39,9 @@ func newSeedCmd(boot func() (*axon.Application, error)) *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
+			if app != nil {
+				return app.Seeders().Run(ctx, onlyList...)
+			}
 			return seed.Run(ctx, onlyList...)
 		},
 	}

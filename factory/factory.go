@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"reflect"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,15 +25,75 @@ type Definition[T any] struct {
 	states map[string]func(T) T
 }
 
-var (
-	registryMu sync.RWMutex
-	registry   = map[string]any{}
-)
+// Registry is an isolated namespace of factory definitions. Package-level
+// Define/Make/Create/Count operate on DefaultRegistry() for backwards
+// compatibility; an Application owns a scoped Registry (with fallback lookup
+// into the default registry so init()-registered generated factories work).
+type Registry struct {
+	mu       sync.RWMutex
+	defs     map[string]any
+	fallback *Registry
+}
 
-// Define registers a factory definition under name, replacing any previous
-// definition with the same name. The definition is addressable via Make/Create/
-// Count with the same type T. Invalid names/builders panic (programmer error).
-func Define[T any](name string, build func(f *gofakeit.Faker) T) *Definition[T] {
+var defaultRegistry = NewRegistry()
+
+// NewRegistry returns an empty independent registry.
+func NewRegistry() *Registry { return &Registry{defs: map[string]any{}} }
+
+// NewScopedRegistry returns a registry with its own definitions and fallback
+// lookup into the process-wide default registry.
+func NewScopedRegistry() *Registry {
+	r := NewRegistry()
+	r.fallback = defaultRegistry
+	return r
+}
+
+// DefaultRegistry returns the process-wide compatibility registry.
+func DefaultRegistry() *Registry { return defaultRegistry }
+
+// Names returns the factory names registered directly in r, sorted.
+func (r *Registry) Names() []string {
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.mu.RLock()
+	out := make([]string, 0, len(r.defs))
+	for name := range r.defs {
+		out = append(out, name)
+	}
+	r.mu.RUnlock()
+	sort.Strings(out)
+	return out
+}
+
+func (r *Registry) register(name string, def any) {
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.mu.Lock()
+	r.defs[name] = def
+	r.mu.Unlock()
+}
+
+func (r *Registry) lookupRaw(name string) (any, bool) {
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.mu.RLock()
+	raw, ok := r.defs[name]
+	r.mu.RUnlock()
+	if ok {
+		return raw, true
+	}
+	if r.fallback != nil {
+		return r.fallback.lookupRaw(name)
+	}
+	return nil, false
+}
+
+// DefineIn registers a factory definition under name in r (or the default
+// registry when r is nil). Invalid names/builders panic (programmer error).
+func DefineIn[T any](r *Registry, name string, build func(f *gofakeit.Faker) T) *Definition[T] {
 	if name == "" {
 		panic("factory: definition name is empty")
 	}
@@ -44,14 +105,19 @@ func Define[T any](name string, build func(f *gofakeit.Faker) T) *Definition[T] 
 		build:  build,
 		states: make(map[string]func(T) T),
 	}
-	registryMu.Lock()
-	registry[name] = d
-	registryMu.Unlock()
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.register(name, d)
 	return d
 }
 
+// Define registers a factory definition in the default registry.
+func Define[T any](name string, build func(f *gofakeit.Faker) T) *Definition[T] {
+	return DefineIn(defaultRegistry, name, build)
+}
+
 // State registers a named variant applied to the built value (e.g. "admin").
-// It is chainable; registering the same state name replaces it.
 func (d *Definition[T]) State(name string, apply func(T) T) *Definition[T] {
 	if d == nil {
 		panic("factory: nil definition")
@@ -130,15 +196,11 @@ func seedFor(o options) uint64 {
 	if o.hasSeed {
 		return uint64(o.seed)
 	}
-	// Atomic sequence mixed with a process-start time avoids same-tick
-	// collisions between concurrent unseeded calls.
 	return unseededBase + unseededSeq.Add(1)
 }
 
-func lookup[T any](name string) *Definition[T] {
-	registryMu.RLock()
-	raw, ok := registry[name]
-	registryMu.RUnlock()
+func lookupIn[T any](r *Registry, name string) *Definition[T] {
+	raw, ok := r.lookupRaw(name)
 	if !ok {
 		panic(fmt.Sprintf("factory: no definition for %q", name))
 	}
@@ -147,6 +209,10 @@ func lookup[T any](name string) *Definition[T] {
 		panic(fmt.Sprintf("factory: definition %q has type %s, want %s", name, reflect.TypeOf(raw).String(), reflect.TypeFor[T]().String()))
 	}
 	return d
+}
+
+func lookup[T any](name string) *Definition[T] {
+	return lookupIn[T](defaultRegistry, name)
 }
 
 func (d *Definition[T]) makeWith(f *gofakeit.Faker, o options) T {
@@ -166,22 +232,24 @@ func (d *Definition[T]) makeWith(f *gofakeit.Faker, o options) T {
 	return v
 }
 
-// Make builds a value in memory without touching a database. Optional
-// WithSeed makes the output deterministic; WithState/WithOverrides modify the
-// built value.
-func Make[T any](name string, opts ...Option) T {
-	d := lookup[T](name)
+// MakeIn builds a value using r (nil uses the default registry).
+func MakeIn[T any](r *Registry, name string, opts ...Option) T {
+	d := lookupIn[T](r, name)
 	o := resolveOptions(opts)
 	return d.makeWith(newFaker(seedFor(o)), o)
 }
 
-// Create builds and inserts a value using db. Persistence errors (and nil db)
-// panic because the contract signature returns T (tests should fail loudly).
-func Create[T any](name string, db *gorm.DB, opts ...Option) T {
+// Make builds a value in memory using the default registry.
+func Make[T any](name string, opts ...Option) T {
+	return MakeIn[T](defaultRegistry, name, opts...)
+}
+
+// CreateIn builds and inserts a value using db with the registry r.
+func CreateIn[T any](r *Registry, name string, db *gorm.DB, opts ...Option) T {
 	if db == nil {
 		panic("factory: Create with nil db")
 	}
-	v := Make[T](name, opts...)
+	v := MakeIn[T](r, name, opts...)
 	out, err := createInstance(name, db, v)
 	if err != nil {
 		panic(fmt.Errorf("factory: create %q: %w", name, err))
@@ -189,9 +257,13 @@ func Create[T any](name string, db *gorm.DB, opts ...Option) T {
 	return out
 }
 
-// createInstance persists v, handling both value models (pass &v so GORM can
-// write the generated ID back into the returned copy) and pointer-typed
-// definitions (pass the pointer itself rather than **T).
+// Create builds and inserts a value using the default registry.
+func Create[T any](name string, db *gorm.DB, opts ...Option) T {
+	return CreateIn[T](defaultRegistry, name, db, opts...)
+}
+
+// createInstance persists v, handling both value models and pointer-typed
+// definitions.
 func createInstance[T any](name string, db *gorm.DB, v T) (T, error) {
 	if reflect.TypeFor[T]().Kind() == reflect.Pointer {
 		if reflect.ValueOf(v).IsNil() {
@@ -208,17 +280,15 @@ func createInstance[T any](name string, db *gorm.DB, v T) (T, error) {
 	return v, nil
 }
 
-// Count builds n values (using one shared faker stream so a WithSeed produces
-// a deterministic sequence) and inserts them using db. n <= 0 returns an empty
-// slice without touching db.
-func Count[T any](name string, n int, db *gorm.DB, opts ...Option) []T {
+// CountIn builds n values using r and inserts them into db.
+func CountIn[T any](r *Registry, name string, n int, db *gorm.DB, opts ...Option) []T {
 	if n <= 0 {
 		return []T{}
 	}
 	if db == nil {
 		panic("factory: Count with nil db")
 	}
-	d := lookup[T](name)
+	d := lookupIn[T](r, name)
 	o := resolveOptions(opts)
 	f := newFaker(seedFor(o))
 	out := make([]T, 0, n)
@@ -231,4 +301,9 @@ func Count[T any](name string, n int, db *gorm.DB, opts ...Option) []T {
 		out = append(out, persisted)
 	}
 	return out
+}
+
+// Count builds n values using the default registry and inserts them into db.
+func Count[T any](name string, n int, db *gorm.DB, opts ...Option) []T {
+	return CountIn[T](defaultRegistry, name, n, db, opts...)
 }

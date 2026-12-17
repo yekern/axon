@@ -59,7 +59,10 @@ func currentStrategy() string {
 
 // nextSnowflake returns a distributed-unique, roughly time-ordered ID.
 func nextSnowflake() (uint64, error) {
-	id := snowNodeID.Load()
+	return nextSnowflakeFor(snowNodeID.Load())
+}
+
+func nextSnowflakeFor(id int64) (uint64, error) {
 	snowMu.Lock()
 	defer snowMu.Unlock()
 	if snowNode == nil || snowNodeOf != id {
@@ -106,13 +109,22 @@ type Model struct {
 // BeforeCreate generates a snowflake ID when empty. With the "auto" strategy
 // it skips, letting the DB auto-increment. An explicit ID is never overridden.
 func (m *Model) BeforeCreate(tx *gorm.DB) error {
-	if m.ID == 0 && currentStrategy() == "snowflake" {
-		id, err := nextSnowflake()
-		if err != nil {
-			return err
-		}
-		m.ID = id
+	if m.ID != 0 {
+		return nil
 	}
+	scope := scopeForTx(tx)
+	strategy := scope.IDStrategy
+	if strategy == "" {
+		strategy = currentStrategy()
+	}
+	if strategy == "auto" {
+		return nil
+	}
+	id, err := nextSnowflakeFor(scope.SnowflakeNode)
+	if err != nil {
+		return err
+	}
+	m.ID = id
 	return nil
 }
 

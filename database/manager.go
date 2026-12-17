@@ -20,6 +20,7 @@ type Manager struct {
 	slowSQL     int
 	configs     map[string]config.DatabaseConnection
 	conns       map[string]*gorm.DB
+	scope       *Scope
 }
 
 // NewManager builds a Manager from the database config. It validates that the
@@ -41,6 +42,35 @@ func NewManager(cfg config.DatabaseConfig, slowSQL int) (*Manager, error) {
 		configs:     cfg.Connections,
 		conns:       make(map[string]*gorm.DB),
 	}, nil
+}
+
+// SetScope binds Application-scoped env/ID strategy/snowflake node/location to
+// this manager. Connections already opened are updated immediately; future
+// connections inherit the scope when built.
+func (m *Manager) SetScope(scope Scope) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.scope = &scope
+	for _, db := range m.conns {
+		ApplyScope(db, scope)
+	}
+	m.mu.Unlock()
+}
+
+// Scope returns the bound Application scope, or false when the manager uses
+// process-global compatibility defaults.
+func (m *Manager) Scope() (Scope, bool) {
+	if m == nil {
+		return Scope{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.scope == nil {
+		return Scope{}, false
+	}
+	return *m.scope, true
 }
 
 // DB returns the named connection (no args → default), building it lazily.
@@ -76,7 +106,7 @@ func (m *Manager) openLocked(n string) (*gorm.DB, error) {
 		return db, nil
 	}
 	conn := m.configs[n]
-	db, err := NewGorm(conn, m.slowSQL)
+	db, err := NewGormWithScope(conn, m.slowSQL, m.scope)
 	if err != nil {
 		return nil, err
 	}

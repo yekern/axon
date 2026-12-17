@@ -4,6 +4,7 @@ package axon
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
@@ -17,6 +18,7 @@ import (
 	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
+	"github.com/yekern/axon/factory"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/httpclient"
 	"github.com/yekern/axon/i18n"
@@ -25,6 +27,7 @@ import (
 	"github.com/yekern/axon/notification"
 	"github.com/yekern/axon/queue"
 	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/seed"
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
 	"github.com/yekern/axon/validate"
@@ -68,6 +71,15 @@ type Application struct {
 	ws         *websocket.Manager
 	notifier   *notification.Notifier
 	view       *view.Renderer
+
+	// Application-scoped state that previously lived only in package globals.
+	location      *time.Location
+	idStrategy    string
+	snowflakeNode int64
+	policies      *auth.PolicyRegistry
+	factories     *factory.Registry
+	seeders       *seed.Registry
+	cryptScope    *crypt.Scope
 
 	lifecycle appLifecycle
 
@@ -130,7 +142,18 @@ func (a *Application) logRejectedSetter(err error) {
 // NewApplication builds an empty composition root. Bootstrap fills the ability
 // fields via the setters below before the application starts serving.
 func NewApplication(name, version string) *Application {
-	return &Application{name: name, version: version, env: "local"}
+	return &Application{
+		name:          name,
+		version:       version,
+		env:           "local",
+		location:      time.Local,
+		idStrategy:    "snowflake",
+		snowflakeNode: 1,
+		policies:      auth.NewScopedPolicyRegistry(),
+		factories:     factory.NewScopedRegistry(),
+		seeders:       seed.NewScopedRegistry(),
+		cryptScope:    crypt.NewScope(nil),
+	}
 }
 
 // Name returns the app name.

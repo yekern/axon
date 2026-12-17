@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/yekern/axon/auth"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/logger"
@@ -43,6 +44,7 @@ type Router struct {
 	ws              *websocket.Manager    // websocket hub (set via SetWebSocket)
 	i18n            *i18n.Manager         // localization (set via SetI18n)
 	validator       *validate.Validator   // struct validation (set via SetValidator)
+	policies        *auth.PolicyRegistry  // application-scoped policy registry (nil = global compat registry)
 	pool            sync.Pool
 	buildMu         sync.Mutex
 	built           bool
@@ -119,6 +121,12 @@ func (r *Router) SetPayloadTooLargeHook(fn func(*Context) bool) {
 // it stores app.DB()/app.Cache()/… into the request KV).
 func (r *Router) SetServices(fn func(*Context)) {
 	r.services = fn
+}
+
+// SetPolicyRegistry binds the Application-scoped policy registry used by
+// Context.Can/CanContext. Nil keeps the global compatibility registry.
+func (r *Router) SetPolicyRegistry(reg *auth.PolicyRegistry) {
+	r.policies = reg
 }
 
 // SetPostAuth registers middleware that runs after the auth/permission chain

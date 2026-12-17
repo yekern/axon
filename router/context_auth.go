@@ -38,5 +38,8 @@ func (c *Context) CanContext(ctx context.Context, action string, resource any) (
 			ctx = context.Background()
 		}
 	}
+	if c.router != nil && c.router.policies != nil {
+		return c.router.policies.CanContext(ctx, id, authorizer, action, resource)
+	}
 	return auth.CanContext(ctx, id, authorizer, action, resource)
 }

@@ -19,15 +19,37 @@ type entry struct {
 	seeder Seeder
 }
 
-var (
-	registryMu sync.RWMutex
-	registry   []entry
-)
+// Registry is an isolated ordered seeder namespace. Package-level Register/
+// Names/Run operate on DefaultRegistry() for compatibility; an Application
+// owns a scoped Registry with fallback lookup into the default registry so
+// init()-registered generated seeders still run.
+type Registry struct {
+	mu       sync.RWMutex
+	entries  []entry
+	fallback *Registry
+}
 
-// Register adds seeder s under name in registration order. Re-registering an
-// existing name replaces that seeder in place (preserving order). Empty names
-// or nil seeders panic (programmer error).
-func Register(name string, s Seeder) {
+var defaultRegistry = NewRegistry()
+
+// NewRegistry returns an empty independent seeder registry.
+func NewRegistry() *Registry { return &Registry{} }
+
+// NewScopedRegistry returns a registry with its own entries and fallback lookup
+// into the process-wide default registry.
+func NewScopedRegistry() *Registry {
+	r := NewRegistry()
+	r.fallback = defaultRegistry
+	return r
+}
+
+// DefaultRegistry returns the process-wide compatibility registry.
+func DefaultRegistry() *Registry { return defaultRegistry }
+
+// Register adds seeder s under name in r in registration order.
+func (r *Registry) Register(name string, s Seeder) {
+	if r == nil {
+		r = defaultRegistry
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		panic("seed: seeder name is empty")
@@ -35,39 +57,62 @@ func Register(name string, s Seeder) {
 	if s == nil {
 		panic("seed: seeder is nil")
 	}
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	for i := range registry {
-		if registry[i].name == name {
-			registry[i].seeder = s
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.entries {
+		if r.entries[i].name == name {
+			r.entries[i].seeder = s
 			return
 		}
 	}
-	registry = append(registry, entry{name: name, seeder: s})
+	r.entries = append(r.entries, entry{name: name, seeder: s})
 }
 
-// Names returns the registered seeder names in registration order.
-func Names() []string {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	out := make([]string, len(registry))
-	for i, e := range registry {
+func (r *Registry) mergedEntries() []entry {
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.mu.RLock()
+	own := append([]entry(nil), r.entries...)
+	fallback := r.fallback
+	r.mu.RUnlock()
+	if fallback == nil {
+		return own
+	}
+	base := fallback.mergedEntries()
+	for _, oe := range own {
+		replaced := false
+		for i := range base {
+			if base[i].name == oe.name {
+				base[i].seeder = oe.seeder
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			base = append(base, oe)
+		}
+	}
+	return base
+}
+
+// Names returns the effective registered seeder names in registration order.
+func (r *Registry) Names() []string {
+	entries := r.mergedEntries()
+	out := make([]string, len(entries))
+	for i, e := range entries {
 		out[i] = e.name
 	}
 	return out
 }
 
-// Run executes registered seeders in registration order. When only is
-// non-empty, only the named seeders run (unknown names fail before anything
-// runs). Any seeder error aborts execution and is returned wrapped with the
-// seeder name.
-func Run(ctx context.Context, only ...string) error {
+// Run executes registered seeders in order. When only is non-empty, only the
+// named seeders run and unknown names fail before anything runs.
+func (r *Registry) Run(ctx context.Context, only ...string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	registryMu.RLock()
-	entries := append([]entry(nil), registry...)
-	registryMu.RUnlock()
+	entries := r.mergedEntries()
 
 	selected := entries
 	var wanted map[string]bool
@@ -109,3 +154,12 @@ func Run(ctx context.Context, only ...string) error {
 	}
 	return nil
 }
+
+// Register is the compatibility wrapper over DefaultRegistry.
+func Register(name string, s Seeder) { defaultRegistry.Register(name, s) }
+
+// Names returns the default registry's seeder names.
+func Names() []string { return defaultRegistry.Names() }
+
+// Run executes seeders from the default registry.
+func Run(ctx context.Context, only ...string) error { return defaultRegistry.Run(ctx, only...) }
