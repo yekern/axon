@@ -342,6 +342,34 @@ func TestRetry(t *testing.T) {
 	}
 }
 
+func TestOverallTimeoutAcrossRetries(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(500 * time.Millisecond):
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	cfg := fastConfig()
+	cfg.Timeout = 1
+	cfg.Retry = 5
+	cfg.RetryWait = "10ms"
+	cfg.RetryMaxWait = "10ms"
+	c := httpclient.New(cfg, nil)
+
+	start := time.Now()
+	if err := c.Get(context.Background(), srv.URL, nil); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("overall timeout exceeded across retries: %v (calls=%d)", elapsed, calls.Load())
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

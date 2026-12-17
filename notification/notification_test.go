@@ -450,3 +450,37 @@ func TestAsync(t *testing.T) {
 		t.Fatal("Consume without queue should error")
 	}
 }
+
+func TestHandleSkipsAlreadyNotifiedChannels(t *testing.T) {
+	ctx := context.Background()
+	ml := &stubMailer{}
+	sm := &stubSMS{err: errors.New("sms down")}
+	q := &stubQueue{}
+	n := &Notifier{mailer: ml, sms: sm, queue: q}
+	ntf := &testNotification{
+		channels: []string{"mail", "sms"},
+		mailMsg:  &mail.Message{To: []string{"a@example.com"}, Subject: "S", Text: "T"},
+		smsReq:   &sms.SendRequest{Phones: []string{"1"}},
+	}
+	if err := n.SendAsync(ctx, ntf); err != nil {
+		t.Fatalf("SendAsync: %v", err)
+	}
+	// First attempt: mail succeeds, sms fails.
+	if err := n.Handle(ctx, q.msg); err == nil {
+		t.Fatal("partial failure should return an error for retry")
+	}
+	if ml.count() != 1 || sm.count() != 1 {
+		t.Fatalf("first attempt mail=%d sms=%d", ml.count(), sm.count())
+	}
+	// Retry: mail must not be resent; sms is retried and succeeds.
+	sm.err = nil
+	if err := n.Handle(ctx, q.msg); err != nil {
+		t.Fatalf("retry Handle: %v", err)
+	}
+	if ml.count() != 1 || sm.count() != 2 {
+		t.Fatalf("retry mail=%d sms=%d, want mail=1 sms=2", ml.count(), sm.count())
+	}
+	if hdr := q.msg.Headers["axon:notified"]; !strings.Contains(hdr, "mail") || !strings.Contains(hdr, "sms") {
+		t.Fatalf("notified header = %q", hdr)
+	}
+}

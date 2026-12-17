@@ -136,3 +136,51 @@ func TestDelay(t *testing.T) {
 
 	_ = client
 }
+
+func TestRedisPublishBeforeConsume(t *testing.T) {
+	q, _, _ := testQueue(t, 3)
+	if err := q.Publish(context.Background(), "events", &Message{ID: "pre", Body: []byte("early")}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got := consume(t, q, func(context.Context, *Message) error { return nil })
+	select {
+	case m := <-got:
+		if m.ID != "pre" {
+			t.Fatalf("msg = %+v", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("pre-published message was not delivered")
+	}
+}
+
+func TestRedisPoisonGoesToDLQAndConsumerContinues(t *testing.T) {
+	q, client, _ := testQueue(t, 3)
+	got := consume(t, q, func(context.Context, *Message) error { return nil })
+	if err := client.XAdd(context.Background(), &goredis.XAddArgs{
+		Stream: "events",
+		Values: map[string]interface{}{"data": "{not-json"},
+	}).Err(); err != nil {
+		t.Fatalf("XAdd poison: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if n, err := client.XLen(context.Background(), "events.dlq").Result(); err == nil && n >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("poison message not dead-lettered")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := q.Publish(context.Background(), "events", &Message{ID: "good", Body: []byte("ok")}); err != nil {
+		t.Fatalf("Publish good: %v", err)
+	}
+	select {
+	case m := <-got:
+		if m.ID != "good" {
+			t.Fatalf("got %+v, want good", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("consumer stopped after poison message")
+	}
+}

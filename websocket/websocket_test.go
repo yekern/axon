@@ -181,6 +181,25 @@ func TestAuthUpgrade(t *testing.T) {
 	waitFor(t, func() bool { return m.ConnCount() == 1 })
 	m.Broadcast([]byte("hi"))
 	assertRead(t, c, "hi")
+
+	// browser-style subprotocol auth: protocol tokens "Bearer", "<jwt>".
+	dialer := *websocket.DefaultDialer
+	dialer.Subprotocols = []string{"Bearer", access}
+	c2, resp, err := dialer.Dial(url, nil)
+	if err != nil {
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		t.Fatalf("dial with subprotocol token: %v (status=%d)", err, code)
+	}
+	defer c2.Close()
+	if c2.Subprotocol() != "Bearer" {
+		t.Fatalf("negotiated subprotocol = %q, want Bearer", c2.Subprotocol())
+	}
+	waitFor(t, func() bool { return m.ConnCount() == 2 })
+	m.Broadcast([]byte("sub"))
+	assertRead(t, c2, "sub")
 }
 
 func TestPubSub(t *testing.T) {

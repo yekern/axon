@@ -282,3 +282,48 @@ func TestDatabaseDriverAndProduction(t *testing.T) {
 		t.Fatalf("publish after migrate: %v", err)
 	}
 }
+
+func TestDatabasePoisonGoesToDLQAndConsumerContinues(t *testing.T) {
+	q, db := testDatabaseQueue(t, 3)
+	if err := db.Table(q.table).Create(&queueJob{
+		Topic:       "events",
+		Payload:     []byte("{bad"),
+		AvailableAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("insert poison: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan *Message, 1)
+	go func() {
+		_ = q.Consume(ctx, "events", "g", func(_ context.Context, m *Message) error {
+			got <- m
+			return nil
+		})
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var dlq int64
+		if err := db.Table(q.table).Where("topic = ?", "events.dlq").Count(&dlq).Error; err != nil {
+			t.Fatalf("dlq count: %v", err)
+		}
+		if dlq == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("poison row not dead-lettered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := q.Publish(context.Background(), "events", &Message{ID: "good", Body: []byte("ok")}); err != nil {
+		t.Fatalf("publish good: %v", err)
+	}
+	select {
+	case m := <-got:
+		if m.ID != "good" {
+			t.Fatalf("got %+v, want good", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("consumer stopped after poison row")
+	}
+}
