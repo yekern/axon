@@ -112,6 +112,9 @@ func Load(path string, opts ...LoadOption) (*Config, error) {
 	if err := v.Unmarshal(&cfg, viper.DecodeHook(decodeHooks())); err != nil {
 		return nil, fmt.Errorf("config: decode: %w", err)
 	}
+	if err := cfg.HttpClient.Validate(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	loaded, err := loadSections(path, loadOpts.sections)
 	if err != nil {
 		return nil, err

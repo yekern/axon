@@ -43,6 +43,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("http_client.retry_max_wait", "2s")
 	v.SetDefault("http_client.max_idle_conns", 100)
 	v.SetDefault("http_client.max_idle_conns_per_host", 10)
+	v.SetDefault("http_client.max_response_bytes", int64(10<<20))
 	v.SetDefault("http_client.skip_verify", false)
 
 	// cache

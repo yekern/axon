@@ -21,7 +21,14 @@ func StorageDemo(app *axon.Application, ctx context.Context) error {
 	return nil
 }
 
-// HTTPGetDemo calls an external API and decodes JSON into out.
+// HTTPGetDemo calls a trusted external API and decodes JSON into out.
+//
+// SECURITY: HTTPClient is only for trusted server-side destinations. Do NOT
+// pass user-provided or otherwise untrusted URLs to it: it has no SSRF
+// allowlist/private-IP/redirect/DNS-pinning validation. If the application must
+// fetch untrusted URLs, validate scheme/host/IP allowlists, block private,
+// loopback and link-local addresses, restrict redirect targets and pin DNS in
+// application code before calling Get (full SafeURL policy is future work).
 func HTTPGetDemo(app *axon.Application, ctx context.Context, url string, out any) error {
 	return app.HTTPClient().Get(ctx, url, out)
 }

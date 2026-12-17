@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -536,6 +538,137 @@ func TestSkipVerify(t *testing.T) {
 	}
 	if !out.TLS {
 		t.Fatalf("TLS result = %+v", out)
+	}
+}
+
+func TestResponseBodyLimit(t *testing.T) {
+	var okCalls, notFoundCalls, errCalls, smallCalls atomic.Int32
+	big := strings.Repeat("a", 2048)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			okCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(big))
+		case "/notfound":
+			notFoundCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(big))
+		case "/error":
+			errCalls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(big))
+		case "/small":
+			smallCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/exact":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(strings.Repeat("b", 128)))
+		}
+	}))
+	defer srv.Close()
+
+	cfg := fastConfig()
+	cfg.Retry = 2
+	cfg.RetryWait = "1ms"
+	cfg.RetryMaxWait = "2ms"
+	cfg.MaxResponseBytes = 128
+	c := httpclient.New(cfg, nil)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		path  string
+		calls *atomic.Int32
+	}{
+		{"/ok", &okCalls},
+		{"/notfound", &notFoundCalls},
+		{"/error", &errCalls},
+	} {
+		err := c.Get(ctx, srv.URL+tc.path, nil)
+		if err == nil {
+			t.Fatalf("GET %s succeeded despite exceeding max_response_bytes", tc.path)
+		}
+		if !errors.Is(err, resty.ErrResponseBodyTooLarge) {
+			t.Fatalf("GET %s error = %v, want ErrResponseBodyTooLarge", tc.path, err)
+		}
+		if !strings.Contains(err.Error(), "max_response_bytes=128") || !strings.Contains(err.Error(), "too large") {
+			t.Fatalf("GET %s error = %q, want explicit limit info", tc.path, err)
+		}
+		if got := tc.calls.Load(); got != 1 {
+			t.Fatalf("GET %s calls = %d, want 1 (oversized response must not retry)", tc.path, got)
+		}
+	}
+
+	// Body at the limit is accepted; smaller response decodes normally.
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := c.Get(ctx, srv.URL+"/exact", nil); err != nil {
+		t.Fatalf("exact-limit response rejected: %v", err)
+	}
+	if err := c.Get(ctx, srv.URL+"/small", &out); err != nil || !out.OK {
+		t.Fatalf("small response = %+v, %v", out, err)
+	}
+	if smallCalls.Load() != 1 {
+		t.Fatalf("small GET calls = %d, want 1", smallCalls.Load())
+	}
+
+	// Custom larger limit accepts the previously rejected body.
+	cfg2 := fastConfig()
+	cfg2.MaxResponseBytes = 4096
+	c2 := httpclient.New(cfg2, nil)
+	if err := c2.Get(ctx, srv.URL+"/ok", nil); err != nil {
+		t.Fatalf("custom limit rejected 2KB body: %v", err)
+	}
+}
+
+func TestHTTPClientMaxResponseBytesConfig(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.toml")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(empty)
+	if err != nil {
+		t.Fatalf("Load default: %v", err)
+	}
+	if cfg.HttpClient.MaxResponseBytes != 10<<20 {
+		t.Fatalf("default max_response_bytes = %d, want %d", cfg.HttpClient.MaxResponseBytes, 10<<20)
+	}
+
+	custom := filepath.Join(dir, "custom.toml")
+	if err := os.WriteFile(custom, []byte("[http_client]\nmax_response_bytes = 2048\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = config.Load(custom)
+	if err != nil {
+		t.Fatalf("Load custom: %v", err)
+	}
+	if cfg.HttpClient.MaxResponseBytes != 2048 {
+		t.Fatalf("custom max_response_bytes = %d, want 2048", cfg.HttpClient.MaxResponseBytes)
+	}
+
+	t.Setenv("AXON_HTTP_CLIENT_MAX_RESPONSE_BYTES", "4096")
+	cfg, err = config.Load(empty)
+	if err != nil {
+		t.Fatalf("Load env override: %v", err)
+	}
+	if cfg.HttpClient.MaxResponseBytes != 4096 {
+		t.Fatalf("env max_response_bytes = %d, want 4096", cfg.HttpClient.MaxResponseBytes)
+	}
+
+	t.Setenv("AXON_HTTP_CLIENT_MAX_RESPONSE_BYTES", "0")
+	if _, err := config.Load(empty); err == nil || !strings.Contains(err.Error(), "max_response_bytes") {
+		t.Fatalf("zero max_response_bytes error = %v, want config validation error", err)
+	}
+	bad := filepath.Join(dir, "bad.toml")
+	if err := os.WriteFile(bad, []byte("[http_client]\nmax_response_bytes = -1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AXON_HTTP_CLIENT_MAX_RESPONSE_BYTES", "")
+	if _, err := config.Load(bad); err == nil || !strings.Contains(err.Error(), "max_response_bytes") {
+		t.Fatalf("negative max_response_bytes error = %v, want config validation error", err)
 	}
 }
 

@@ -26,13 +26,14 @@ import (
 )
 
 const (
-	defaultTimeout        = 10 // seconds
-	defaultConnectTimeout = 3  // seconds
-	defaultRetryWait      = 200 * time.Millisecond
-	defaultRetryMaxWait   = 2 * time.Second
-	defaultMaxIdleConns   = 100
-	defaultMaxIdlePerHost = 10
-	maxErrorBodyRunes     = 512
+	defaultTimeout          = 10 // seconds
+	defaultConnectTimeout   = 3  // seconds
+	defaultRetryWait        = 200 * time.Millisecond
+	defaultRetryMaxWait     = 2 * time.Second
+	defaultMaxIdleConns     = 100
+	defaultMaxIdlePerHost   = 10
+	defaultMaxResponseBytes = 10 << 20
+	maxErrorBodyRunes       = 512
 )
 
 // Error is returned for non-2xx HTTP responses. It carries the status code and
@@ -52,10 +53,11 @@ func (e *Error) Error() string {
 
 // Client wraps a configured resty client.
 type Client struct {
-	r       *resty.Client
-	log     *zap.Logger
-	timeout time.Duration
-	retry   int
+	r                *resty.Client
+	log              *zap.Logger
+	timeout          time.Duration
+	retry            int
+	maxResponseBytes int64
 }
 
 // New builds a client from cfg. Safety defaults apply for zero timeout /
@@ -84,6 +86,13 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	retry := cfg.Retry
 	if retry < 0 {
 		retry = 0
+	}
+	maxResponseBytes := cfg.MaxResponseBytes
+	if maxResponseBytes <= 0 {
+		maxResponseBytes = defaultMaxResponseBytes
+	}
+	if maxInt := int64(^uint(0) >> 1); maxResponseBytes > maxInt {
+		maxResponseBytes = maxInt
 	}
 	wait := parseWait(cfg.RetryWait, defaultRetryWait, "retry_wait", log)
 	maxWait := parseWait(cfg.RetryMaxWait, defaultRetryMaxWait, "retry_max_wait", log)
@@ -124,8 +133,15 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.SetRetryWaitTime(wait)
 	r.SetRetryMaxWaitTime(maxWait)
 	r.SetRetryResetReaders(true)
+	r.SetResponseBodyLimit(int(maxResponseBytes))
 	r.SetLogger(restyLogger{log: log})
-	c := &Client{r: r, log: log, timeout: time.Duration(timeoutSec) * time.Second, retry: retry}
+	c := &Client{
+		r:                r,
+		log:              log,
+		timeout:          time.Duration(timeoutSec) * time.Second,
+		retry:            retry,
+		maxResponseBytes: maxResponseBytes,
+	}
 	r.AddRetryCondition(c.shouldRetry)
 	r.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
 		// Force-disable resty's debug dumps (they include headers/bodies) and
@@ -237,6 +253,10 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body, result any
 	resp, err := req.Execute(method, rawURL)
 	safe := safeURL(rawURL)
 	if err != nil {
+		if errors.Is(err, resty.ErrResponseBodyTooLarge) {
+			return fmt.Errorf("httpclient: %s %s: response body too large: exceeds max_response_bytes=%d: %w",
+				method, safe, c.maxResponseBytes, resty.ErrResponseBodyTooLarge)
+		}
 		return fmt.Errorf("httpclient: %s %s: %w", method, safe, sanitizeError(err))
 	}
 	if resp == nil {
@@ -277,6 +297,9 @@ func (c *Client) shouldRetry(resp *resty.Response, err error) bool {
 		return false
 	}
 	if err != nil {
+		if errors.Is(err, resty.ErrResponseBodyTooLarge) {
+			return false
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return false
 		}

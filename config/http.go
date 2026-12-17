@@ -1,15 +1,27 @@
 package config
 
+import "fmt"
+
 // HttpClientConfig holds the outbound HTTP client settings.
 type HttpClientConfig struct {
-	Timeout        int    `mapstructure:"timeout"`
-	ConnectTimeout int    `mapstructure:"connect_timeout"`
-	Retry          int    `mapstructure:"retry"`
-	RetryWait      string `mapstructure:"retry_wait"`
-	RetryMaxWait   string `mapstructure:"retry_max_wait"`
-	MaxIdleConns   int    `mapstructure:"max_idle_conns"`
-	MaxIdlePerHost int    `mapstructure:"max_idle_conns_per_host"`
-	SkipVerify     bool   `mapstructure:"skip_verify"`
+	Timeout          int    `mapstructure:"timeout"`
+	ConnectTimeout   int    `mapstructure:"connect_timeout"`
+	Retry            int    `mapstructure:"retry"`
+	RetryWait        string `mapstructure:"retry_wait"`
+	RetryMaxWait     string `mapstructure:"retry_max_wait"`
+	MaxIdleConns     int    `mapstructure:"max_idle_conns"`
+	MaxIdlePerHost   int    `mapstructure:"max_idle_conns_per_host"`
+	MaxResponseBytes int64  `mapstructure:"max_response_bytes"` // hard cap on response bodies; <=0 rejected
+	SkipVerify       bool   `mapstructure:"skip_verify"`
+}
+
+// Validate rejects unsafe/invalid HTTP client configuration. max_response_bytes
+// is a hard response-body cap and must be positive (the default is 10 MiB).
+func (c HttpClientConfig) Validate() error {
+	if c.MaxResponseBytes <= 0 {
+		return fmt.Errorf("http_client.max_response_bytes must be positive, got %d", c.MaxResponseBytes)
+	}
+	return nil
 }
 
 // CorsConfig holds the CORS middleware settings.
