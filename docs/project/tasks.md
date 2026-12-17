@@ -348,11 +348,11 @@
 
 ### T31 HTTP 客户端（resty 封装）
 
-- **行为**：`httpclient.Client` 封装 resty（默认超时 `timeout`/`connect_timeout`、重试退避 `retry`/`retry_wait`/`retry_max_wait`、JSON 便捷 `Get/Post/Put/Delete`、request-id 传播 `X-Request-ID`、日志脱敏、连接池、TLS `skip_verify`）+ `R(ctx)` 逃逸口；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`httpclient/client.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`httpclient.New(cfg, log)` 封装 resty：默认超时 10s/连接 3s、连接池(MaxIdleConns/PerHost)、TLS `skip_verify`+最低 TLS1.2、指数退避重试（`retry`/`retry_wait`/`retry_max_wait`，默认仅幂等 GET/HEAD/PUT/DELETE + 408/429/5xx，超时/取消不重试，POST/PATCH 经 `R(ctx).AddRetryCondition` 显式开启）、JSON 便捷 `Get/Post/Put/Delete`（非 2xx 返回 `*httpclient.Error` 含 status + body 摘要）、request-id 从 ctx 透传 `X-Request-ID`、debug 日志（URL query 脱敏/不含 body 与敏感头）、`R(ctx)` 逃逸口、`HTTPClient()`/`CloseIdleConnections()`；`Application.HTTPClient()` 访问器；assemble 在 filesystem 后构造、close hook 释放空闲连接，providers 后启用 tracing 时挂 `tracing.OnHTTPClient`。
+- **文件**：`httpclient/{client.go,client_test.go}`、`app_httpclient.go`、`app.go`、`bootstrap/{bootstrap.go,bootstrap_test.go}`
 - **依赖**：T12、T8
 - **验收线**：`go test ./httpclient -run 'TestGet|TestPost|TestRetry|TestTimeout|TestRequestID|TestEscapeHatch|TestSkipVerify'` 全绿；超时返回错误不卡死；request-id 头随 ctx 透传；非 2xx 返回错误
-- **状态**：未开始
+- **状态**：已实现
 
 ### T28 工厂与数据填充
 
