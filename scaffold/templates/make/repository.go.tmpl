@@ -1,0 +1,19 @@
+package repositories
+
+import (
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/database"
+
+	"{{.Module}}/internal/models"
+)
+
+// {{.TypeName}}Repository wraps database.Repository for models.{{.TypeName}}.
+// Generate the model first (`make model {{.TypeName}}`) so the type exists.
+type {{.TypeName}}Repository struct {
+	*database.Repository[models.{{.TypeName}}]
+}
+
+// New{{.TypeName}}Repository constructs {{.TypeName}}Repository over the default DB connection.
+func New{{.TypeName}}Repository(app *axon.Application) *{{.TypeName}}Repository {
+	return &{{.TypeName}}Repository{Repository: database.NewRepository[models.{{.TypeName}}](app.DB())}
+}

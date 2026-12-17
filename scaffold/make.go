@@ -40,6 +40,7 @@ func ParseFields(spec string) ([]Field, error) {
 // makeData is the substitution context for a make template.
 type makeData struct {
 	Package  string
+	Module   string // go module path from go.mod
 	FileName string // snake_case
 	TypeName string // PascalCase
 	Fields   []Field
@@ -73,32 +74,35 @@ type kindSpec struct {
 	template string
 	target   string
 	prefix   string
+	suffix   string
 	ext      string
 	pkg      string
 }
 
 var kinds = map[string]kindSpec{
-	"model":        {"model.go.tmpl", "internal/models", "", ".go", "models"},
-	"handler":      {"handler.go.tmpl", "internal/handlers", "", ".go", "handlers"},
-	"service":      {"service.go.tmpl", "internal/services", "", ".go", "services"},
-	"provider":     {"provider.go.tmpl", "app", "provider_", ".go", "app"},
-	"command":      {"command.go.tmpl", "app/console", "", ".go", "console"},
-	"middleware":   {"middleware.go.tmpl", "app", "middleware_", ".go", "app"},
-	"event":        {"event.go.tmpl", "internal/events", "", ".go", "events"},
-	"listener":     {"listener.go.tmpl", "internal/listeners", "", ".go", "listeners"},
-	"notification": {"notification.go.tmpl", "internal/notifications", "", ".go", "notifications"},
-	"request":      {"request.go.tmpl", "internal/requests", "", ".go", "requests"},
-	"policy":       {"policy.go.tmpl", "internal/policies", "", ".go", "policies"},
-	"job":          {"job.go.tmpl", "internal/jobs", "", ".go", "jobs"},
-	"task":         {"task.go.tmpl", "internal/tasks", "", ".go", "tasks"},
-	"factory":      {"factory.go.tmpl", "database/factories", "", ".go", "factories"},
-	"seeder":       {"seeder.go.tmpl", "database/seeders", "", ".go", "seeders"},
+	"model":        {"model.go.tmpl", "internal/models", "", "", ".go", "models"},
+	"repository":   {"repository.go.tmpl", "internal/repositories", "", "", ".go", "repositories"},
+	"handler":      {"handler.go.tmpl", "internal/handlers", "", "", ".go", "handlers"},
+	"test":         {"test.go.tmpl", "internal/handlers", "", "_test", ".go", "handlers"},
+	"service":      {"service.go.tmpl", "internal/services", "", "", ".go", "services"},
+	"provider":     {"provider.go.tmpl", "app", "provider_", "", ".go", "app"},
+	"command":      {"command.go.tmpl", "app/console", "", "", ".go", "console"},
+	"middleware":   {"middleware.go.tmpl", "app", "middleware_", "", ".go", "app"},
+	"event":        {"event.go.tmpl", "internal/events", "", "", ".go", "events"},
+	"listener":     {"listener.go.tmpl", "internal/listeners", "", "", ".go", "listeners"},
+	"notification": {"notification.go.tmpl", "internal/notifications", "", "", ".go", "notifications"},
+	"request":      {"request.go.tmpl", "internal/requests", "", "", ".go", "requests"},
+	"policy":       {"policy.go.tmpl", "internal/policies", "", "", ".go", "policies"},
+	"job":          {"job.go.tmpl", "internal/jobs", "", "", ".go", "jobs"},
+	"task":         {"task.go.tmpl", "internal/tasks", "", "", ".go", "tasks"},
+	"factory":      {"factory.go.tmpl", "database/factories", "", "", ".go", "factories"},
+	"seeder":       {"seeder.go.tmpl", "database/seeders", "", "", ".go", "seeders"},
 }
 
 // Kinds lists the supported make kinds.
 func Kinds() []string {
 	return []string{
-		"model", "handler", "service", "request", "provider", "command", "middleware",
+		"model", "repository", "handler", "test", "service", "request", "provider", "command", "middleware",
 		"event", "listener", "job", "notification", "policy", "task",
 		"migration", "factory", "seeder",
 	}
@@ -137,11 +141,13 @@ func Make(dir, kind, name, fieldsSpec string) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("scaffold: invalid name %q (must match %s)", name, nameRe)
 	}
-	if _, err := DetectProject(dir); err != nil {
+	module, err := DetectProject(dir)
+	if err != nil {
 		return err
 	}
 
 	data := makeData{
+		Module:   module,
 		FileName: toSnake(name),
 		TypeName: toPascal(name),
 	}
@@ -214,7 +220,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		data.Fields = fields
 		data.Imports = imports
 	}
-	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.ext), data)
+	return renderMake("templates/make/"+spec.template, filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.suffix+spec.ext), data)
 }
 
 // reserveMigrationVersion atomically claims a numeric goose version by creating

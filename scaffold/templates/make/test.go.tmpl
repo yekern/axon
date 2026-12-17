@@ -1,0 +1,18 @@
+package handlers
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/yekern/axon/testutil"
+)
+
+// Test{{.TypeName}}HandlerIndex verifies the generated Index handler through
+// the testutil HTTP harness. Generate the handler first (`make handler {{.TypeName}}`);
+// if you add constructor dependencies, adjust the constructor call here.
+func Test{{.TypeName}}HandlerIndex(t *testing.T) {
+	app := testutil.NewApp(t)
+	h := New{{.TypeName}}Handler()
+	app.Router.GET("/", h.Index)
+	app.GET("/").Do().AssertStatus(http.StatusOK).AssertCode(0)
+}
