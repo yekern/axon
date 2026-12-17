@@ -92,13 +92,13 @@ func TestCustomDriver(t *testing.T) {
 // sentinelCache is a recognizable backend for the override test.
 type sentinelCache struct{}
 
-func (sentinelCache) Get(context.Context, string) (any, bool)            { return "sentinel", true }
+func (sentinelCache) Get(context.Context, string) (any, bool)               { return "sentinel", true }
 func (sentinelCache) Set(context.Context, string, any, time.Duration) error { return nil }
-func (sentinelCache) Delete(context.Context, string) error                { return nil }
-func (sentinelCache) Has(context.Context, string) bool                    { return true }
-func (sentinelCache) GetAndDelete(context.Context, string) (any, bool)    { return nil, false }
-func (sentinelCache) DeleteByPrefix(context.Context, string) error        { return nil }
-func (sentinelCache) Clear(context.Context) error                         { return nil }
+func (sentinelCache) Delete(context.Context, string) error                  { return nil }
+func (sentinelCache) Has(context.Context, string) bool                      { return true }
+func (sentinelCache) GetAndDelete(context.Context, string) (any, bool)      { return nil, false }
+func (sentinelCache) DeleteByPrefix(context.Context, string) error          { return nil }
+func (sentinelCache) Clear(context.Context) error                           { return nil }
 
 type overrideDriver struct{}
 
