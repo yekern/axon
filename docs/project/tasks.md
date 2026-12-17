@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T93 已完成;T94-T95 后续治理规划待按优先级实施。
+> 当前进度:T44-T94 已完成;T95 后续治理规划待按优先级实施。
 
 ### 任务分类总览
 
@@ -1128,7 +1128,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`filesystem/`、`sms/`、`mail/`、`queue/` 驱动与测试文件、`scaffold/{scaffold.go,templates/*,templates_minimal/*}`、`cmd/new.go`、`scripts/measure-minimal.sh`、`docs/manual/cli-scaffold.md`、`docs/architecture/framework-overview.md`
 - **依赖**:T83、T91
 - **验收线**:`go test ./... -count=1`、`go build -tags axon_core ./...`、`go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1` 全绿且 core tag 有实际测试覆盖;生成默认与最小项目均独立 `go mod tidy && go build ./... && go test ./...` 通过;度量记录依赖图/体积变化。
-- **回归测试**:驱动子包/标签构建、core tag 测试覆盖、最小模板生成/构建/测试、默认模板回归、度量脚本;**状态**:未开始
+- **回归测试**:驱动子包/标签构建、core tag 测试覆盖、最小模板生成/构建/测试、默认模板回归、度量脚本;**状态**:已实现
 
 ### T95 `crypt:reencrypt` 备份日志原子性与生产保护（P3）
 

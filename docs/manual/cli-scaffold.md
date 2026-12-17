@@ -11,7 +11,7 @@
 
 | 框架 CLI 命令 | 说明 |
 |---|---|
-| `axon new <module>` | 生成业务项目骨架;无参列出模板;拒绝覆盖非空目录 |
+| `axon new <module> [--minimal]` | 生成业务项目骨架;无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
 | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
 | `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
@@ -84,7 +84,7 @@ func main() {
 - 该包依赖图不含 Redis/JWT/i18n/数据库驱动/Storage/Queue/云 SDK；`scripts/measure-minimal.sh` 可复现度量（当前环境：minimal 382 个依赖包、CLI 983 个；二进制约 22 MiB vs 109 MiB）。
 - 完整 `bootstrap` 运行时支持按配置关闭未用能力：`[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false`（默认均 true，`*bool` nil 视为 true；关闭后对应组件/探针不创建）。例如关闭 Redis+queue+ws 后完整服务不再需要 Redis 运行；但依赖 JWT/I18n/WS/Queue 的路由应同时移除或保持开启。
 - **核心-only 构建标签**：`go build -tags axon_core ./...` / 生成项目 `go mod tidy -tags axon_core && go build -tags axon_core ./...` 会排除可选云存储/云短信/云邮件与 RocketMQ/RabbitMQ/NSQ SDK（保留 local storage、log/smtp mail、log sms、redis/database/sync queue；按需云驱动仍可通过 `bootstrap.Options.*Drivers` 注入）。默认构建不传 tag，保持完整内置驱动。
-- 生成项目默认仍是完整能力模板；如只需要核心 API，可按上面的 `minimal` 示例新建最小入口，或在完整项目使用 `-tags axon_core` 精简依赖。
+- 生成项目默认仍是完整能力模板；也可用 `axon new --minimal example.com/demo` 生成最小 API 项目（基于 `minimal` 包，独立 `go.mod`/`config.toml`/`README.md`，无 Redis/JWT/i18n/云 SDK 依赖）。完整项目可用 `-tags axon_core` 精简可选驱动；T94 起 core tag 保留真实核心驱动测试（local storage / log sms / log mail / sync queue）。
 
 ## 3. 生成项目模板与注册约定
 
@@ -95,6 +95,13 @@ axon new example.com/demo
 cd demo
 go mod tidy
 go build ./...
+
+# 或生成最小 API 骨架
+axon new --minimal example.com/mini-api
+cd mini-api
+go mod tidy
+go test ./...
+go run .
 ```
 本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install ...@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 

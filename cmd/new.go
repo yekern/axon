@@ -10,7 +10,8 @@ import (
 )
 
 func newNewCmd() *cobra.Command {
-	return &cobra.Command{
+	var minimalTemplate bool
+	cmd := &cobra.Command{
 		Use:   "new <module-path>",
 		Short: "generate a project skeleton from embedded templates",
 		Args:  cobra.MaximumNArgs(1),
@@ -21,12 +22,28 @@ func newNewCmd() *cobra.Command {
 			}
 			module := args[0]
 			dir := scaffold.DirName(module)
-			fmt.Printf("generating %s into %s/\n", module, dir)
-			if err := scaffold.Generate(dir, module, ""); err != nil {
+			templateName := "default"
+			if minimalTemplate {
+				templateName = "minimal"
+			}
+			fmt.Printf("generating %s (%s) into %s/\n", module, templateName, dir)
+			var err error
+			if minimalTemplate {
+				err = scaffold.GenerateMinimal(dir, module, "")
+			} else {
+				err = scaffold.Generate(dir, module, "")
+			}
+			if err != nil {
 				return err
 			}
-			fmt.Printf("done. next: cd %s && go mod tidy && go run . serve\n", dir)
+			if minimalTemplate {
+				fmt.Printf("done. next: cd %s && go mod tidy && go run .\n", dir)
+			} else {
+				fmt.Printf("done. next: cd %s && go mod tidy && go run . serve\n", dir)
+			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&minimalTemplate, "minimal", false, "generate the minimal API skeleton (no Redis/JWT/i18n/cloud SDK)")
+	return cmd
 }

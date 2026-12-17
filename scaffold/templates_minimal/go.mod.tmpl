@@ -1,0 +1,8 @@
+module {{.Module}}
+
+go 1.27.3
+
+require github.com/yekern/axon {{.FrameworkVersion}}
+{{- if .FrameworkReplace }}
+replace github.com/yekern/axon => {{.FrameworkReplace}}
+{{- end }}

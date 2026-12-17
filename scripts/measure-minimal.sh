@@ -25,6 +25,9 @@ printf 'minimal package:             %s\n' "$(go list -deps ./minimal | matches 
 printf 'cmd (full) cloud/broker:     %s\n' "$(go list -deps ./cmd | matches "$cloud_re")"
 printf 'cmd (-tags axon_core) cloud: %s\n' "$(go list -tags axon_core -deps ./cmd | matches "$cloud_re")"
 echo
+echo "== core-only test coverage (-tags axon_core) =="
+go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1
+echo
 echo "== binary sizes =="
 go build -o "$TMP_DIR/axon" ./cmd
 go build -o "$TMP_DIR/minimal" ./examples/minimal

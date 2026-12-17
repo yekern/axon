@@ -29,6 +29,9 @@ import (
 //go:embed templates
 var templatesFS embed.FS
 
+//go:embed templates_minimal
+var templatesMinimalFS embed.FS
+
 // modulePath is the framework's Go module path; generated go.mod files depend on it.
 const modulePath = "github.com/yekern/axon"
 
@@ -81,9 +84,8 @@ func DirName(module string) string {
 	return parts[len(parts)-1]
 }
 
-// Templates lists the available skeleton templates (currently a single
-// "default").
-func Templates() []string { return []string{"default"} }
+// Templates lists the available skeleton templates.
+func Templates() []string { return []string{"default", "minimal"} }
 
 // MetadataFile is written at the generated project root for future upgrade
 // tooling. It records the framework and template versions without adding any
@@ -92,8 +94,10 @@ const MetadataFile = ".axon.json"
 
 // TemplateName and TemplateVersion identify the embedded skeleton generation.
 const (
-	TemplateName    = "default"
-	TemplateVersion = "1"
+	TemplateName           = "default"
+	TemplateVersion        = "1"
+	MinimalTemplateName    = "minimal"
+	MinimalTemplateVersion = "1"
 )
 
 // ProjectMetadata is persisted in MetadataFile. SchemaVersion is bumped only
@@ -134,7 +138,8 @@ func writeProjectMetadata(dir string, meta ProjectMetadata) error {
 	return atomicWrite(filepath.Join(dir, MetadataFile), b, 0o644)
 }
 
-// Generate writes the project skeleton rooted at dir for the given module path.
+// Generate writes the full-featured project skeleton rooted at dir for the
+// given module path.
 func Generate(dir, module, appName string) error {
 	return generateWithHooks(dir, module, appName, generateHooks{
 		render:        render,
@@ -142,15 +147,44 @@ func Generate(dir, module, appName string) error {
 	})
 }
 
+// GenerateMinimal writes the lightweight minimal API skeleton rooted at dir
+// (config + logger + gin via the minimal package; no Redis/JWT/i18n/cloud SDK).
+func GenerateMinimal(dir, module, appName string) error {
+	return generateWithTemplate(MinimalTemplateName, dir, module, appName, generateHooks{
+		writeMetadata: writeProjectMetadata,
+	})
+}
+
 func generateWithHooks(dir, module, appName string, hooks generateHooks) error {
+	return generateWithTemplate(TemplateName, dir, module, appName, hooks)
+}
+
+func generateWithTemplate(templateName, dir, module, appName string, hooks generateHooks) error {
 	if module == "" {
 		return fmt.Errorf("scaffold: module path is empty")
 	}
 	if appName == "" {
 		appName = DirName(module)
 	}
+	templateFS := templatesFS
+	templateRoot := "templates"
+	templateVersion := TemplateVersion
+	dirs := emptyDirs
+	switch templateName {
+	case TemplateName, "":
+		templateName = TemplateName
+	case MinimalTemplateName:
+		templateFS = templatesMinimalFS
+		templateRoot = "templates_minimal"
+		templateVersion = MinimalTemplateVersion
+		dirs = nil
+	default:
+		return fmt.Errorf("scaffold: unknown template %q", templateName)
+	}
 	if hooks.render == nil {
-		hooks.render = render
+		hooks.render = func(src, dst string, data any) error {
+			return renderFS(templateFS, src, dst, data)
+		}
 	}
 	if hooks.writeMetadata == nil {
 		hooks.writeMetadata = writeProjectMetadata
@@ -204,22 +238,22 @@ func generateWithHooks(dir, module, appName string, hooks generateHooks) error {
 	if err := os.Chmod(tmpDir, 0o755); err != nil {
 		return err
 	}
-	for _, d := range emptyDirs {
+	for _, d := range dirs {
 		if err := os.MkdirAll(filepath.Join(tmpDir, filepath.FromSlash(d)), 0o755); err != nil {
 			return err
 		}
 	}
-	if err := fs.WalkDir(templatesFS, "templates", func(p string, d fs.DirEntry, err error) error {
+	if err := fs.WalkDir(templateFS, templateRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p == "templates/make" {
+			if p == templateRoot+"/make" {
 				return fs.SkipDir // make templates are consumed by Make, not Generate
 			}
 			return nil
 		}
-		rel := strings.TrimPrefix(p, "templates/")
+		rel := strings.TrimPrefix(p, templateRoot+"/")
 		if !strings.HasSuffix(rel, ".tmpl") {
 			return fmt.Errorf("scaffold: template %q missing .tmpl suffix", rel)
 		}
@@ -234,8 +268,8 @@ func generateWithHooks(dir, module, appName string, hooks generateHooks) error {
 	meta := ProjectMetadata{
 		SchemaVersion:    1,
 		FrameworkVersion: frameworkVersion,
-		Template:         TemplateName,
-		TemplateVersion:  TemplateVersion,
+		Template:         templateName,
+		TemplateVersion:  templateVersion,
 		Module:           module,
 		AppName:          appName,
 	}
@@ -261,7 +295,11 @@ func generateWithHooks(dir, module, appName string, hooks generateHooks) error {
 // writes the result once — so a failed render/format never leaves a truncated
 // or partial file at dst.
 func renderBytes(src, dst string, data any) ([]byte, error) {
-	b, err := templatesFS.ReadFile(src)
+	return renderBytesFS(templatesFS, src, dst, data)
+}
+
+func renderBytesFS(templateFS fs.FS, src, dst string, data any) ([]byte, error) {
+	b, err := fs.ReadFile(templateFS, src)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +321,11 @@ func renderBytes(src, dst string, data any) ([]byte, error) {
 }
 
 func render(src, dst string, data any) error {
-	out, err := renderBytes(src, dst, data)
+	return renderFS(templatesFS, src, dst, data)
+}
+
+func renderFS(templateFS fs.FS, src, dst string, data any) error {
+	out, err := renderBytesFS(templateFS, src, dst, data)
 	if err != nil {
 		return err
 	}

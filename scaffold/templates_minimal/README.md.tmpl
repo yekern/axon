@@ -1,0 +1,28 @@
+# {{.AppName}}
+
+基于 [Axon](https://github.com/yekern/axon) `minimal` 运行时生成的最小 API 项目。只依赖配置、日志与 Gin,不引入 Redis、JWT、i18n、数据库驱动、Queue/Mail/SMS 或云 SDK。
+
+## 快速开始
+
+```bash
+{{if .FrameworkReplace}}# 本机开发模式:go.mod 已写入 replace 指向本地 Axon 源码:
+#   {{.FrameworkReplace}}
+# 迁移到其它机器或发布构建时请移除 replace 并改用已发布版本。
+{{else}}# 使用已发布的框架版本 {{.FrameworkVersion}};需要可连接 Go module proxy。
+{{end}}go mod tidy
+go test ./...
+go run .
+```
+
+默认监听 `:8080`:
+
+```bash
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/api/ping
+```
+
+## 结构
+
+- `main.go`:通过 `minimal.Run(minimal.Options{...})` 启动 HTTP 服务并注册路由。
+- `config.toml`:最小 `[app]`/`[server]`/`[log]` 配置;`AXON_*` 环境变量可覆盖。
+- 需要完整能力(数据库、队列、缓存、JWT、i18n、通知等)时,可改用 `axon new <module>` 默认模板或参考 Axon 文档。
