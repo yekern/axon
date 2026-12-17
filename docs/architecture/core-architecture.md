@@ -224,7 +224,7 @@ func (r *Router) mountContext() gin.HandlerFunc {
 | `BindAndValidate` | `router/context_validate.go` | T24 | validate |
 | `Session` | `router/context_session.go` | T25 | session |
 | `Render` | `router/context_view.go` | T33 | view（读 KV `view`） |
-| `Can` | `router/context_auth.go` | T36 | auth（读 KV `authorizer` + `support.Identity`） |
+| `Can` | `router/context_auth.go` | T36 | auth（读 KV `support.AuthorizerKey` + `support.Identity`） |
 
 每个方法从 KV 取单例（如 `c.Session()` = `c.MustGet(support.SessionKey).(*session.Manager).From(c)`），`router` 单向 import 对应叶子包（http/i18n/validate/session 均不 import router，无环）。各任务的「文件」清单**必须包含对应的 `router/context_*.go`**，验收覆盖集成方法。
 

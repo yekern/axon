@@ -292,11 +292,11 @@
 
 ### T36 授权策略 Policy
 
-- **行为**：`Policy` 接口 + `RegisterPolicy` + `auth.Can`/`c.Can`（先 Policy 资源级、无 Policy 回退 RBAC 权限码）+ `router/context_auth.go`。
-- **文件**：`auth/policy.go`、`router/context_auth.go`
+- **行为**：`Policy` 接口（`Authorize(id, action, resource)`）+ `RegisterPolicy(resource, policy)`（按资源类型名小写归一注册/替换/nil 注销，读写锁保护）+ `auth.Can(id, authorizer, action, resource)`（nil identity 直接拒绝；按资源 Go 类型名（指针解引用）查找 Policy 优先判资源级；无 Policy 回退 `authorizer.Check(id, []string{action})`）+ `Context.Can(action, resource)`（读 KV `support.Identity` 与 bootstrap 注入的 `authorizer`，未登录/缺 authorizer 返回 false）。
+- **文件**：`auth/{policy.go,policy_test.go}`、`router/{context_auth.go,context_auth_test.go}`、`bootstrap/bootstrap.go`（services 注入 `authorizer`）
 - **依赖**：T5（auth/Authorizer）
 - **验收线**：`go test ./auth -run 'TestPolicy|TestCan|TestFallbackRBAC'` 与 `go test ./router -run 'TestContextCan'` 全绿；有 Policy 的资源级判定命中、无 Policy 回退权限码、未登录返回 false
-- **状态**：未开始
+- **状态**：已实现
 
 ### T37 分布式锁
 
