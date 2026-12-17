@@ -1,0 +1,39 @@
+package console
+
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/yekern/axon"
+)
+
+// HelloCommand 是starter业务命令:演示 CommandProvider 的惰性 boot,
+// 运行 `go run . hello [name]` 即可访问 app 单例。
+type HelloCommand struct{}
+
+// NewHello 构造 hello 命令。
+func NewHello() *HelloCommand {
+	return &HelloCommand{}
+}
+
+// Register 把 hello 命令挂到根命令树。
+func (c *HelloCommand) Register(root *cobra.Command, boot func() (*axon.Application, error)) error {
+	cmd := &cobra.Command{
+		Use:   "hello [name]",
+		Short: "示例业务命令(惰性 boot,可访问 app 单例)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := boot()
+			if err != nil {
+				return err
+			}
+			name := "axon"
+			if len(args) == 1 && args[0] != "" {
+				name = args[0]
+			}
+			cmd.Printf("hello, %s (app=%s env=%s)\n", name, app.Name(), app.Env())
+			return nil
+		},
+	}
+	root.AddCommand(cmd)
+	return nil
+}

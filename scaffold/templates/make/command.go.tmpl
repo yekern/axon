@@ -1,0 +1,33 @@
+package console
+
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/yekern/axon"
+)
+
+// {{.TypeName}}Command 是 {{.TypeName}} 业务命令。
+type {{.TypeName}}Command struct{}
+
+// New{{.TypeName}} 构造 {{.TypeName}} 命令。
+func New{{.TypeName}}() *{{.TypeName}}Command {
+	return &{{.TypeName}}Command{}
+}
+
+// Register 把 {{.FileName}} 命令挂到根命令树;把它加入 app.Commands 切片即可生效。
+func (c *{{.TypeName}}Command) Register(root *cobra.Command, boot func() (*axon.Application, error)) error {
+	cmd := &cobra.Command{
+		Use:   "{{.FileName}}",
+		Short: "{{.TypeName}} business command",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := boot()
+			if err != nil {
+				return err
+			}
+			cmd.Printf("{{.FileName}} (app=%s env=%s)\n", app.Name(), app.Env())
+			return nil
+		},
+	}
+	root.AddCommand(cmd)
+	return nil
+}

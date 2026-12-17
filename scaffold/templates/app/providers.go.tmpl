@@ -1,6 +1,7 @@
 package app
 
 import (
+	appconsole "{{.Module}}/app/console"
 	approutes "{{.Module}}/app/routes"
 	_ "{{.Module}}/database/factories"
 	_ "{{.Module}}/database/seeders"
@@ -14,8 +15,12 @@ var Providers = []axon.Provider{
 	routes,
 }
 
-// Commands lists the business CLI commands (core-architecture §6).
-var Commands = []axon.CommandProvider{}
+// Commands lists the business CLI commands (core-architecture §6). Each
+// provider is registered on the root command; a command that calls boot() is
+// automatically torn down after it returns.
+var Commands = []axon.CommandProvider{
+	appconsole.NewHello(),
+}
 
 // routes mounts business middleware and routes.
 func routes(app *axon.Application) error {

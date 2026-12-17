@@ -9,7 +9,7 @@ import (
 func newMakeCmd() *cobra.Command {
 	make := &cobra.Command{
 		Use:   "make",
-		Short: "generate a file in the current project (model/handler/service/provider/migration/middleware/factory/seeder)",
+		Short: "generate a file in the current project (model/handler/service/provider/command/migration/middleware/factory/seeder)",
 	}
 
 	var fields string

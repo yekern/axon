@@ -89,7 +89,7 @@ var kinds = map[string]kindSpec{
 
 // Kinds lists the supported make kinds.
 func Kinds() []string {
-	return []string{"model", "handler", "service", "provider", "migration", "middleware", "factory", "seeder"}
+	return []string{"model", "handler", "service", "provider", "command", "migration", "middleware", "factory", "seeder"}
 }
 
 // DetectProject verifies dir is a generated project (has a go.mod) and returns

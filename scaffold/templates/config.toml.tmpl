@@ -23,6 +23,13 @@ addr = "127.0.0.1:6379"
 [cache]
 driver = "memory"      # memory | redis | ristretto
 
+[cookie]
+path = "/"
+http_only = true
+secure = false         # 生产 HTTPS 设 true
+same_site = "lax"      # lax | strict | none
+max_age = 0            # 秒;0 表示会话 cookie
+
 [jwt]
 default = "default"
 
