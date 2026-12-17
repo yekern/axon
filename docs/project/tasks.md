@@ -130,7 +130,7 @@
 
 ### T9 脚手架生成器（new）
 
-- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,routes,middleware}`、`internal/`、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；`new` 无参列模板。
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）、`internal/`（models/services/handlers，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` 渲染首页，路由 `/`(web) + `/api/ping`/`/api/echo`；`new` 无参列模板。
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
 - **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
@@ -138,7 +138,7 @@
 
 ### T9b make 命令（文件生成）
 
-- **行为**：`axon make model/handler/service/provider/migration/middleware/factory/seeder` 八类，项目目录内按模板生成单文件；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
+- **行为**：`axon make model/handler/service/provider/migration/middleware/factory/seeder` 八类，项目目录内按模板生成单文件（`make provider` 生成 `app/provider_<name>.go` 的 `package app` 骨架）；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
 - **文件**：`scaffold/templates/make/`、`cmd/make.go`
 - **依赖**：T9
 - **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
