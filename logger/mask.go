@@ -1,12 +1,6 @@
 package logger
 
-import (
-	"regexp"
-	"strings"
-
-	"github.com/gin-gonic/gin"
-	"go.uber.org/zap/zapcore"
-)
+import "regexp"
 
 var (
 	// sensitiveKey matches a sensitive column/key name, optionally table-qualified
@@ -59,25 +53,4 @@ func maskPhones(s string) string {
 		i = j
 	}
 	return string(b)
-}
-
-// ginWriter routes gin's built-in output into the global logger.
-type ginWriter struct{ lvl zapcore.Level }
-
-func (w ginWriter) Write(p []byte) (int, error) {
-	msg := strings.TrimSpace(string(p))
-	s := loadState()
-	if msg == "" || s.global == nil {
-		return len(p), nil
-	}
-	s.global.Log(w.lvl, msg)
-	return len(p), nil
-}
-
-// RedirectGin routes gin.DefaultWriter/DefaultErrorWriter into the global zap
-// logger so gin's route debug and panic output share the same sink. Default
-// writer goes to Warn (visible in production), error writer to Error.
-func RedirectGin() {
-	gin.DefaultWriter = ginWriter{lvl: zapcore.WarnLevel}
-	gin.DefaultErrorWriter = ginWriter{lvl: zapcore.ErrorLevel}
 }

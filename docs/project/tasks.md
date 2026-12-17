@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T90 已完成;T91-T95 后续治理规划待按优先级实施。
+> 当前进度:T44-T91 已完成;T92-T95 后续治理规划待按优先级实施。
 
 ### 任务分类总览
 
@@ -1101,7 +1101,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**:`logger/{logger.go,gin.go,ginadapter/*,logger_test.go}`、`middleware/{accesslog.go,recovery.go,accesslog_test.go}`、`router/`、`bootstrap/bootstrap.go`、`docs/manual/logger.md`、`docs/architecture/logger.md`
 - **依赖**:T73、T87
 - **验收线**:`go test ./logger ./database ./router ./bootstrap -count=1` 全绿;`go list -deps ./database` 不再出现 `github.com/gin-gonic/gin`;现有 gin 访问/错误日志行为与格式不回归。
-- **回归测试**:logger 核心无 gin 编译、gin 适配器独立安装、database 依赖图断言、bootstrap/router 日志输出回归、兼容 shim 边界;**状态**:未开始
+- **回归测试**:logger 核心无 gin 编译、gin 适配器独立安装、database 依赖图断言、bootstrap/router 日志输出回归、兼容 shim 边界;**状态**:已实现
 
 ### T92 logger/tracing per-Application 与并发运行契约（P2/P3）
 

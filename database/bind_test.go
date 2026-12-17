@@ -193,7 +193,9 @@ func TestDatabasePackageHasNoGinOrHTTPDependency(t *testing.T) {
 		t.Fatalf("go list deps: %v\n%s", err, out)
 	}
 	deps := "\n" + string(out) + "\n"
-	if strings.Contains(deps, "\n"+"github.com/yekern/axon/http"+"\n") {
-		t.Fatalf("database dependency graph includes axon/http")
+	for _, forbidden := range []string{"github.com/yekern/axon/http", "github.com/gin-gonic/gin"} {
+		if strings.Contains(deps, "\n"+forbidden+"\n") {
+			t.Fatalf("database dependency graph includes %s", forbidden)
+		}
 	}
 }

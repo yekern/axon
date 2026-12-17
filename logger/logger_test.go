@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon/config"
@@ -144,24 +144,13 @@ func TestGormAdapter(t *testing.T) {
 	}
 }
 
-func TestGinAdapter(t *testing.T) {
-	cfg := testFileConfig(t)
-	if err := Init(cfg); err != nil {
-		t.Fatalf("Init: %v", err)
+func TestLoggerCoreDependencyGraphExcludesGin(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list deps: %v\n%s", err, out)
 	}
-	defer Sync()
-
-	RedirectGin()
-	if _, err := gin.DefaultWriter.Write([]byte("gin debug line\n")); err != nil {
-		t.Fatalf("write default writer: %v", err)
-	}
-	if _, err := gin.DefaultErrorWriter.Write([]byte("gin error line\n")); err != nil {
-		t.Fatalf("write error writer: %v", err)
-	}
-	Sync()
-	got := readLog(t, cfg.File.Path)
-	if !strings.Contains(got, "gin debug line") || !strings.Contains(got, "gin error line") {
-		t.Fatalf("gin output not redirected: %q", got)
+	if strings.Contains(string(out), "github.com/gin-gonic/gin") {
+		t.Fatalf("logger core dependency graph must not include gin:\n%s", out)
 	}
 }
 

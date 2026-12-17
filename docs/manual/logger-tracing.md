@@ -27,6 +27,7 @@ compress = false
 - **不要显式写 `format`/`output`** 如果要保留环境 preset 自动切换;显式设置会被视为强制覆盖。
 - 日志统一出口:业务 `logger.Info/Warn/Error`、`app.Logger()`、gorm SQL、gin AccessLog 全部经同一 zap core;AccessLog 由固定中间件写入。
 - 敏感脱敏默认开启:SQL 参数过滤(`gorm.ParamsFilter`/Recorder 路径)、SQL 文本带引号列名脱敏、错误文本、query 中 token/password/手机号等 `Mask`。
+- **gin 适配器独立子包(T91)**:核心 `logger` 包只依赖 zap/config/gorm 日志接口,不导入 gin;gin 的 `DefaultWriter`/`DefaultErrorWriter` 重定向由 `github.com/yekern/axon/logger/ginadapter` 提供(`ginadapter.Redirect()`/`Install(logger)`,bootstrap 启动时自动安装)。旧的 `logger.RedirectGin()` 保留为弃用 shim,通过 adapter 注册 hook 委托;未链接 ginadapter 时该 shim 无操作。`go list -deps ./logger` 与 `go list -deps ./database` 均不再包含 `gin-gonic/gin`。
 - 轮转:lumberjack 按大小 + 可选按日(`daily`)切割;`logger.Sync()` 会 flush 并关闭文件,进程退出由 bootstrap 自动调用。
 
 ## 2. 业务打日志

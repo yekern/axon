@@ -33,11 +33,11 @@ func Sync()                                    // 退出前 flush（bootstrap de
 |---|---|
 | 业务代码 | 直接 `log.WithContext(ctx).Info("user created", zap.Int64("uid", id))` |
 | gorm | `gormlogger.Interface` 适配器（`logger/gorm.go`），SQL/慢查询/错误转 zap |
-| gin | 访问日志中间件 + `gin.DefaultWriter`/`DefaultErrorWriter` 重定向到 zap |
+| gin | 访问日志中间件 + `logger/ginadapter` 把 `gin.DefaultWriter`/`DefaultErrorWriter` 重定向到 zap |
 
 **gorm 适配器**：实现 `gormlogger.Interface`，`Trace` 里按耗时决策——超过 `slow_sql` 阈值记 Warn（带 elapsed/rows/sql 字段），普通 SQL 按 `gorm_level` 记 Debug，错误记 Error。SQL 参数脱敏**默认开启**。
 
-**gin 适配器**：`AccessLog()` 中间件记录 method/path/status/latency/req-id/client-ip；同时把 `gin.DefaultWriter`、`gin.DefaultErrorWriter` 重定向到 zap 的 warn/error 级别，让 gin 内部的 panic 恢复、路由调试信息也进统一文件。
+**gin 适配器(T91)**：`AccessLog()` 中间件记录 method/path/status/latency/req-id/client-ip；gin 默认 writer 重定向已移至独立子包 `logger/ginadapter`（`Redirect()`/`Install(l)`，bootstrap 显式安装），把 `gin.DefaultWriter`、`gin.DefaultErrorWriter` 路由到 zap 的 warn/error 级别，让 gin 内部的 panic 恢复、路由调试信息也进统一文件。核心 `logger` 包不再 import gin；旧的 `logger.RedirectGin()` 保留为弃用 shim，通过 ginadapter init 注册的 hook 委托（未链接 adapter 时为空操作）。
 
 **敏感信息脱敏（默认开启）**：
 
@@ -114,3 +114,4 @@ compress = true
 
 - T2 配置 + 日志初始化（viper 加载、强类型 Config、日志桥）
 - T12 统一日志：`logger` 包 + 旋转 writer（按日+按大小）+ gorm/gin 适配器，验收 `go test ./logger -run 'TestRotate|TestGormAdapter|TestGinAdapter'`
+- T91 logger/gin 适配拆包与依赖图净化：gin writer 重定向移至 `logger/ginadapter`，bootstrap 显式安装，保留 `logger.RedirectGin` 弃用 shim；核心 logger/database 依赖图去除 gin 并增加依赖图回归测试。

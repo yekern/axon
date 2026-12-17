@@ -35,6 +35,7 @@ import (
 	"github.com/yekern/axon/httpclient"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/logger/ginadapter"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/notification"
@@ -355,7 +356,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		return nil, err
 	}
 	loggerInited = true
-	logger.RedirectGin() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
+	ginadapter.Redirect() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
 	ginRedirected = true
 	app.SetLogger(logger.L())
 	if opts.Logger != nil {
