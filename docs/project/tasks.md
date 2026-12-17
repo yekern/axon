@@ -54,7 +54,7 @@
 
 ### T3 gorm / redis / gocache Provider
 
-- **行为**：`database` Provider 按 driver 拼 DSN 建 gorm 单例（连接池、zap 桥、迁移骨架）；`redis` Provider 建 go-redis 单例；`cache` Provider 支持 memory/redis/ristretto/database（database 用 GORM 表 `cache_entries`、gob 值、TTL、原子锁、开发自动建表/生产 `axon migrate` 建表）；三个能力暴露构造函数，assemble 预热关键单例；连不上在装配时返回错误（不半启动）。
+- **行为**：`database` Provider 按 driver 拼 DSN 建 gorm 单例（连接池、zap 桥、goose 迁移引擎）；`redis` Provider 建 go-redis 单例；`cache` Provider 支持 memory/redis/ristretto/database（database 用 GORM 表 `cache_entries`、gob 值、TTL、原子锁、开发自动建表/生产 `axon migrate` 建表）；三个能力暴露构造函数，assemble 预热关键单例；连不上在装配时返回错误（不半启动）。
 - **文件**：`database/{gorm.go,migrate.go}`、`cache/cache.go`、`redis/redis.go`
 - **依赖**：T1、T2、T12
 - **验收线**：`go test ./database -run 'TestNewGorm|TestMigrate|TestDSNBuild'` 与 `go test ./cache -run 'TestMemory|TestRedis'` 全绿；`database.NewGorm` 传错 DSN 立即返回错误（连接池报错不 panic）
@@ -122,7 +122,7 @@
 
 ### T8 cobra 命令树 + bootstrap.Run + assemble + 优雅关闭 + 启动校验 + 健康检查
 
-- **行为**：`bootstrap.Run` 8 步生命周期（含 `app.timezone`/`trusted_proxies` 设置）；`bootstrap/bootstrap.go` 的 assemble 按序构造阶段 0–2 的内置单例（config/logger/database/redis/cache/jwt/authorizer；crypt 由 T16 追加）；`OnClose(fn)`/`RegisterProbe(name,fn)` 通用挂接；优雅关闭（SIGINT/SIGTERM → Shutdown → 逆序 Close hook → `logger.Sync()`）；启动期安全校验（production 拒 AutoMigrate/log 驱动、CORS `*`+credential 冲突、缺 `app.key` 失败等）；cobra 根命令 + `serve/migrate/routes:list/key:generate`（`CommandProvider` 接口定义）；`/healthz` + `/readyz`（DB/Redis 探针）。
+- **行为**：`bootstrap.Run` 8 步生命周期（含 `app.timezone`/`trusted_proxies` 设置）；`bootstrap/bootstrap.go` 的 assemble 按序构造阶段 0–2 的内置单例（config/logger/database/redis/cache/jwt/authorizer；crypt 由 T16 追加）；`OnClose(fn)`/`RegisterProbe(name,fn)` 通用挂接；优雅关闭（SIGINT/SIGTERM → Shutdown → 逆序 Close hook → `logger.Sync()`）；启动期安全校验（production 拒 AutoMigrate/log 驱动、CORS `*`+credential 冲突、缺 `app.key` 失败等）；cobra 根命令 + `serve/migrate/migrate:status/migrate:fresh/migrate:rollback/routes:list/key:generate`（`CommandProvider` 接口定义；migrate 基于 goose 单文件 Up/Down、status/fresh/rollback/迁移锁/生产 `--force`）；`/healthz` + `/readyz`（DB/Redis 探针）。
 - **文件**：`bootstrap/bootstrap.go`、`cmd/{root.go,serve.go,migrate.go,routes.go,keygen.go}`
 - **依赖**：T1–T7
 - **验收线**：`go run ./cmd serve` 启动并监听、`routes:list` 打印含权限码路由表、`key:generate` 输出 `app.key` 与 `jwt.secret` 两个密钥、配置缺 DB 时 `serve` 立即报错退出、`Ctrl+C` 按序收尾（在途请求处理完、日志 flush、无 panic）、`GET /healthz` 200、DB 断连时 `GET /readyz` 503
@@ -340,7 +340,7 @@
 
 ### T32 testutil 测试辅助
 
-- **行为**：`testutil.NewApp(t, opts...) *App`（`App` 类型 + Go 不允许同名构造函数；轻量 router + 全局 `WithAuth` 身份注入中间件（`.Perm()`-only 路由也可见）+ 默认 auth/permission stub + `WithConfig`（base URL、config KV、`Server.MaxBodyBytes` 生效 BodyLimit）/`WithMiddleware`/`WithAuthFactory` 注入）+ `App.GET/POST/PUT/DELETE` + `Request.WithAuth/WithHeader/WithJSON/Do`（身份经 request context 注入，绕过 JWT；WithJSON 设置/保留 Content-Type）+ `Response.AssertStatus/AssertCode/JSON`（统一信封 code 字段必需，含 0）+ `TestDB(t, opts...)`（每测试唯一 sqlite shared-cache 内存库 + 单连接池防 SQLITE_LOCKED、`WithModels` AutoMigrate、`WithMigrations` 版本迁移（空目录报错）、`WithConnection` 显式覆盖、Cleanup 关闭连接）。底层 httptest；非运行时 Provider。
+- **行为**：`testutil.NewApp(t, opts...) *App`（`App` 类型 + Go 不允许同名构造函数；轻量 router + 全局 `WithAuth` 身份注入中间件（`.Perm()`-only 路由也可见）+ 默认 auth/permission stub + `WithConfig`（base URL、config KV、`Server.MaxBodyBytes` 生效 BodyLimit）/`WithMiddleware`/`WithAuthFactory` 注入）+ `App.GET/POST/PUT/DELETE` + `Request.WithAuth/WithHeader/WithJSON/Do`（身份经 request context 注入，绕过 JWT；WithJSON 设置/保留 Content-Type）+ `Response.AssertStatus/AssertCode/JSON`（统一信封 code 字段必需，含 0）+ `TestDB(t, opts...)`（每测试唯一 sqlite shared-cache 内存库 + 单连接池防 SQLITE_LOCKED、`WithModels` AutoMigrate、`WithMigrations` 版本迁移（goose 单文件 SQL，空目录跳过）、`WithConnection` 显式覆盖、Cleanup 关闭连接）。底层 httptest；非运行时 Provider。
 - **文件**：`testutil/{app.go,request.go,response.go,db.go,testutil_test.go}`、`docs/architecture/testing.md`（构造函数名同步）
 - **依赖**：T4、T6、T3（router/响应/database）
 - **验收线**：`go test ./testutil -run 'TestApp|TestRequest|TestWithAuth|TestAssert|TestDB'` 全绿；`WithAuth` 注入身份后 `.Auth()` 路由通过、`AssertCode` 断言业务错误码

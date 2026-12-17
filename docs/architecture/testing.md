@@ -58,7 +58,7 @@ func (r *Response) JSON(v any)                        // 反序列化 body
 // testutil/db.go
 func TestDB(t *testing.T, opts ...DBOption) *gorm.DB // sqlite 内存库 + 可选迁移；测试结束自动清理
 func WithModels(models ...any) DBOption               // database.AutoMigrate
-func WithMigrations(dir string) DBOption              // database.RunMigrations（空目录报错）
+func WithMigrations(dir string) DBOption              // database.RunMigrations（goose 单文件 SQL，空目录跳过）
 func WithConnection(conn config.DatabaseConnection) DBOption // 覆盖连接（需显式 Driver）
 ```
 
