@@ -1,0 +1,73 @@
+# Axon 使用手册
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`app.go`、`bootstrap/`、各能力包
+> 契约:[framework-overview.md](../architecture/framework-overview.md)、`docs/architecture/*.md`
+> 取代:无|被取代:无
+
+本目录按**能力/功能**拆分使用说明(索引 1 篇 + 能力文档 27 篇,共 28 篇),每篇包含配置键、接入方式、使用步骤、示例代码、生成项目对应文件和注意事项。设计契约、边界与决策仍以 `docs/architecture/` 为准。
+
+## 文档索引
+
+| 能力 | 使用文档 | 架构契约 |
+|---|---|---|
+| 组合根、启动、配置 | [bootstrap-config.md](bootstrap-config.md) | [core-architecture.md](../architecture/core-architecture.md) |
+| HTTP/路由/响应/中间件 | [http.md](http.md) | [core-architecture.md](../architecture/core-architecture.md)、[middleware.md](../architecture/middleware.md) |
+| 鉴权与权限(JWT/RBAC/Policy) | [auth.md](auth.md) | [auth.md](../architecture/auth.md) |
+| 会话(session) | [session.md](session.md) | [session.md](../architecture/session.md) |
+| CSRF | [csrf.md](csrf.md) | [session.md](../architecture/session.md) |
+| Cookie(业务 cookie) | [cookie.md](cookie.md) | [cookie.md](../architecture/cookie.md) |
+| 缓存、Redis、分布式锁 | [cache-redis-lock.md](cache-redis-lock.md) | [cache.md](../architecture/cache.md)、[lock.md](../architecture/lock.md) |
+| 消息队列(queue/job) | [queue.md](queue.md) | [queue.md](../architecture/queue.md) |
+| 事件(event/listener) | [event.md](event.md) | [event.md](../architecture/event.md) |
+| 异步 worker | [worker.md](worker.md) | [scaffold.md](../architecture/scaffold.md) |
+| 通知(多通道) | [notification.md](notification.md) | [notification.md](../architecture/notification.md) |
+| 邮件(mail) | [mail.md](mail.md) | [mail.md](../architecture/mail.md) |
+| 短信(sms) | [sms.md](sms.md) | [sms.md](../architecture/sms.md) |
+| 数据库/模型/Repository/迁移 | [database.md](database.md) | [database.md](../architecture/database.md) |
+| 工厂与数据填充 | [factory-seed.md](factory-seed.md) | [factory.md](../architecture/factory.md) |
+| 文件存储(storage) | [storage.md](storage.md) | [storage.md](../architecture/storage.md) |
+| HTTP 客户端(httpclient) | [httpclient.md](httpclient.md) | [httpclient.md](../architecture/httpclient.md) |
+| 验证码(captcha) | [captcha.md](captcha.md) | [captcha.md](../architecture/captcha.md) |
+| WebSocket | [websocket.md](websocket.md) | [websocket.md](../architecture/websocket.md) |
+| 定时任务(cron) | [cron.md](cron.md) | [cron.md](../architecture/cron.md) |
+| 加解密(crypt) | [crypt.md](crypt.md) | [crypt.md](../architecture/crypt.md) |
+| 表单验证(validate) | [validate.md](validate.md) | [validate.md](../architecture/validate.md) |
+| 本地化(i18n) | [i18n.md](i18n.md) | [i18n.md](../architecture/i18n.md) |
+| 视图与 Vite(view/vite) | [view-vite.md](view-vite.md) | [view.md](../architecture/view.md)、[vite.md](../architecture/vite.md) |
+| 日志与追踪(logger/tracing) | [logger-tracing.md](logger-tracing.md) | [logger.md](../architecture/logger.md)、[tracing.md](../architecture/tracing.md) |
+| 测试(testutil) | [testing.md](testing.md) | [testing.md](../architecture/testing.md) |
+| CLI、console、make 与模板 | [cli-scaffold.md](cli-scaffold.md) | [core-architecture.md](../architecture/core-architecture.md)、[scaffold.md](../architecture/scaffold.md) |
+
+## 共同基础
+
+### 两个入口
+
+- **进程级**:`*axon.Application`(组合根),通过 `app.DB()`、`app.Cache()`、`app.JWT()`、`app.Notifier()`、`app.Queue()`、`app.EventDispatcher()`、`app.Cron()`、`app.Cipher()`、`app.Mailer()`、`app.SMS()`、`app.Filesystem()`、`app.HTTPClient()`、`app.Captcha()`、`app.WebSocket()`、`app.Config()`、`app.Logger()`、`app.I18n()`、`app.Validator()`、`app.Cookie()`、`app.Session()` 访问能力单例。
+- **请求级**:`*router.Context`(`c`)内嵌 `*gin.Context`,提供 `c.Success/Fail/FailWithData/Paginate`、`c.Identity()`、`c.Can(action, resource)`、`c.Session()`、`c.Cookies()`、`c.T/Lang/SetLang()`、`c.BindAndValidate()`、`c.Render()`、`c.RequestID()`、`c.URL()` 等。
+
+### 生成项目如何运行
+
+```bash
+cd <project>
+go mod tidy
+go run . migrate            # 执行 migrations/
+go run . serve              # HTTP + 静态资源 + cron
+go run . routes:list
+go run . hello World
+go run . worker             # 异步消费者:事件桥/通知/注册 job
+```
+
+### 配置总则
+
+- 加载顺序(低→高):代码默认值(`config/defaults.go`)→ `config.toml` → `AXON_*` 环境变量(`.` 替换为 `_`,如 `AXON_QUEUE_DRIVER`)。
+- 密钥类配置推荐放 `.env`(已 gitignore),模板用 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用。
+- `app.env` 为 `local | dev | production`;production 自动启用 JSON→文件日志 preset、禁用 AutoMigrate、拒绝 sms/mail `log` 驱动、对单实例 cache 告警/限制 cron 锁。
+- 完整配置键见 [framework-overview.md](../architecture/framework-overview.md) §6;各能力文档给出常用键。
+
+### 生成项目示例文件对照
+
+- Web/视图/i18n/session/cookie/CSRF:`views/home.html`、`views/prefs.html`、`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/requests/echo.go`、`app/routes/*.go`
+- 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
+- 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation}.go`(随 `go build ./...` 编译,不注册路由)
+- CLI:`app/console/{hello,worker}.go`;业务 Provider 接线:`app/providers.go`

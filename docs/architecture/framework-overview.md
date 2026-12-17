@@ -79,6 +79,7 @@
 | 通知（多通道） | [notification.md](notification.md) | Q-33 |
 | 追踪（OTel） | [tracing.md](tracing.md) | Q-34 |
 | 业务 Cookie（签名/加密） | [cookie.md](cookie.md) | Q-35 |
+| 能力使用手册(配置/用法/示例) | [manual/README.md](../manual/README.md) | 按能力拆分多篇文档,覆盖全部能力 |
 | 日志（gorm/gin 适配 + 轮转） | [logger.md](logger.md) | Q-8 |
 | 文件存储（6 驱动） | [storage.md](storage.md) | Q-7 |
 | 消息队列（4 驱动） | [queue.md](queue.md) | Q-9 |
@@ -592,6 +593,7 @@ trust_proxy = true
 | Q-37 | 模板可用性 | 生成完整注释 `config.toml` 与项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单与 request DTO；`make middleware` 改为 `app/middleware_<name>.go` | [scaffold.md](scaffold.md) |
 | Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；注册表 + `init` 自动接线与显式切片约定并存 | [scaffold.md](scaffold.md) |
 | Q-39 | 异步 worker | 生成 `worker` 命令并发消费 event bridge / notifications / job topics，支持信号优雅退出 | [scaffold.md](scaffold.md) |
+| Q-40 | 能力手册与示例 | 新增按能力拆分的配置/用法/示例手册(`docs/manual/<capability>.md`);生成项目提供可编译的 `examples/` 示例包与 notification starter | [manual/README.md](../manual/README.md) |
 
 ## 8. 目录结构
 

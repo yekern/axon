@@ -39,7 +39,7 @@
 │   ├── events/         # 事件结构 + 注册表（starter UserRegistered + make event）
 │   ├── listeners/      # 事件监听器 + 注册表（starter UserRegistered 监听）
 │   ├── jobs/           # 队列 job + 注册表（starter demo job + make job）
-│   ├── notifications/  # 多通道通知（make notification 生成）
+│   ├── notifications/  # 多通道通知（starter Welcome + make notification）
 │   ├── policies/       # auth.Policy（placeholder + make policy init 注册）
 │   └── tasks/          # cron 任务注册表（make task 生成）
 ├── database/
@@ -48,7 +48,8 @@
 ├── locales/            # zh.toml / en.toml
 ├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /）
 ├── views/              # html/template 模板（home.html / prefs.html）
-└── migrations/         # 版本化迁移（goose Up/Down 单文件）
+├── migrations/         # 版本化迁移（goose Up/Down 单文件）
+└── examples/           # 能力示例包（auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation；随 go build 编译）
 ```
 
 > `public/` 提交进 git（静态资源、验证文件），`storage/` 是运行时数据（git 忽略）——两者生命周期不同，故不合并。
@@ -63,6 +64,7 @@
 - **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`app/providers.go` 的 `events` Provider 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
 - **Policy**：`internal/policies` 被 `app/providers.go` blank import；`make policy` 生成文件在 `init` 调用 `auth.RegisterPolicy` 自动生效。
 - **定时任务**：`internal/tasks` 注册表由 `app/providers.go` 的 `tasks` Provider 在 bootstrap 时 `Apply(app.Cron())`；`serve` 启动调度器，`make task` 生成文件通过 `init` 自动注册。
+- **能力示例包**：`examples/*.go` 按能力提供可编译的函数级示例(auth JWT/Policy、cache+lock、crypt+GORM Encrypted、notification、queue/event、cron、storage/httpclient、captcha/websocket、validation)；不注册路由、不影响启动,随 `go build ./...` 编译校验,并与 `internal/notifications/welcome.go` starter 配套；完整配置/用法见仓库 `docs/manual/README.md`(按能力拆分多篇文档;生成项目 README 列出对应文件)。
 
 **异步 worker（queue / event bridge / notification）**：
 
@@ -115,12 +117,14 @@
 | Q-37 | 模板可用性 | 生成完整注释 `config.toml` + 项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单、request DTO；`make middleware` 改生成 `app/middleware_<name>.go` 可直接追加到 `Middleware()` |
 | Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；事件的构造器/监听器、job、policy、task 通过预置注册表 + `init` 自动接线，Factory/Seeder 保持同模式 |
 | Q-39 | 异步 worker | 生成 `worker` 命令消费 event bridge / notifications / 注册 job topics；支持 SIGINT/SIGTERM 优雅退出，starter 带 demo job 与 event/listener 示例 |
+| Q-40 | 能力文档与模板示例 | 新增按能力拆分的 `docs/manual/*.md`(配置/用法/示例代码);生成项目新增可编译的 `examples/` 示例包与 `internal/notifications/welcome.go` starter |
 
 ## 4. 任务
 
 - T9 脚手架生成器：内嵌模板 + `axon new` 命令，冒烟「生成 → 编译 → 启动」；生成 `app/routes` 包、`app/console/{hello,worker}.go`、starter web/api handler、request、event/listener、job、service、view、完整配置与 README
 - T9b make 命令：model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder 十六类生成，验收各生成物可编译、自动注册约定一致
 - T41 异步 worker starter：`worker` 命令并发消费 event bridge / notifications / job topics，信号优雅退出；`make job` 与 starter demo job 可被消费
+- T42 能力使用手册与模板示例：新增按能力拆分的 `docs/manual/*.md` 与索引;生成项目增加 `examples/` 能力示例包与 `internal/notifications/welcome.go`,README 增加示例文件对照表
 
 ## 5. 验收（路由包 + starter 示例 + make + worker）
 
@@ -135,3 +139,5 @@
 | Worker starter | `go run . worker` 启动后 SIGTERM | 日志 `worker started: jobs=[...]`；退出码 0；无 panic |
 | make 全量 | 生成 `event/listener/notification/request/policy/job/task/middleware/handler/service/provider/command/model/migration/factory/seeder` 后 `go mod tidy && go build ./...` | 全部生成物编译通过；`app/middleware_auth.go` 为 `package app`；event/listener/job/policy/task 通过注册表自动接线 |
 | 配置与 README | 检查生成 `config.toml` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]` 等段；README 含 quickstart、make 表与能力示例 |
+| 能力示例包 | 生成项目 `examples/*.go` + `internal/notifications/welcome.go` 后 `go build ./...` | 示例全部编译通过;README 示例对照表列出 auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation;字段与 APP 名正确渲染 |
+| 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 按能力拆分 28 篇;每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |

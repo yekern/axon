@@ -1,0 +1,111 @@
+# 消息队列(queue)与 Job
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`queue/`、`app_queue.go`、`internal/jobs` starter
+> 契约:[queue.md](../architecture/queue.md)、[scaffold.md](../architecture/scaffold.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[queue]
+driver = "redis"               # redis | database | sync | rocketmq | rabbitmq | nsq
+concurrency = 10
+retry_max = 3                  # 超过次数投递 <topic>.dlq
+
+[queue.redis]
+stream = "events"
+group = "app-consumer"
+
+# [queue.database]
+# table = "queue_jobs"
+# poll_interval = "100ms"
+# [queue.rocketmq]
+# endpoint = "127.0.0.1:9876"
+# ... producer_group / consumer_group / access_key / secret_key
+# [queue.rabbitmq]
+# url = "amqp://guest:guest@127.0.0.1:5672/"
+# exchange = "app.exchange"
+# [queue.nsq]
+# nsqd = ["127.0.0.1:4150"]
+# lookupd = ["127.0.0.1:4161"]
+```
+
+- `sync`:进程内直接执行(仅开发/测试,生产启动校验拒绝)。
+- `database`:需要先 `go run . migrate` 建队列表(或生产由迁移管理;启动校验禁止 production AutoMigrate)。
+- 队列消费是独立长进程:生成项目用 `go run . worker` 启动内置消费者,详见 [worker.md](worker.md)。
+
+## 2. 发布消息
+
+```go
+msg := &queue.Message{
+    ID:      "order-1001",
+    Body:    []byte(`{"order_id":1001}`),
+    Headers: map[string]string{"source": "api"},
+}
+err := app.Queue().Publish(ctx, "orders", msg)
+
+// 延迟投递(redis/database/rocketmq/rabbitmq 支持;NSQ/sync 返回 ErrUnsupported)
+err = app.Queue().Publish(ctx, "orders", msg, queue.WithDelay(30*time.Second))
+```
+
+`Message` 字段:`ID`、`Topic`、`Body []byte`、`Headers map[string]string`、`Timestamp`、`Attempts`(框架维护重试计数)。
+
+## 3. 消费消息(业务 worker)
+
+```go
+handler := func(ctx context.Context, msg *queue.Message) error {
+    // 返回 nil = ack;返回 error = 重试,达到 retry_max 后进 <topic>.dlq
+    return processOrder(ctx, msg.Body)
+}
+err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
+    queue.WithConcurrency(10),
+)
+```
+
+- `Consume` 阻塞直到 `ctx` 取消;应在信号优雅退出上下文(生成项目 `worker` 命令已处理)。
+- 每次投递尝试次数:redis 使用 XAUTOCLAIM 回收 pending,rabbitmq 使用 TTL 延迟队列+DLX,NSQ/RocketMQ 使用 broker 重投。
+- 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
+
+## 4. 生成项目的 Job 约定
+
+生成项目把 job 注册在 `internal/jobs`:
+
+```go
+// internal/jobs/registry.go 提供 Register(topic, handler) / Snapshot() / Topics()
+// internal/jobs/demo.go 注册了 demo topic
+func init() {
+    Register("send_mail", NewSendMailJob().Handle)
+}
+
+type SendMailJob struct{}
+func NewSendMailJob() *SendMailJob { return &SendMailJob{} }
+func (j *SendMailJob) Handle(ctx context.Context, msg *queue.Message) error {
+    // TODO 处理 msg.Body / msg.Headers
+    return nil
+}
+```
+
+- 新增 job:`go run /path/to/axon make job SendMail`(生成 `internal/jobs/send_mail.go` 并 init 注册)。
+- 启动 `go run . worker` 会自动消费 `internal/jobs.Snapshot()` 中的每个 topic(组名 `<app>-jobs`)。
+- 业务也可以不用注册表,在自定义命令/Provider 里直接 `app.Queue().Consume(...)`。
+
+## 5. 示例与验证
+
+```bash
+# 1) 启动 worker(需 Redis 可用,默认 queue.driver=redis)
+go run . worker
+# 输出:worker started: jobs=[demo send_mail]
+
+# 2) 在另一个终端发布一条 demo 消息(通过业务代码或 console 命令)
+#    例如临时在路由/命令里调用 app.Queue().Publish(ctx, "demo", &queue.Message{Body: []byte("hi")})
+```
+
+- 生成项目:`internal/jobs/{registry,demo}.go`、`app/console/worker.go`、`examples/queue_event.go`。
+- 框架测试:`go test ./queue` 覆盖驱动重试/死信/延迟/并发/毒消息。
+
+## 6. 注意
+
+- `queue.driver=redis` 的 stream 会持久化在 Redis 中;不同环境建议配置不同 stream 前缀/Redis db。
+- 消费 handler 必须幂等(at-least-once 语义,异常/超时可能重复投递)。
+- DLQ topic 需要另外的消费者/巡检处理,不会自动重试。

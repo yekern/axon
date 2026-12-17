@@ -1,0 +1,156 @@
+# 鉴权与权限(auth)
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`auth/`、`middleware/auth.go`、`router/route.go`、`router/context_auth.go`
+> 契约:[auth.md](../architecture/auth.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[jwt]
+default = "default"
+
+[jwt.guards.default]
+secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"   # HS 签名密钥,32+ 字节
+issuer = "demo"
+# algo = "HS256"             # HS256 | HS384 | HS512(白名单,禁止 none)
+# audience = "demo"
+# ttl = "2h"                 # access token 有效期
+# refresh_ttl = "720h"       # refresh token 有效期
+
+# 多账号体系:每个 guard 独立 secret/issuer/audience/ttl
+# [jwt.guards.admin]
+# secret = "${AXON_JWT_GUARDS_ADMIN_SECRET}"
+# issuer = "admin"
+# ttl = "8h"
+```
+
+- 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret` 作为 default guard 密钥(`key:generate` 输出兼容)。
+- Refresh token 存在共享 cache 中(按 `axon:refresh:<guard>:<user>` 命名空间);多实例需共享 cache。
+
+## 2. 身份与 token 流程
+
+`support.Identity` 是贯穿中间件/路由/策略的身份对象:
+
+```go
+type Identity struct {
+    UserID   string
+    TenantID string
+    Roles    []string
+    Guard    string // 签发/解析 token 的 guard 名,权限缓存按 guard 隔离
+}
+```
+
+```go
+// 签发(登录成功后;通常放在 LoginHandler 或命令行)
+id := &support.Identity{UserID: "u1", TenantID: "t1", Roles: []string{"user"}}
+access, refresh, err := app.JWT().Default().Sign(id)
+
+// 校验(可手动调用)
+parsed, err := app.JWT().Default().Parse(access)
+
+// 轮换/撤销
+newAccess, newRefresh, err := app.JWT().Default().Refresh(refresh)
+_ = app.JWT().Default().Revoke(refresh)   // 撤销单个 refresh token
+_ = app.JWT().Default().RevokeAll("u1")   // 撤销该用户在当前 guard 的全部 refresh token
+
+// 多 guard
+adminMgr := app.JWT().Get("admin")
+```
+
+Token 通过 `Authorization: Bearer <access>` 发送;浏览器 WebSocket 可用 `Sec-WebSocket-Protocol: Bearer, <access>`。
+
+## 3. 路由保护
+
+```go
+// 需要登录;未登录返回 401 信封
+r.GET("/api/me", h.Me).Auth()
+
+// 登录 + 权限码(all-of;权限码内可用 "|" 表示 any-of)
+r.GET("/api/posts", h.List).Auth().Perm("post:read")
+r.POST("/api/posts", h.Create).Auth().Perm("post:write")
+r.GET("/api/any", h.Any).Auth().Perm("post:read|post:write")
+
+// 可选登录:有 token 注入 Identity,无 token 仍然继续
+r.GET("/api/feed", h.Feed).AuthOptional()
+
+// 指定 guard
+r.GET("/admin/users", h.Users).Guard("admin").Auth().Perm("admin:users")
+```
+
+也可手动在中间件链使用:
+
+```go
+r.Use(middleware.AuthRequired(app.JWT(), "default"))
+r.Use(middleware.Require(app.Authorizer(), []string{"post:read"}))
+```
+
+Handler 内:
+
+```go
+id := c.Identity() // *support.Identity;未登录为 nil
+if id == nil { c.Fail(http.ErrUnauthorized); return }
+```
+
+## 4. RBAC 权限解析
+
+默认 bootstrap 创建 `auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute)`——provider 为 nil 时所有权限码检查都拒绝。业务需注入自己的权限来源:
+
+```go
+// 方式一:Options.Authorizer 注入
+opts.Authorizer = auth.NewRBACAuthorizer(app.Cache(), func(ctx context.Context, id *support.Identity) ([]string, error) {
+    return loadUserPermissions(ctx, id.UserID) // 返回 ["post:read", ...];"*" 表示超级管理员
+}, 0, 5*time.Minute)
+
+// 方式二:Provider 内覆盖
+func authProvider(app *axon.Application) error {
+    app.SetAuthorizer(auth.NewRBACAuthorizer(app.Cache(), provider, 0, 5*time.Minute))
+    return nil
+}
+```
+
+- 权限结果按 `(tenant, version, user, guard)` 缓存;`version` 变化或 `InvalidateUser(tenantID, userID)` 可失效缓存。
+- 规则:all-of;单个权限码内 `a|b` 为 any-of;`*` 超级管理员短路。
+
+## 5. 资源级 Policy
+
+Policy 叠加在 RBAC 之上:先按资源 Go 类型名(小写)找已注册 Policy,命中则用 Policy 决策,否则回退 RBAC。
+
+```go
+// internal/policies/post.go(或 make policy Post 生成)
+type PostPolicy struct{}
+
+func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any) bool {
+    post, ok := resource.(*models.Post)
+    if !ok || id == nil || post == nil { return false }
+    if hasRole(id, "admin") { return true } // 管理员短路
+    switch action {
+    case "update", "delete":
+        return post.AuthorID == id.UserID
+    default:
+        return false
+    }
+}
+
+func init() {
+    auth.RegisterPolicy("post", &PostPolicy{})
+}
+```
+
+Handler 内:`c.Can("update", post)`,或直接 `auth.Can(id, app.Authorizer(), "update", post)`。`internal/policies` 在生成项目 `app/providers.go` 已 blank import,新增 policy 文件无需改接线。
+
+## 6. 示例与验证
+
+- 生成项目:`examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies/post.go`(`make policy Post`)。
+- 本地验证:
+  ```bash
+  curl -i http://127.0.0.1:8080/api/me                        # 401
+  curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me
+  ```
+
+## 7. 注意
+
+- `JWTManager.Get`/`GuardRegistry.Get` 对未知 guard 会 panic;bootstrap 已校验配置,运行期 guard 名必须与配置一致。
+- `custom guard` 的权限缓存与 Identity.Guard 绑定,不同账号体系相同 UserID 不会串权限。
+- 修改密钥会使旧 access token 失效;轮换密钥时旧 refresh token 也需重新登录。

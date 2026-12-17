@@ -6,11 +6,13 @@
 
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T41 依赖顺序与状态）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T42 依赖顺序与状态）
+- [manual/README.md](manual/README.md) — 能力使用手册索引(按能力拆分 28 篇,含配置、用法与示例代码)
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-make-worker/report.md](reviews/2026-12-17-scaffold-make-worker/report.md) — 脚手架可用性、make 扩展与异步 worker 验收快照（2026-12-17，只读）
+- [reviews/2026-12-17-capability-guide/report.md](reviews/2026-12-17-capability-guide/report.md) — 能力使用手册与模板示例包验收快照（2026-12-17，只读）
 
 ## 能力设计（architecture/）
 

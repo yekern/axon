@@ -1,0 +1,110 @@
+# 组合根、启动与配置
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`app.go`、`bootstrap/`、`config/`、`main.go`
+> 契约:[core-architecture.md](../architecture/core-architecture.md)、[framework-overview.md](../architecture/framework-overview.md) §6
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[app]
+name = "demo"
+env = "local"                    # local | dev | production
+url = "https://example.com"      # 对外 base URL(签名 URL/绝对 URL)
+key = "${AXON_APP_KEY}"          # 必需,base64 32 字节
+timezone = "UTC"                 # 全局时区
+id_strategy = "snowflake"        # snowflake | auto
+snowflake_node = 1               # 0..1023,多实例必须不同
+
+[server]
+host = "0.0.0.0"
+port = 8080
+read_timeout = 10                # 秒
+write_timeout = 10
+read_header_timeout = 5
+idle_timeout = 60
+shutdown_timeout = 10
+max_body_bytes = 8388608
+trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+```
+
+- 配置加载顺序:默认值 → `config.toml` → `AXON_*` 环境变量;`.env` 会在加载时自动读入进程环境(不覆盖已有环境变量)。
+- 字符串配置支持 `${VAR}` 占位符展开(仅 `${NAME}` 语法,其它 `$` 字符原样保留)。
+- `app.env=production` 时:bootstrap 自动将日志 preset 设为 `json/file`(除非显式设置 `log.format`/`log.output`),禁用 `database.AutoMigrate`,拒绝 `sms/mail driver=log`,检查 `app.key`、CORS `*`+credentials、session `SameSite=None`+Secure 等。
+
+## 2. 启动入口
+
+生成项目 `main.go`:
+
+```go
+opts := bootstrap.Options{
+    Name:      "demo",
+    Version:   "0.1.0",
+    Providers: app.Providers,
+    Commands:  app.Commands,
+    Configure: app.Configure,
+}
+if err := bootstrap.Run(opts); err != nil { ... }
+```
+
+`bootstrap.Run(Options)` 构建 cobra 根命令并执行;`--config` 可在启动时覆盖默认配置路径(默认 `./config.toml`)。可用命令:`serve`、`migrate`/`migrate:rollback`/`migrate:status`/`migrate:fresh`、`routes:list`、`key:generate`、`seed`;生成项目另有 `hello`、`worker`。
+
+### Options 常用字段
+
+| 字段 | 用途 |
+|---|---|
+| `Name`/`Version`/`ConfigPath` | 应用元信息与默认配置路径 |
+| `Providers []axon.Provider` | 业务装配函数,在内置单例构造后依次运行;用于挂路由/注册事件任务/覆盖默认能力 |
+| `Commands []axon.CommandProvider` | 业务 cobra 命令;命令内 `boot()` 惰性启动应用 |
+| `Configure func(*config.Config) error` | 代码级配置(TOML 无法表达的动态 disks/connections、程序化密钥等) |
+| `Authorizer auth.Authorizer` | 覆盖默认 RBACAuthorizer |
+| `Cache cache.CacheInterface` / `CacheDrivers` | 覆盖/扩展缓存后端 |
+| `FilesystemDrivers`/`QueueDrivers`/`MailDrivers`/`SmsDrivers` | 注入自定义驱动 |
+| `EventDispatcher *event.Dispatcher` | 覆盖事件调度器 |
+
+## 3. 生命周期(固定顺序)
+
+1. 加载配置(.env → TOML → env)→ `ApplyProductionLogPreset` → `Options.Configure` → 重新应用 preset → `validateConfig`。
+2. 初始化统一 logger / gin 日志桥;设置时区、gin mode、ID 策略与雪花 node、database env。
+3. 初始化 tracing(可选);创建 router 并装配固定中间件(AccessLog→Recovery→RequestID→[Tracing]→CORS→BodyLimit→Lang;之后 assemble 追加 Session/CSRF/MethodOverride)。
+4. assemble 按依赖顺序构造内置单例:cipher → cookie → database → redis → cache → jwt/authorizer → filesystem → httpclient → queue → event dispatcher → i18n → validator → captcha → sms → mail → session → view(可选) → cron → websocket → notifier。
+5. 运行业务 `Providers`;tracing 对 provider 覆盖/构造的 gorm/queue/httpclient 补埋点。
+6. `finalizeRouter`:auth/permission factories、rate limit、websocket hub、i18n/validator、per-request service injector、health 路由。
+7. `serve`:启动 HTTP、静态文件 wrapper、cron;SIGINT/SIGTERM 时优雅关闭:停接收 → 等待在途请求 → 逆序执行 close hooks → `logger.Sync()`。
+
+启动中途失败会自动执行已注册 close hooks + logger.Sync,不留半启动状态。`OnClose(fn)` / `RegisterProbe(name, fn)` 可在 Provider 中追加自定义清理与就绪探针(探针通过 `GET /readyz` 暴露)。
+
+## 4. 在业务代码里使用配置
+
+```go
+cfg := app.Config()
+if cfg != nil {
+    base := cfg.App.URL
+    _ = base
+}
+// 独立读取环境变量(不依赖 app)
+secret := config.Env("THIRD_PARTY_KEY", "")
+```
+
+`Options.Configure` 示例(动态磁盘/连接):
+
+```go
+Configure: func(cfg *config.Config) error {
+    cfg.Storage.Disks["documents"] = config.StorageDisk{Driver: "local", Path: "/documents"}
+    return nil
+}
+```
+
+## 5. 生成项目对应文件
+
+- `main.go`:bootstrap.Options 与运行入口
+- `app/configure.go`:代码级配置示例
+- `app/providers.go`:Providers/Commands 列表及事件/任务接线
+- `config.toml`:完整注释配置;`.env`/`.env.example`:密钥
+
+## 6. 注意
+
+- 配置修改需重启生效,不支持热更新。
+- 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`。
+- `bootstrap.Bootstrap` 会重置进程级 close hooks/probes;一个进程只运行一个 Application。

@@ -384,7 +384,17 @@
 
 ---
 
-## 收尾验收（全部切片完成后一次跑）
+### T42 能力使用手册与生成项目示例包
+
+- **行为**：新增 `docs/manual/` 按能力拆分的能力使用文档(索引 README + bootstrap-config/http/auth/session/csrf/cookie/cache-redis-lock/queue/event/worker/notification/mail/sms/database/factory-seed/storage/httpclient/captcha/websocket/cron/crypt/validate/i18n/view-vite/logger-tracing/testing/cli-scaffold 共 28 篇;每篇含配置、使用步骤、示例代码、文件位置、注意事项与架构契约链接);生成项目新增 `examples/` 可编译示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation)及 `internal/notifications/welcome.go` starter;生成 README 增加目录说明与 `examples/` 文件对照表。
+- **文件**：`docs/manual/*.md`、`docs/README.md`、`scaffold/templates/examples/*.go.tmpl`、`scaffold/templates/internal/notifications/welcome.go.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/scaffold_test.go`、`docs/architecture/{scaffold.md,framework-overview.md}`
+- **依赖**：T9、T41
+- **验收线**：`go test ./scaffold` 全绿;生成项目 `go build ./...` 通过且包含 `examples/*.go`、`internal/notifications/welcome.go`;README 示例表与文件一一对应;`docs/manual/` 按能力拆分且全部可从 `docs/manual/README.md` 与 `docs/README.md` 可达
+- **状态**：已实现
+
+---
+
+## 收尾验收(全部切片完成后一次跑)
 
 ```bash
 go build ./... && go vet ./... && go test ./...

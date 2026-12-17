@@ -1,0 +1,66 @@
+# 短信(sms)
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`sms/`、`config/message.go`、`app_sms.go`
+> 契约:[sms.md](../architecture/sms.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[sms]
+driver = "log"                 # log | aliyun | tencent | huawei
+default_sign = ""
+
+# [sms.aliyun]
+# access_key_id = "LTAI..." ; access_secret = "..." ; endpoint = "dysmsapi.aliyuncs.com" ; sign_name = "Axon"
+# [sms.tencent]
+# secret_id = "AKID..." ; secret_key = "..." ; region = "ap-guangzhou" ; sdk_app_id = "1400..." ; sign_name = "Axon"
+# [sms.huawei]
+# access_key = "..." ; secret_key = "..." ; region = "cn-north-4" ; endpoint = "" ; sign_id = "..." ; sender = "1069..."
+```
+
+- 本地默认 `log` 驱动,只写日志不发送;`app.env=production` 启动校验拒绝 `log` 驱动。
+- 签名优先级:`SendRequest.SignName` → 厂商 `sign_name` → `sms.default_sign`。
+
+## 2. 发送短信
+
+```go
+res, err := app.SMS().Send(ctx, sms.SendRequest{
+    Phones:   []string{"13800138000"},
+    Template: "SMS_123456",
+    ParamsMap: map[string]string{
+        "code": "123456",
+        "ttl":  "5",
+    },
+    // 或按模板占位符顺序:Params: []string{"123456", "5"}
+})
+if err != nil { return err }
+_ = res // *sms.SendResult:Success 数量、BizID、厂商原始信息等
+```
+
+- `Params` 与 `ParamsMap` **不能同时提供**(驱动统一拒绝,`validateParams`);阿里云模板变量是命名的,必须用 `ParamsMap`,其它厂商二者均可(二选一)。
+- 手机号为空返回 `sms: no phone numbers`;多个手机号一次请求由各驱动批量发送。
+- 自定义厂商通过 `bootstrap.Options.SmsDrivers` 注入(实现 `sms.Driver`: `Name() string` + `Open(cfg *config.SmsConfig) (Sender, error)`)。
+
+## 3. 示例与验证
+
+```go
+// 本地日志驱动
+_, _ = app.SMS().Send(ctx, sms.SendRequest{
+    Phones: []string{"13800138000"}, Template: "demo", ParamsMap: map[string]string{"code": "1234"},
+})
+```
+
+```bash
+go test ./sms
+# 覆盖驱动 mock、参数归一化、生产拒绝 log、混合大小写驱动名
+```
+
+多通道通知:使用 [notification.md](notification.md) 的 `sms` 通道(`Sms() *sms.SendRequest`),由 `Notifier` 负责失败隔离与异步队列。
+
+## 4. 常见问题
+
+- **模板变量顺序不一致**:优先用 `ParamsMap`;需要有序 `Params` 时只传一种。
+- **生产启动失败**:切换真实厂商驱动并配置凭据;检查 `default_sign`/厂商签名。
+- **返回业务失败**:`Send` 返回 error;`SendResult` 含成功数量与厂商请求 ID,可按需记录/审计。

@@ -1,0 +1,70 @@
+# 加解密(crypt)
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`crypt/`、`config/app.go`、`app_crypt.go`、`database/model.go`(Encrypted 字段类型)
+> 契约:[crypt.md](../architecture/crypt.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[app]
+key = "${AXON_APP_KEY}"          # base64(32 字节),必需;生产缺失则拒绝启动
+# 密钥轮换:设置新后,旧密钥放入 previous(逗号分隔,可多个历史版本)
+# [app]
+# previous_key = "${AXON_APP_PREVIOUS_KEY}"
+```
+
+- 用 `axon key:generate` 生成 `app.key = base64:...` 与 `jwt.secret`。
+- `app.key` 用于 `crypt.Cipher`(业务加解密、`database.Encrypted` 字段、cookie 加密);JWT secret 独立,不要复用。
+- 格式:`v<N>:base64(nonce||ciphertext||tag)`,AES-256-GCM;版本前缀用于轮换,当前密钥解不开时自动尝试 previous 版本。
+
+## 2. 直接使用 Cipher
+
+```go
+c := app.Cipher() // *crypt.Cipher
+
+enc, err := c.Encrypt("secret message")
+dec, err := c.Decrypt(enc)       // 支持当前/previous 密钥版本
+
+// 字节加密(适合二进制)
+raw, err := c.EncryptBytes([]byte{1, 2, 3})
+plain, err := c.DecryptBytes(raw)
+
+// 单向哈希 + 恒定时间校验(密码/令牌指纹,不可逆)
+hash, err := c.Hash("password")   // "v1:<salt>$<hash>" 之类的版本化格式(以实现为准)
+ok := c.VerifyHash("password", hash) // 参数非法/格式错误/长度越界返回 false,不 panic
+
+// 安全随机串
+s, err := crypt.Random(32) // 64 位 hex
+```
+
+## 3. 模型字段自动加解密
+
+```go
+type User struct {
+    database.Model
+    Email  string          `gorm:"uniqueIndex"`
+    Secret crypt.Encrypted `gorm:"type:text" json:"-"`
+}
+
+u := &models.User{Email: "a@example.com", Secret: crypt.EncryptedFrom("token-value")}
+db := app.DB()
+_ = db.Create(u).Error   // 写入前加密
+var got models.User
+_ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 不清空)
+```
+
+- `crypt.Encrypted` 是 gorm Value/Scanner 类型,数据库存密文,Go 侧明文;可直接赋 `crypt.EncryptedFrom("...")` 或在加密后再 Scan。
+- GORM 查询条件用加密字段比较不可行(每次加密随机 nonce),需要确定性查找时另建哈希列。
+
+## 4. 示例与验证
+
+- 生成项目:`examples/crypto.go`(`CryptDemo`、`SecretRecord`)。
+- 测试:`go test ./crypt` 覆盖 Encrypt/Decrypt 轮换/多历史密钥、错误密钥、Encrypted Scan/Value、Hash/VerifyHash 恶意参数。
+
+## 5. 注意
+
+- 修改/轮换 app.key:先加入 `previous_key` 并发布,再解密+重加密旧数据,最后移除旧键;否则历史数据无法读取。
+- 不要在错误信息/日志中打印明文或密钥;`logger` 的 `Mask` 不覆盖任意业务日志字符串。
+- 加密不可用于校验密码(用 `Hash`/`VerifyHash`);哈希校验失败统一返回 false/通用错误,避免泄露细节。

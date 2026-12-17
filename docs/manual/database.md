@@ -1,0 +1,145 @@
+# 数据库、模型、Repository 与迁移
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`database/`、`bootstrap/migrate.go`、`app_db.go`
+> 契约:[database.md](../architecture/database.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[app]
+id_strategy = "snowflake"      # snowflake(默认) | auto(数据库自增)
+snowflake_node = 1             # 多实例必须不同(0..1023)
+
+[database]
+default = "main"
+
+[database.connections.main]
+driver = "sqlite"              # mysql | postgres | sqlite
+database = "storage/app.db"    # sqlite 文件;mysql/postgres 为库名
+# host = "127.0.0.1"
+# port = 3306                  # postgres 默认 5432
+# username = "root"
+# password = "secret"
+max_open_conns = 100
+max_idle_conns = 10
+conn_max_lifetime = 3600       # 秒
+log_level = "warn"             # 覆盖 [log] gorm_level
+# [database.connections.main.params]
+# charset = "utf8mb4";parseTime=True;loc=Local 为 mysql 默认
+# sslmode = "disable"          # postgres 默认
+```
+
+- 多数据源:定义 `[database.connections.reporting]` 等额外连接;`app.DB("reporting")` 获取。
+- `app.env=production` 时禁止启动时 `AutoMigrate`,只允许版本化 `migrate` 命令。
+- 密码等敏感值会经 logger `Mask` 脱敏;不要在业务日志里打印完整 DSN。
+
+## 2. 模型
+
+```go
+package models
+
+import (
+    "github.com/yekern/axon/crypt"
+    "github.com/yekern/axon/database"
+)
+
+type Post struct {
+    database.Model // uint64 雪花 ID(或 auto)、CreatedAt/UpdatedAt、软删 DeletedAt
+    Title   string `gorm:"size:200;not null" json:"title"`
+    Content string `gorm:"type:text" json:"content"`
+    Secret  crypt.Encrypted `gorm:"type:text" json:"-"` // AES-GCM 加密存储
+}
+
+// 需要 UUID 主键时用 database.UUIDModel(独立于 id_strategy)
+type ApiKey struct {
+    database.UUIDModel
+    Token string `gorm:"uniqueIndex"`
+}
+```
+
+生成:`axon make model Post --fields "title:string content:string published_at:time.Time"`(自动补 `time` import;其它包限定类型会报错)。
+
+## 3. Repository
+
+`database.Repository[T]` 封装常用 CRUD/分页/软删/事务,复杂查询用 `repo.DB()` 走 gorm 原生 DSL。
+
+```go
+type PostRepository struct {
+    *database.Repository[models.Post]
+}
+func NewPostRepository(db *gorm.DB) *PostRepository {
+    return &PostRepository{Repository: database.NewRepository[models.Post](db)}
+}
+
+repo := NewPostRepository(app.DB())
+
+// 创建/查询/更新/删除
+ctx := context.Background()
+post := &models.Post{Title: "Hello"}
+err := repo.Create(ctx, post)
+var found models.Post
+err = repo.FirstByID(ctx, post.ID, &found)
+err = repo.First(ctx, &found, "title = ?", "Hello")
+var list []models.Post
+err = repo.Find(ctx, &list, "title LIKE ?", "H%")
+total, err := repo.Count(ctx, "title LIKE ?", "H%")
+post.Title = "Updated"
+err = repo.Update(ctx, post)
+err = repo.Delete(ctx, post)       // 软删
+err = repo.Restore(ctx, post.ID)   // 恢复软删
+err = repo.ForceDelete(ctx, post.ID) // 物理删除(参数绑定)
+
+// 分页/排序/过滤
+res, err := repo.List(ctx, database.Query{
+    Page: 1, PageSize: 20, Order: "id DESC",
+    Where: "title LIKE ?", Args: []any{"H%"},
+})
+
+// 事务:ctx 透传给嵌套 Repository 调用会自动复用同一事务
+err = repo.Transaction(ctx, func(txCtx context.Context) error {
+    if err := repo.Create(txCtx, post); err != nil { return err }
+    return nil
+})
+```
+
+## 4. 路由参数绑定
+
+```go
+r.PUT("/api/posts/:post", h.Update).BindModel("post", postRepo) // 或
+func (h *Handler) Update(c *router.Context) {
+    var post models.Post
+    if err := database.FromRoute(c.Context, h.repo, "post", &post); err != nil {
+        c.Fail(err) // *axonhttp.Error(404/400)
+        return
+    }
+    // ...
+}
+```
+
+`database.FromRoute[T](gc *gin.Context, repo *Repository[T], param string, dest *T) *axonhttp.Error` 自动解析 `:param` 为 ID 并查库;也支持 `c.MustGet`/手动 `ParamInt64`。
+
+## 5. 迁移(command 与 CLI)
+
+```bash
+go run . migrate                 # 执行 migrations/*.sql 中的 -- +goose Up
+go run . migrate:rollback        # 回滚最近一次(-- +goose Down)
+go run . migrate:status          # 查看状态
+go run . migrate:fresh           # 清库重建(仅 local/dev,开发慎用)
+```
+
+- 迁移文件由 `axon make migration CreatePosts` 生成单文件 goose 格式:`-- +goose Up` / `-- +goose Down`;版本号毫秒时间戳 + 锁文件防并发冲突。
+- 生成项目 `migrations/` 初始为空;业务表用 `make migration` 添加后执行 `migrate`。
+- `database.EnsureDatabaseQueueTable` / cache database 表由迁移管理(见各自文档)。
+
+## 6. 示例与验证
+
+- 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`make model`/`make migration` 生成模型与迁移;`database/seeders` 与 `go run . seed` 配合(见 [factory-seed.md](factory-seed.md))。
+- 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.NewApp` 的 `TestDB`(sqlite 内存)。
+
+## 7. 注意
+
+- `Repository.Delete` 为软删(需要模型嵌入 `database.Model`);`ForceDelete` 物理删除。
+- 多实例部署必须设置独立 `snowflake_node`,否则同毫秒 ID 可能冲突。
+- gob/缓存/队列等自定义值需自行注册;数据库字段类型变更通过新迁移文件,不修改已执行迁移。

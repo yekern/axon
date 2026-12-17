@@ -1,0 +1,69 @@
+# 定时任务(cron)
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`cron/`、`config/cron.go`、`app_cron.go`、`internal/tasks`
+> 契约:[cron.md](../architecture/cron.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[cron]
+enabled = true
+timezone = ""              # 空跟随 app.timezone;支持 IANA 时区(如 Asia/Shanghai)
+lock_ttl = 60              # 秒;多实例互斥锁过期时间(启用共享锁时)
+```
+
+- `lock_ttl > 0` 且启用时,调度器用 `lock.Lock` 保证同一任务只跑一个;`cache` 后端必须实现 `AtomicLockStore`(内置后端都实现),但跨实例互斥要求 `redis`/`database`。`memory`/`ristretto` 在 local/dev 下仅单实例互斥并输出告警,production 启动会直接拒绝;`Add` 也会在后端不支持原子锁时返回错误。
+- scheduler 在 `serve` 启动时 `Start()`,优雅关闭时 `Stop()`(等待运行中 job 的 ctx 取消/完成)。
+
+## 2. 注册任务
+
+```go
+// 方式一:Provider 中直接 Add(支持 6 段 cron 含秒,或 @every 1h 等描述符)
+if err := app.Cron().Add(
+    "0 */5 * * * *",              // 每 5 分钟
+    "cleanup-expired-tokens",
+    func(ctx context.Context) error {
+        return cleanup(ctx)
+    },
+    cron.WithTimeout(2*time.Minute), // 单次执行超时;超时取消 ctx
+); err != nil { return err }
+
+// 方式二:生成项目 internal/tasks 注册表(自动接线,推荐)
+func init() {
+    Register(func(s *cron.Scheduler) error {
+        return s.Add("@every 1h", "send-digest", func(ctx context.Context) error {
+            // TODO
+            return nil
+        }, cron.WithTimeout(5*time.Minute))
+    })
+}
+```
+
+- 生成项目 `app/providers.go` 的 `tasks` Provider 会在 bootstrap 时调用 `tasks.Apply(app.Cron())`;`serve` 启动调度器后自动运行。
+- 新增任务:`axon make task SendDigest` -> `internal/tasks/send_digest.go`,通过 `init` 注册。
+- 同名任务重复添加会报错;任务 panic 会被 recover 记录日志并返回错误,不击穿调度器。
+
+## 3. 手动控制(测试/Worker)
+
+```go
+s := app.Cron()
+s.Start()
+defer s.Stop()
+if s.Running() { /* ... */ }
+```
+
+- 独立 worker 默认**不**启动 cron(只在 `serve` 启动);需要单独跑定时任务时自行在命令里调用 `Start/Stop`。
+
+## 4. 示例与验证
+
+- 生成项目:`examples/cron.go` 的 `CronDemo`(向 app.Cron 添加 `@every 1h` 示例);`make task Cleanup` 生成 `internal/tasks/cleanup.go`。
+- 生成项目 `go run . serve` 启动日志包含 `cron: scheduler started`;任务注册失败会在 bootstrap 阶段报错退出。
+- 测试:`go test ./cron` 覆盖调度、超时、panic、锁/续期、优雅停止。
+
+## 5. 注意
+
+- cron spec 支持 robfig/cron 标准语法;错误 spec 在 Add 时返回 error(含 `TZ=` 畸形输入保护)。
+- 多实例务必使用共享 cache + 不同 `snowflake_node`;否则每个实例都会执行同一任务。
+- 长任务设置 `WithTimeout` 并在业务中尊重 `ctx.Done()`,避免关闭时长时间阻塞。

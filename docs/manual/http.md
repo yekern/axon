@@ -1,0 +1,136 @@
+# HTTP、路由、响应与中间件
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`router/`、`middleware/`、`http/`
+> 契约:[core-architecture.md](../architecture/core-architecture.md)、[middleware.md](../architecture/middleware.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[server]
+max_body_bytes = 8388608
+trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+
+[cors]
+allowed_origins = ["http://localhost:3000"]
+allowed_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+allowed_headers = ["Authorization", "Content-Type"]
+exposed_headers = []
+allow_credentials = false
+max_age = 3600
+
+[ratelimit]
+enabled = true
+driver = "memory"                # memory | redis
+requests = 100
+window = "1m"
+key_by = "ip"                    # ip | user | ip+user
+trust_proxy = false
+```
+
+- CORS `allowed_origins=["*"]` 不能与 `allow_credentials=true` 同时使用(启动校验拒绝)。
+- `[ratelimit] key_by=user|ip+user` 在鉴权后按用户维度限流;`driver=redis` 需要 `[redis]`/`[cache]` 可用。
+
+## 2. 路由注册
+
+生成项目路由拆在 `app/routes/`,由 `routes.Register(r)` 统一调用;路由文件可继续按域拆 `web.go`/`api.go`/`admin.go` 等。
+
+```go
+// app/routes/api.go
+func registerAPI(r *router.Router) {
+    api := r.Group("/api")
+    api.GET("/ping", h.Ping).Name("api.ping")
+    api.GET("/me", h.Me).Auth()
+    api.GET("/admin", h.Admin).Guard("admin").Auth().Perm("admin:all")
+    api.POST("/echo", h.Echo).NoCSRF()
+    api.GET("/optional", h.Optional).AuthOptional()
+    api.GET("/healthcheck", h.Check).Raw() // 绕过全局中间件(仅内部显式使用)
+}
+```
+
+- `Group(path, mws...)`:分组前缀 + 组中间件;`r.Use(mws...)`:业务全局中间件(在框架固定链之后、组/路由中间件之前)。
+- 路由方法:`GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD`;链式元数据:`Auth()`、`AuthOptional()`、`Guard(name)`、`Perm(perms...)`、`Name(name)`、`Middleware(mws...)`、`NoCSRF()`、`Raw()`。
+- 资源路由:`r.Resource("/posts", router.ResourceController{Index,Show,Store,Update,Destroy,...})`;未匹配兜底:`r.Fallback(handler)`(GET/HEAD 404 自定义页)。
+- 命名路由 URL:`c.URL().To("api.ping", nil)`;模板内 `{{url "api.ping"}}`。
+
+## 3. 响应信封与错误码
+
+```go
+c.Success(data)
+c.Success(list, c.Paginate(page, pageSize, total)) // page>=1,size=20 默认,最大100
+c.Fail(http.ErrForbidden)
+c.FailWithData(http.ErrBadRequest, map[string]string{"field": "invalid"})
+```
+
+统一信封:`{code, message, data?, pagination?, request_id?}`;`code=0` 成功。内置错误:
+
+| 变量 | code | HTTP | 含义 |
+|---|---|---|---|
+| `http.ErrBadRequest` | 10001 | 400 | 参数/绑定错误 |
+| `http.ErrUnauthorized` | 10002 | 401 | 未登录/无效 token |
+| `http.ErrForbidden` | 10003 | 403 | 无权限 |
+| `http.ErrNotFound` | 10004 | 404 | 不存在 |
+| `http.ErrRateLimit` | 10005 | 429 | 限流 |
+| `http.ErrConflict` | 10006 | 409 | 冲突 |
+| `http.ErrPayloadTooLarge` | 10007 | 413 | 请求体过大 |
+
+业务错误:`&http.Error{Code: 20001, HTTP: 422, Message: "余额不足", MsgID: "..."}`(`MsgID` 由 `c.Fail` 按语言翻译)。
+
+## 4. Handler 常用 Context 方法
+
+```go
+func (h *Handler) Show(c *router.Context) {
+    id := c.Param("id")
+    page := c.QueryIntDefault("page", 1)
+    q := c.Query("q")
+    body := c.PostForm("title")
+    auth := c.GetHeader("Authorization")
+
+    var in requests.Input
+    if !in.Bind(c) { return }         // ShouldBind + 校验 + 422 本地化错误
+
+    idn := c.Identity()               // *support.Identity(nil 表示未登录)
+    ok := c.Can("update", post)       // Policy 优先,回退 RBAC
+    lang := c.Lang(); c.SetLang("en")
+    msg := c.T("welcome", "Name", "Axon")
+    rid := c.RequestID()
+    c.Header("X-Custom", "1")
+    c.JSON(200, gin.H{"ok": true})    // 也保留完整 gin.Context 能力
+}
+```
+
+## 5. 固定中间件顺序与含义
+
+bootstrap 固定装配:
+
+1. `AccessLog`:访问日志(request_id/method/path/query/status/latency/client_ip),在 Recovery 外以记录最终 5xx。
+2. `Recovery`:panic 恢复,记录堆栈并返回 `ErrInternal` 500 信封。
+3. `RequestID`:生成/透传 `X-Request-ID`,写入请求 context 供 logger 关联。
+4. `Tracing`:仅 `[tracing] enabled=true` 时插入 gin span(提取/注入 W3C traceparent)。
+5. `CORS`:预检/跨域响应头。
+6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。
+7. `Lang`:`?lang=` → `Accept-Language` → `i18n.default`。
+8. `Session`:加载/创建服务端 session,请求结束自动 Save。
+9. `CSRF`:有 session 的写请求校验 token;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免。
+10. `MethodOverride`:路由匹配前根据 `_method` 改写 POST→PUT/PATCH/DELETE。
+11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → 处理器。
+
+健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`bootstrap.RegisterProbe(name, fn)` 可追加探针。
+
+## 6. 示例与验证
+
+- 生成项目:`app/routes/{routes,web,api}.go`、`internal/handlers/{home,ping}.go`;`/prefs` 演示表单 CSRF;`/api/echo` 演示 `BindAndValidate`。
+- 手动验证:
+  ```bash
+  go run . routes:list
+  curl -i http://127.0.0.1:8080/healthz
+  curl -i http://127.0.0.1:8080/readyz
+  curl -i -X POST http://127.0.0.1:8080/api/echo -H 'Content-Type: application/json' -d '{}'
+  ```
+
+## 7. 注意
+
+- `c.Redirect` 为 gin 方法;`c.RedirectToRoute(name, params)` 按命名路由跳转。
+- 文件上传由 `c.FormFile`/`c.SaveUploadedFile` 等 gin 能力处理,再调用 `storage` 驱动持久化。
+- 不需要全局中间件(探针/特殊回调)才使用 `Route.Raw()`;业务路由一般不要使用。

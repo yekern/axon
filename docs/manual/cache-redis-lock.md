@@ -1,0 +1,93 @@
+# 缓存、Redis 与分布式锁
+
+> 状态:已确认|日期:2026-12-17
+> 关联代码:`cache/`、`redis/`、`lock/`、`config/data.go`、`app_cache.go`
+> 契约:[cache.md](../architecture/cache.md)、[lock.md](../architecture/lock.md)
+> 取代:无|被取代:无
+
+## 1. 配置
+
+```toml
+[redis]
+addr = "127.0.0.1:6379"
+password = ""
+db = 0
+pool_size = 100
+
+[cache]
+driver = "memory"              # memory | redis | ristretto | database
+default_ttl = "5m"
+# [cache.database]
+# table = "cache_entries"      # database 驱动缓存表(migrate 管理)
+
+[queue]
+# 队列若使用 redis 会复用同一个 go-redis 客户端
+```
+
+- 生产多实例建议 `redis` 或 `database`;`memory`/`ristretto` 是单实例,生产启动会告警,且 cron 分布式锁要求共享 cache。
+- `redis` 连接在 bootstrap 启动时 Ping 校验;业务可直接获取 `app.Redis()`(go-redis v9 `*redis.Client`)执行原生命令。
+
+## 2. Cache API
+
+`cache.CacheInterface` 由 `app.Cache()` 返回:
+
+```go
+ctx := context.Background()
+c := app.Cache()
+
+// 写入(ttl=0 使用 CacheConfig.DefaultTTL)
+err := c.Set(ctx, "user:42", map[string]string{"name": "alice"}, 10*time.Minute)
+
+// 读取:值为 any,后端反序列化(redis/database 使用 gob)
+v, ok := c.Get(ctx, "user:42")
+exists := c.Has(ctx, "user:42")
+
+// 删除 / 按前缀清理 / 清空
+_ = c.Delete(ctx, "user:42")
+_ = c.DeleteByPrefix(ctx, "user:")
+_ = c.Clear(ctx)
+
+// 原子消费一次(验证码/一次性 token 等)
+_ = c.Set(ctx, "once:42", "ok", time.Minute)
+v, ok = c.GetAndDelete(ctx, "once:42") // 第二次返回 false
+```
+
+- 自定义复杂类型存入 redis/database 前需在业务初始化时 `gob.Register(MyStruct{})`。
+- `Get` 返回的 `map` 等为反序列化副本;修改后需重新 `Set`。
+
+## 3. 分布式锁
+
+`lock.New(cache, name, ttl)` 基于 cache 的 `AtomicLockStore`(redis Lua / database / memory 实现 SET NX + owner 校验):
+
+```go
+l := lock.New(app.Cache(), "order:42:pay", 30*time.Second)
+
+// 方式一:Do 自动续期 + defer Release(含 panic 恢复路径仍释放)
+err := l.Do(ctx, func(ctx context.Context) error {
+    // 临界区;上下文 ctx 可传给下游 DB/HTTP
+    return processOrder(ctx, 42)
+})
+if errors.Is(err, lock.ErrNotAcquired) {
+    // 其他实例/协程持有锁
+}
+
+// 方式二:手动 Acquire/Renew/Release
+if err := l.Acquire(ctx); err != nil { return err }
+defer l.Release(ctx)
+if err := l.Renew(ctx); err != nil { return err } // 长任务手动续期
+```
+
+- 锁过期后被他人重新获取时,原 owner 的 `Release`/`Renew` 不会误删或误续(返回 lost ownership 错误)。
+- 没有 `AtomicLockStore` 的后端(不应出现于内置实现)或非法参数会直接返回错误。
+- 不要用小 TTL + 不续期;长任务使用 `Do` 或手动 `Renew`。
+
+## 4. 示例与验证
+
+- 生成项目:`examples/cache.go`(`CacheDemo`、`LockDemo`)。
+- 相关能力:session/captcha/权限缓存/cron 锁内部复用 cache;详见各自文档。
+
+## 5. 常见问题
+
+- **redis get 返回 `[]byte` vs `string`**:本地用 `app.Redis()` 原生命令时自行 scan;cache 后端已处理值的序列化。
+- **多实例 session/验证码/限流不共享**:检查 `[cache] driver` 是否仍为 `memory`/`ristretto`(生产环境会有启动告警,且 cron 锁会拒绝)。
+- **锁的 TTL 太短**:`Do` 的心跳会按 TTL/3 续期;仍需保证临界区可被取消(`ctx`)。
