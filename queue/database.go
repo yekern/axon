@@ -1,0 +1,342 @@
+package queue
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	goredis "github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+
+	"github.com/yekern/axon/config"
+)
+
+const (
+	defaultQueueTable = "queue_jobs"
+	defaultPoll       = 100 * time.Millisecond
+	queueLease        = 30 * time.Second
+)
+
+var queueTableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+type queueJob struct {
+	ID          uint64     `gorm:"primaryKey;autoIncrement"`
+	Topic       string     `gorm:"size:191;not null;index"`
+	Payload     []byte     `gorm:"not null"`
+	AvailableAt time.Time  `gorm:"not null;index"`
+	LockedUntil *time.Time `gorm:"index"`
+}
+
+// databaseQueue stores messages in a SQL table and polls for work. It uses a
+// conditional UPDATE to claim rows (competing consumers) with a lease and
+// renews the lease while a handler runs.
+type databaseQueue struct {
+	db       *gorm.DB
+	table    string
+	poll     time.Duration
+	retryMax int
+	lease    time.Duration
+	ready    atomic.Bool
+}
+
+func normalizeQueueTable(raw string) (string, error) {
+	table := strings.TrimSpace(raw)
+	if table == "" {
+		table = defaultQueueTable
+	}
+	if !queueTableName.MatchString(table) {
+		return "", fmt.Errorf("queue: invalid database queue table %q", table)
+	}
+	return table, nil
+}
+
+// EnsureDatabaseQueueTable creates/updates the database queue table using the
+// framework's GORM migrator. It is called by `axon migrate` (production path)
+// and by the driver itself in non-production environments. It is idempotent.
+func EnsureDatabaseQueueTable(db *gorm.DB, table string) error {
+	if db == nil {
+		return errors.New("queue: database driver requires a database connection")
+	}
+	name, err := normalizeQueueTable(table)
+	if err != nil {
+		return err
+	}
+	if err := db.Table(name).AutoMigrate(&queueJob{}); err != nil {
+		return fmt.Errorf("queue: migrate database queue table %s: %w", name, err)
+	}
+	return nil
+}
+
+func newDatabaseQueue(cfg config.QueueConfig, db *gorm.DB, env string) (*databaseQueue, error) {
+	if db == nil {
+		return nil, errors.New("queue: database driver requires a database connection")
+	}
+	table, err := normalizeQueueTable(cfg.Database.Table)
+	if err != nil {
+		return nil, err
+	}
+	poll := cfg.Database.PollInterval
+	if poll <= 0 {
+		poll = defaultPoll
+	}
+	q := &databaseQueue{
+		db:       db,
+		table:    table,
+		poll:     poll,
+		retryMax: cfg.RetryMax,
+		lease:    queueLease,
+	}
+	if env != "production" {
+		if err := EnsureDatabaseQueueTable(db, table); err != nil {
+			return nil, err
+		}
+		q.ready.Store(true)
+	} else if db.Migrator().HasTable(table) {
+		q.ready.Store(true)
+	}
+	return q, nil
+}
+
+func (q *databaseQueue) checkTable() error {
+	if q.ready.Load() {
+		return nil
+	}
+	if !q.db.Migrator().HasTable(q.table) {
+		return fmt.Errorf("queue: database table %q does not exist; run `axon migrate`", q.table)
+	}
+	q.ready.Store(true)
+	return nil
+}
+
+// databaseDriver uses the framework database connection injected through
+// Deps.DB (bootstrap passes app.DB() via NewWithDeps).
+type databaseDriver struct{}
+
+func (databaseDriver) Name() string { return "database" }
+func (databaseDriver) Open(_ config.QueueConfig, _ *goredis.Client) (Queue, error) {
+	return nil, errors.New("queue: database driver requires a database connection (use queue.NewWithDeps)")
+}
+
+func (databaseDriver) OpenWithDeps(cfg config.QueueConfig, deps Deps) (Queue, error) {
+	return newDatabaseQueue(cfg, deps.DB, deps.Env)
+}
+
+func (q *databaseQueue) Publish(ctx context.Context, topic string, msg *Message, opts ...PublishOption) error {
+	if msg == nil {
+		return errors.New("queue: database publish with nil message")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := q.checkTable(); err != nil {
+		return err
+	}
+	o := resolvePublishOptions(opts)
+	if msg.Timestamp.IsZero() {
+		msg.Timestamp = time.Now()
+	}
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("queue: marshal: %w", err)
+	}
+	available := time.Now()
+	if o.Delay > 0 {
+		available = available.Add(o.Delay)
+	}
+	job := queueJob{Topic: topic, Payload: payload, AvailableAt: available}
+	if err := q.db.WithContext(ctx).Table(q.table).Create(&job).Error; err != nil {
+		return fmt.Errorf("queue: database publish: %w", err)
+	}
+	return nil
+}
+
+func (q *databaseQueue) Consume(ctx context.Context, topic, _ string, handler Handler, opts ...ConsumeOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := q.checkTable(); err != nil {
+		return err
+	}
+	o := resolveConsumeOptions(opts)
+	if o.Concurrency < 1 {
+		o.Concurrency = 1
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errc := make(chan error, o.Concurrency)
+	var wg sync.WaitGroup
+	for i := 0; i < o.Concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := q.consumeLoop(ctx, topic, handler); err != nil {
+				select {
+				case errc <- err:
+				default:
+				}
+				cancel()
+			}
+		}()
+	}
+	<-ctx.Done()
+	wg.Wait()
+	select {
+	case err := <-errc:
+		return err
+	default:
+		return ctx.Err()
+	}
+}
+
+func (q *databaseQueue) consumeLoop(ctx context.Context, topic string, handler Handler) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		processed, err := q.pollOnce(ctx, topic, handler)
+		if err != nil {
+			return err
+		}
+		if processed {
+			continue
+		}
+		timer := time.NewTimer(q.poll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (q *databaseQueue) pollOnce(ctx context.Context, topic string, handler Handler) (bool, error) {
+	job, ok, err := q.claim(ctx, topic)
+	if err != nil || !ok {
+		return false, err
+	}
+	var msg Message
+	if err := json.Unmarshal(job.Payload, &msg); err != nil {
+		return false, fmt.Errorf("queue: database decode job %d: %w", job.ID, err)
+	}
+
+	stopRenew := make(chan struct{})
+	renewDone := make(chan struct{})
+	go q.renewLease(job.ID, stopRenew, renewDone)
+	outcome, _ := Process(ctx, &msg, handler, q.retryMax)
+	close(stopRenew)
+	<-renewDone
+
+	if err := q.finish(ctx, job.ID, topic, &msg, outcome); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (q *databaseQueue) claim(ctx context.Context, topic string) (*queueJob, bool, error) {
+	now := time.Now()
+	var jobs []queueJob
+	// Find (not Take/First) avoids GORM logging ErrRecordNotFound on every
+	// empty poll.
+	err := q.db.WithContext(ctx).Table(q.table).
+		Where("topic = ? AND available_at <= ? AND (locked_until IS NULL OR locked_until < ?)", topic, now, now).
+		Order("id ASC").
+		Limit(1).
+		Find(&jobs).Error
+	if err != nil {
+		return nil, false, fmt.Errorf("queue: database claim: %w", err)
+	}
+	if len(jobs) == 0 {
+		return nil, false, nil
+	}
+	job := jobs[0]
+	res := q.db.WithContext(ctx).Table(q.table).
+		Where("id = ? AND (locked_until IS NULL OR locked_until < ?)", job.ID, now).
+		Updates(map[string]any{"locked_until": now.Add(q.lease)})
+	if res.Error != nil {
+		return nil, false, fmt.Errorf("queue: database lock: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, false, nil // another consumer won the race
+	}
+	return &job, true, nil
+}
+
+func (q *databaseQueue) renewLease(id uint64, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	interval := q.lease / 3
+	if interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			now := time.Now()
+			_ = q.db.WithContext(context.Background()).Table(q.table).
+				Where("id = ?", id).
+				Update("locked_until", now.Add(q.lease)).Error
+		}
+	}
+}
+
+func (q *databaseQueue) finish(ctx context.Context, id uint64, topic string, msg *Message, outcome Outcome) error {
+	finCtx := ctx
+	if finCtx == nil || finCtx.Err() != nil {
+		finCtx = context.Background()
+	}
+	db := q.db.WithContext(finCtx).Table(q.table)
+	switch outcome {
+	case Ack:
+		if err := db.Where("id = ?", id).Delete(&queueJob{}).Error; err != nil {
+			return fmt.Errorf("queue: database ack: %w", err)
+		}
+		return nil
+	case Retry:
+		msg.Attempts++
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return fmt.Errorf("queue: marshal retry: %w", err)
+		}
+		if err := db.Where("id = ?", id).Updates(map[string]any{
+			"payload":      payload,
+			"available_at": time.Now(),
+			"locked_until": nil,
+		}).Error; err != nil {
+			return fmt.Errorf("queue: database requeue: %w", err)
+		}
+		return nil
+	case DeadLetter:
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return fmt.Errorf("queue: marshal dead-letter: %w", err)
+		}
+		err = q.db.WithContext(finCtx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Table(q.table).Create(&queueJob{
+				Topic:       topic + ".dlq",
+				Payload:     payload,
+				AvailableAt: time.Now(),
+			}).Error; err != nil {
+				return err
+			}
+			return tx.Table(q.table).Where("id = ?", id).Delete(&queueJob{}).Error
+		})
+		if err != nil {
+			return fmt.Errorf("queue: database dead-letter: %w", err)
+		}
+		return nil
+	}
+	return nil
+}
+
+func (q *databaseQueue) Close() error { return nil }
