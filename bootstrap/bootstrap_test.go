@@ -12,8 +12,11 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 
+	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/router"
+	"github.com/yekern/axon/support"
 )
 
 func writeLocales(t *testing.T, dir string) string {
@@ -100,6 +103,50 @@ func TestConfigure(t *testing.T) {
 	}
 	if _, err := fs.Disk("documents"); err != nil {
 		t.Fatalf("documents disk not configured by Configure: %v", err)
+	}
+}
+
+type bootstrapTestAuthorizer struct{ allowUser string }
+
+func (a bootstrapTestAuthorizer) Check(id *support.Identity, required []string) bool {
+	return id != nil && id.UserID == a.allowUser && len(required) == 1 && required[0] == "article:update"
+}
+
+// TestBootstrapContextCan verifies the assembled app injects app.Authorizer()
+// (including Options.Authorizer overrides) under support.AuthorizerKey so
+// Context.Can works end-to-end without a Policy.
+func TestBootstrapContextCan(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name:       "test",
+		Version:    "0.0.0",
+		ConfigPath: cfgPath,
+		Authorizer: bootstrapTestAuthorizer{allowUser: "u1"},
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/can", func(c *router.Context) {
+				c.Set(string(support.IdentityKey), &support.Identity{UserID: c.Query("u")})
+				c.String(http.StatusOK, fmt.Sprint(c.Can("article:update", struct{}{})))
+			})
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+
+	for _, tc := range []struct{ path, want string }{
+		{"/can?u=u1", "true"},
+		{"/can?u=u2", "false"},
+		{"/can", "false"},
+	} {
+		w := httptest.NewRecorder()
+		app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != http.StatusOK || w.Body.String() != tc.want {
+			t.Fatalf("GET %s = %d %q, want 200 %q", tc.path, w.Code, w.Body.String(), tc.want)
+		}
 	}
 }
 

@@ -1,0 +1,101 @@
+package auth
+
+import (
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/yekern/axon/support"
+)
+
+// Policy performs resource-level authorization ("can this identity perform
+// action on this resource instance") on top of RBAC permission codes.
+type Policy interface {
+	Authorize(id *support.Identity, action string, resource any) bool
+}
+
+var (
+	policiesMu sync.RWMutex
+	policies   = map[string]Policy{}
+)
+
+// RegisterPolicy registers p for the given resource name (e.g. "post" →
+// PostPolicy{}), normalized to lower-case. Registering the same name replaces
+// the previous policy; passing nil removes it. Type lookup in Can matches the
+// resource's Go type name (or the pointed-to type name for pointers) against
+// this key.
+func RegisterPolicy(resource string, p Policy) {
+	key := normalizeResource(resource)
+	if key == "" {
+		return
+	}
+	policiesMu.Lock()
+	defer policiesMu.Unlock()
+	if isNilValue(p) {
+		delete(policies, key)
+		return
+	}
+	policies[key] = p
+}
+
+// Can authorizes action on a resource instance for id.
+//
+// If a Policy is registered for the resource's type, it makes the decision
+// (resource-level authorization); otherwise authorization falls back to RBAC
+// permission codes via authorizer.Check(id, []string{action}). A nil identity
+// always returns false; a nil authorizer with no matching policy returns false.
+// The auth package does not import router.
+func Can(id *support.Identity, authorizer Authorizer, action string, resource any) bool {
+	if id == nil {
+		return false
+	}
+	if p, ok := policyFor(resource); ok {
+		return p.Authorize(id, action, resource)
+	}
+	if isNilValue(authorizer) {
+		return false
+	}
+	return authorizer.Check(id, []string{action})
+}
+
+func policyFor(resource any) (Policy, bool) {
+	if isNilValue(resource) {
+		return nil, false
+	}
+	t := reflect.TypeOf(resource)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Name() == "" {
+		return nil, false
+	}
+	name := t.Name()
+	// Instantiations of generic types have Name() like "Box[int]"; policies are
+	// registered by the base type name.
+	if i := strings.IndexByte(name, '['); i >= 0 {
+		name = name[:i]
+	}
+	policiesMu.RLock()
+	p, ok := policies[normalizeResource(name)]
+	policiesMu.RUnlock()
+	return p, ok
+}
+
+// isNilValue reports whether v is nil, including a typed nil pointer/interface
+// stored in an interface value (e.g. var p *PostPolicy; RegisterPolicy("post", p)).
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+func normalizeResource(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}

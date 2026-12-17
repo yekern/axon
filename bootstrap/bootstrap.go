@@ -35,6 +35,7 @@ import (
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/sms"
+	"github.com/yekern/axon/support"
 	"github.com/yekern/axon/validate"
 	"github.com/yekern/axon/websocket"
 )
@@ -481,6 +482,7 @@ func finalizeRouter(app *axon.Application) error {
 		c.Set("redis", app.Redis())
 		c.Set("logger", app.Logger())
 		c.Set("config", app.Config())
+		c.Set(string(support.AuthorizerKey), app.Authorizer())
 	})
 
 	registerHealthRoutes(r)
