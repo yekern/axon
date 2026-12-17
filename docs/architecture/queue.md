@@ -37,27 +37,38 @@ type Handler func(ctx context.Context, msg *Message) error
 | `rocketmq` | Apache RocketMQ | `github.com/apache/rocketmq-client-go/v2` | topic + tag，group=消费组 |
 | `rabbitmq` | RabbitMQ (AMQP 0-9-1) | `github.com/rabbitmq/amqp091-go` | exchange + routing key + queue |
 | `nsq` | NSQ（Go 编写） | `github.com/nsqio/go-nsq` | topic + channel，group=channel |
+| `database` | SQL 表（默认 `queue_jobs`） | 框架 `database` 连接（无新 SDK） | topic=行 `topic`；group 忽略（单逻辑消费组，多消费者竞争领取） |
+| `sync` | 无（进程内同步执行） | 无 | topic 订阅者直接执行；仅开发/测试，生产被 `CheckProduction` 拒绝 |
 
 要点：
 
 - **统一重试 + 死信**：`retry.go` 封装消费循环——Handler 返回 error 则重试，超过 `retry_max` 投递到 `<topic>.dlq` 死信主题，避免毒消息无限 requeue。`Attempts` 由各驱动自带的投递计数（NSQ/RocketMQ）或 redis stream 的 `xclaim` 重试次数填充，驱动缺失时框架自增。
 - **panic 恢复**：消费循环外包 `recover`，Handler panic 转为 error 走重试/死信并记录堆栈，不击穿消费 goroutine。
-- **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别、RabbitMQ 用 TTL+DLX、Redis 用 sorted set 延迟队列；NSQ 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
+- **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别、RabbitMQ 用 TTL+DLX、Redis 用 sorted set 延迟队列、database 用 `available_at` 列；NSQ/sync 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
 - **驱动差异收敛**：`PublishOption`（`WithTag`→RocketMQ tags、`WithRoutingKey`→RabbitMQ routing key、`WithDelay`）与 `ConsumeOption`（`WithConcurrency`）统一成函数式选项；不同驱动忽略或报错未知选项。
-- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `app.SetQueue`。
+- **database 驱动**：`NewWithDeps`（bootstrap 调 `queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env})`）注入 GORM 连接；消息 JSON 存 `queue_jobs`（`topic`/`payload`/`available_at`/`locked_until`）；消费者轮询 `poll_interval`，条件 UPDATE 抢占行 + 30s lease（处理中自动续租），按 `Process` 结果 ack 删除 / 重试回写 / 死信写 `<topic>.dlq`；`table` 可配并做标识符校验；多消费者竞争领取（group 忽略）。
+- **database 表创建**：`app.env != production`（本地/测试）驱动打开时自动 `EnsureDatabaseQueueTable` 建表，便于直接运行；`app.env=production` **不自动建表**，由 `axon migrate` 在跑完文件迁移后调用 `queue.EnsureDatabaseQueueTable(app.DB(), cfg.Queue.Database.Table)` 幂等建表/补列（遵循 `queue.database.table`）；生产未迁移时 Publish/Consume 返回明确错误提示运行 `axon migrate`；`migrate:rollback` 不回滚/删除队列表，避免误删队列数据。
+- **sync 驱动（开发/测试）**：`Publish` 直接在调用方 goroutine 同步执行已通过 `Consume` 注册的 topic handler（handler panic 由 `Process` 恢复为 error），handler 错误直接返回给 `Publish`，不持久化、不重试、不写入死信；无订阅消费者时返回错误；`WithDelay` 返回 `ErrUnsupported`；`CheckProduction` 在 `app.env=production` 拒绝 `sync`。适合本地/测试不想启 worker/队列时。
+- **连接**：`redis` 驱动复用框架已有的 go-redis 连接；database 复用框架 GORM 默认连接；其余驱动各自建连接池。Provider 读 `queue.*`，按 `driver` 实例化并 `app.SetQueue`。
 - **幂等**：`Message.ID` 支持业务侧去重（消费端按 ID 判重），框架不强制，避免与业务事务边界冲突。
 
 ## 3. 配置
 
 ```go
 type QueueConfig struct {
-    Driver      string `mapstructure:"driver"`       // redis|rocketmq|rabbitmq|nsq
+    Driver      string `mapstructure:"driver"`       // redis|database|sync|rocketmq|rabbitmq|nsq
     Concurrency int    `mapstructure:"concurrency"`  // 消费并发
     RetryMax    int    `mapstructure:"retry_max"`    // 最大重试，超出进死信
     Redis       RedisQueueConfig    `mapstructure:"redis"`
+    Database    QueueDatabaseConfig `mapstructure:"database"`
     RocketMQ    RocketMQConfig      `mapstructure:"rocketmq"`
     RabbitMQ    RabbitMQConfig      `mapstructure:"rabbitmq"`
     NSQ         NSQConfig           `mapstructure:"nsq"`
+}
+
+type QueueDatabaseConfig struct {
+    Table        string        `mapstructure:"table"`         // 默认 queue_jobs
+    PollInterval time.Duration `mapstructure:"poll_interval"` // 默认 100ms
 }
 
 type RedisQueueConfig struct {
@@ -90,15 +101,19 @@ retry_max = 3
 [queue.redis]
 stream = "events"
 group = "app-consumer"
+
+[queue.database]
+table = "queue_jobs"
+poll_interval = "100ms"
 ```
 
 ## 4. 决策
 
 | 编号 | 问题 | 结论 |
 |---|---|---|
-| Q-9 | 消息队列 | 自建 `Queue` 接口 + 多驱动：Redis Streams / RocketMQ / RabbitMQ / NSQ，统一重试与死信 |
+| Q-9 | 消息队列 | 自建 `Queue` 接口 + 多驱动：Redis Streams / database / RocketMQ / RabbitMQ / NSQ + 开发/测试用 sync，统一重试与死信 |
 
 ## 5. 任务
 
 - T13 消息队列：`Queue` 接口 + 统一重试/死信 + redis 驱动，验收 `go test ./queue -run 'TestRedis|TestRetryDLQ'`
-- T14 队列云/独立驱动：rocketmq/rabbitmq/nsq 三驱动，验收各自单测 mock 走接口（有实例则真连往返）
+- T14 队列云/独立驱动：rocketmq/rabbitmq/nsq 三驱动 + database（GORM 表轮询/ack/重试/死信/延迟/lease）+ sync（开发同步执行，生产拒绝），验收各自单测 mock/数据库/同步走接口

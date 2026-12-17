@@ -170,13 +170,13 @@
 - **验收线**：`go test ./queue -run 'TestRedis|TestRetryDLQ|TestAck|TestDelay'` 全绿
 - **状态**：已实现
 
-### T14 队列驱动 rocketmq/rabbitmq/nsq
+### T14 队列驱动 rocketmq/rabbitmq/nsq/database/sync
 
-- **行为**：三驱动，`PublishOption/ConsumeOption` 收敛（Tag/RoutingKey/Delay/Concurrency）；NSQ 无延迟返回 `ErrUnsupported`；无实例降级内存 mock。
-- **文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go,memory.go,drivers.go,cloud_test.go}`
+- **行为**：三驱动，`PublishOption/ConsumeOption` 收敛（Tag/RoutingKey/Delay/Concurrency）；NSQ 无延迟返回 `ErrUnsupported`；无实例降级内存 mock；追加 `database` 驱动（GORM 表 `queue_jobs`：开发自动建表、生产由 `axon migrate` 调 `EnsureDatabaseQueueTable` 幂等建表、`poll_interval` 轮询、条件 UPDATE 抢占 + lease 续租、ack 删除/重试回写/死信、`available_at` 延迟、`table` 可配）与 `sync` 开发模式（`Publish` 同步执行已注册 Consumer handler，handler error/panic 转 error 返回，无消费者报错，`WithDelay` 返回 `ErrUnsupported`，生产被 `CheckProduction` 拒绝）；`NewWithDeps` 注入 Redis/DB（`New` 兼容旧签名）。
+- **文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go,memory.go,database.go,sync.go,drivers.go,cloud_test.go,database_test.go,sync_test.go}`、`config/{queue.go,defaults.go}`、`bootstrap/bootstrap.go`（`NewWithDeps` + `TestBootstrapDatabaseQueue`）
 - **依赖**：T13
-- **验收线**：`go test ./queue -run 'TestRocketMQ|TestRabbitMQ|TestNSQ|TestNSQUnsupported'`（mock）全绿；有实例真连往返一次
-- **状态**：已实现（mock 全绿；真连往返未执行——本机无 RocketMQ/RabbitMQ/NSQ 实例）
+- **验收线**：`go test ./queue -run 'TestRocketMQ|TestRabbitMQ|TestNSQ|TestNSQUnsupported|TestDatabase|TestSync'` 全绿；有实例真连往返一次
+- **状态**：已实现（mock/database/sync 全绿；RocketMQ/RabbitMQ/NSQ 真连往返未执行——本机无实例）
 
 ### T15 事件系统
 
