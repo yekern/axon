@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T104 已完成,T105-T107 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划(T96-T100)已排期,待实施;阶段 9 Bootstrap 拆分 T101-T105 已完成,T106-T107 待实施。
 
 ### 任务分类总览
 
@@ -1251,7 +1251,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`bootstrap/bootstrap.go`、`bootstrap/internal/bootflow/{flow.go,config_load.go,logger_trace.go,providers.go,*_test.go}`、`bootstrap/t92_test.go`、`bootstrap/bootstrap_test.go`、`docs/architecture/bootstrap.md`
 - **依赖**：T104
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/bootflow -count=1` 与 `-race` 全绿；失败启动全局快照恢复、多 Application logger/tracing 隔离、tracing 实例关闭、SealCore/Providers/Seal 边界、完整与 minimal profile 行为不回归；`bootstrap.go` 不再包含装配/路由器/校验大段实现。
-- **回归测试**：配置失败/Configure 失败/Provider 失败回滚、双应用 timezone/cipher/database/logger/tracing/cron 隔离、Gin mode serving 冲突、minimal CLI 命令；**状态**:未开始
+- **回归测试**：配置失败/Configure 失败/Provider 失败回滚、双应用 timezone/cipher/database/logger/tracing/cron 隔离、Gin mode serving 冲突、minimal CLI 命令；**状态**:已实现
 
 ### T106 CLI 命令层与 reencrypt 独立域拆分（P3）
 - **来源**：`run.go/serve.go/migrate.go/seed.go/keygen.go/routes.go/apidocs.go` 与启动 facade 混在同一包；`reencrypt.go` 720 行（Cobra + 批量事务 + JSONL 备份 + rollback）属于独立加密迁移工具，直接放大 bootstrap 包。

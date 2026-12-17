@@ -12,7 +12,7 @@
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [architecture/bootstrap.md](architecture/bootstrap.md) — Bootstrap 包拆分设计：职责边界 / 内部包 DAG / 迁移阶段与复杂度门禁
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T95 已完成；T96–T100 后续治理规划待排期；T101–T104 已完成，T105–T107 Bootstrap 架构拆分待排期）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T95 已完成；T96–T100 后续治理规划待排期；T101–T105 已完成，T106–T107 Bootstrap 架构拆分待排期）
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）

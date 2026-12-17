@@ -321,3 +321,20 @@ T104 将 412 行 `assemble` 和 `assembleMinimal` 迁入 `bootstrap/internal/ass
 | `go list -deps ./cmd` | 989 | 990 |
 
 装配语义保持：Options 注入跳过默认构造、资源 close hook 注册时机与 LIFO 顺序、queue tracing 包裹时机、event dispatcher/notifier 默认对象识别与 provider 后重绑均由 `Result.Defaults` 显式传递；`bootstrapWithProfile` 仍保留启动编排与回滚（T105 继续迁移到 `internal/bootflow`）。
+
+### T105 后增量度量
+
+T105 将 `bootstrapWithProfile` / `bootProfile` / `applyEnv` / `registerProbes` 迁入 `bootstrap/internal/bootflow`，按 `flow.go` 编排（profile、runtime 激活、失败回滚、日志/追踪实例、assemble/routerwire、Providers、Seal）并拆出 `config_load.go`、`logger_trace.go`、`providers.go`、`probes.go`；公共 `bootstrap.go` 只保留 `Bootstrap` 与 `bootstrapMinimal` 两个 facade 委托。
+
+| 指标 | T104 后 | T105 后 |
+|---|---:|---:|
+| bootstrap 根包总行数 | 7250 | 6849 |
+| 根包生产代码行数 | 1945 | 1544 |
+| 根包测试行数 | 5305 | 5305 |
+| `bootstrap/bootstrap.go` | 426 | 25 |
+| `bootstrap/internal` 包数 | 4 | 5 |
+| `bootstrap/internal/bootflow` 生产代码 | — | 505（5 个文件，最大 flow.go 247 行） |
+| `go list -deps ./bootstrap` | 982 | 983 |
+| `go list -deps ./cmd` | 990 | 991 |
+
+`bootflow` 保留原有启动步骤、配置/Configure 顺序、logger/tracing per-Application 安装与失败回滚、全局 epoch 所有权检查、minimal/full profile 分支、Providers/Seal/路由 materialize 错误包装；不反向 import 公共 `bootstrap`。
