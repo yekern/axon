@@ -59,6 +59,7 @@
 | 表单验证 | `go-playground/validator/v10` | 结构体 tag 校验 + i18n 错误消息 |
 | 会话 | 自研 `Session` + gocache 后端 | 服务端会话，cookie 只放不透明 ID |
 | CSRF | 自研 `CSRF` 中间件 | 同步令牌，存 session，恒定时间比较 |
+| 业务 Cookie | `cookie.Manager` + `[cookie]` 默认配置 | raw / HMAC 签名 / AES-GCM 加密业务 cookie；不改 session cookie |
 
 ## 4. 组件全景（索引）
 
@@ -77,6 +78,7 @@
 | 分布式锁 | [lock.md](lock.md) | Q-32 |
 | 通知（多通道） | [notification.md](notification.md) | Q-33 |
 | 追踪（OTel） | [tracing.md](tracing.md) | Q-34 |
+| 业务 Cookie（签名/加密） | [cookie.md](cookie.md) | Q-35 |
 | 日志（gorm/gin 适配 + 轮转） | [logger.md](logger.md) | Q-8 |
 | 文件存储（6 驱动） | [storage.md](storage.md) | Q-7 |
 | 消息队列（4 驱动） | [queue.md](queue.md) | Q-9 |
@@ -124,6 +126,7 @@ type Config struct {
     Sms      SmsConfig      `mapstructure:"sms"`       // driver + 各厂商配置（sms.md）
     Mail     MailConfig     `mapstructure:"mail"`      // driver + 各后端配置（mail.md）
     Session  SessionConfig  `mapstructure:"session"`   // cookie/ttl/secure/same_site（session.md）
+    Cookie   CookieConfig   `mapstructure:"cookie"`    // path/domain/secure/http_only/same_site/max_age（cookie.md）
     View     ViewConfig     `mapstructure:"view"`      // dir（view.md）
     Vite     ViteConfig     `mapstructure:"vite"`      // enabled/public_dir/build_dir/hot_file（vite.md）
     Tracing  TracingConfig  `mapstructure:"tracing"`   // enabled/endpoint/sample_ratio（tracing.md）
@@ -140,6 +143,15 @@ type AppConfig struct {
     Timezone string `mapstructure:"timezone"`    // 全局时区，默认 UTC；bootstrap 设 time.Local，cron/logger 缺省跟随
     IDStrategy string `mapstructure:"id_strategy"` // snowflake|auto（database.Model 主键策略，默认 snowflake；uuid 用 UUIDModel）
     SnowflakeNode int64 `mapstructure:"snowflake_node"` // 雪花节点号 0..1023（默认 1；多实例必须各自不同）
+}
+
+type CookieConfig struct {
+    Path     string `mapstructure:"path"`      // 默认 "/"
+    Domain   string `mapstructure:"domain"`
+    Secure   bool   `mapstructure:"secure"`
+    HttpOnly bool   `mapstructure:"http_only"` // 默认 true
+    SameSite string `mapstructure:"same_site"` // lax|strict|none，默认 lax
+    MaxAge   int    `mapstructure:"max_age"`   // 秒；0=会话 cookie
 }
 
 type ServerConfig struct {
@@ -499,6 +511,14 @@ same_site = "lax"
 domain = ""
 path = "/"
 
+[cookie]              # 业务 cookie 默认属性（session cookie 仍用上面的 [session]）
+path = "/"
+domain = ""
+secure = false        # 生产 HTTPS 设 true
+http_only = true
+same_site = "lax"     # lax | strict | none；none 必须配 secure=true
+max_age = 0           # 秒；0=会话 cookie
+
 [csrf]
 enabled = true
 header_name = "X-CSRF-Token"
@@ -546,7 +566,7 @@ trust_proxy = true
 | Q-18 | 表单验证 | validator/v10 + i18n 错误消息 + `Context.BindAndValidate` | [validate.md](validate.md) |
 | Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存 gocache） | [session.md](session.md) |
 | Q-20 | CSRF | 自研同步令牌，token 存 session，恒定时间比较 | [session.md](session.md) |
-| Q-21 | make 命令 | 文件生成八类（model/handler/service/provider/migration/middleware/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
+| Q-21 | make 命令 | 文件生成九类（model/handler/service/provider/command/migration/middleware/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
 | Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供 Factory + Seeder + `axon seed` | [factory.md](factory.md) |
 | Q-23 | 包分层 | 单向 DAG：support → 叶子 → router → middleware → bootstrap；Context 方法集中在 router 增量添加 | [core-architecture.md](core-architecture.md) |
 | Q-24 | gorm 二次封装 | 约定优先（减少 tag）+ Model 基类（雪花 ID/软删）+ 泛型 Repository + DB() 逃逸口；不重写 tag/DSL | [database.md](database.md) |
@@ -560,6 +580,8 @@ trust_proxy = true
 | Q-32 | 分布式锁 | 抽 cron 的 SET NX + Lua 续期/owner 校验为通用 `lock.Lock`，后端跟随 gocache | [lock.md](lock.md) |
 | Q-33 | 通知 | 多通道编排层，复用 mail/sms/ws，单通道失败隔离 | [notification.md](notification.md) |
 | Q-34 | 追踪 | OpenTelemetry OTLP，埋 gin/gorm/httpclient/queue，与 request-id 打通 | [tracing.md](tracing.md) |
+| Q-35 | 业务 Cookie | 独立 `cookie` 包 + `[cookie]` 默认配置，raw/签名/AES-GCM 加密；session cookie 保持独立 | [cookie.md](cookie.md) |
+| Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter + `make command`；业务命令注册后自动 `defer shutdownBooted()`，返回/报错路径均清理单例资源 | [scaffold.md](scaffold.md) |
 
 ## 8. 目录结构
 
@@ -608,6 +630,8 @@ axon/
 ├── session/
 │   ├── session.go            # Session + Get/Set/Delete/Save/Destroy
 │   └── manager.go            # Manager + 中间件 + cookie 处理
+├── cookie/
+│   └── cookie.go             # Manager：业务 cookie 默认属性/签名/加密
 ├── csrf/
 │   └── csrf.go               # CSRF 中间件 + Token
 ├── config/

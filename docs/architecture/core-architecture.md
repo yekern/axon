@@ -411,10 +411,12 @@ type CommandProvider interface {
 | `routes:list` | T8 | 打印路由/权限清单 |
 | `key:generate` | T8 | 生成 `app.key` 与 `jwt.secret` 两个独立密钥 |
 | `new` | T9 | 脚手架骨架生成 |
-| `make` | T9b | 文件生成（八类） |
+| `make` | T9b | 文件生成（九类，含 `command`） |
 | `seed` | T28 | 数据填充（factory/seeder） |
 
-根命令 `axon` 由 T8 建（`cmd/` 包 + 四个内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。
+根命令 `axon` 由 T8 建（`cmd/` 包 + 内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。
+
+**业务命令生命周期**：`bootstrap.NewRootCommand` 在业务 `CommandProvider.Register` 完成后，对新增命令树节点（`RunE`/`Run` 及嵌套子命令）统一包装 `defer shutdownBooted()`。业务命令在 `RunE` 中调用 `boot()` 后，无论正常返回还是返回 error，都会执行 close hooks（DB/Redis/queue/cron/logger 轮转等）和 `logger.Sync()`，不泄漏单例资源。脚手架生成项目的 starter 见 `app/console/hello.go`（`axon make command <Name>` 生成同类骨架）。
 
 ## 7. 决策
 

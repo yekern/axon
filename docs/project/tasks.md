@@ -130,7 +130,7 @@
 
 ### T9 脚手架生成器（new）
 
-- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）、`internal/`（models/services/handlers，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` 渲染首页，路由 `/`(web) + `/api/ping`/`/api/echo`；`new` 无参列模板。
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、`config.toml`、`.env.example`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）、`app/console/`（hello 业务命令 starter）、`internal/`（models/services/handlers，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` 渲染首页，路由 `/`(web) + `/api/ping`/`/api/echo`；`new` 无参列模板。
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
 - **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
@@ -138,7 +138,7 @@
 
 ### T9b make 命令（文件生成）
 
-- **行为**：`axon make model/handler/service/provider/migration/middleware/factory/seeder` 八类，项目目录内按模板生成单文件（`make provider` 生成 `app/provider_<name>.go` 的 `package app` 骨架）；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
+- **行为**：`axon make model/handler/service/provider/command/migration/middleware/factory/seeder` 九类，项目目录内按模板生成单文件（`make provider` 生成 `app/provider_<name>.go` 的 `package app` 骨架；`make command` 生成 `app/console/<name>.go` 的 `package console` 骨架）；命名转换（snake→Pascal）+ model `--fields` 解析；非项目目录报错。
 - **文件**：`scaffold/templates/make/`、`cmd/make.go`
 - **依赖**：T9
 - **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
@@ -360,6 +360,16 @@
 - **文件**：`factory/{factory.go,factory_test.go}`、`seed/{seeder.go,seeder_test.go}`、`bootstrap/{seed.go,run.go,run_test.go}`、`scaffold/templates/make/{factory.go.tmpl,seeder.go.tmpl}`、`scaffold/make_test.go`
 - **依赖**：T3、T8（根命令）、T9b（make factory/seeder 模板）
 - **验收线**：`go test ./factory -run 'TestDefine|TestMake|TestCreate|TestCount|TestState|TestSeed|TestOverride'` 全绿；`axon make factory User` 生成可编译文件；`axon seed --only users` 跑通一个 seeder；production 无 `--force` 拒绝执行
+- **状态**：已实现
+
+---
+
+### T40 业务 Cookie 封装
+
+- **行为**：`cookie.Manager` + `[cookie]` 配置（path/domain/secure/http_only/same_site/max_age，默认 `/`、`http_only=true`、`lax`、`max_age=0`）；提供 `Get/Set/Delete`（单次 `WithPath/WithDomain/WithMaxAge/WithHttpOnly/WithSecure/WithSameSite` 覆盖、同名 Set-Cookie 去重、删除用 Max-Age=-1+过期时间）、`SetSigned/GetSigned`（HMAC-SHA256 恒定时间校验）与 `SetEncrypted/GetEncrypted`（复用 `crypt.Cipher` AES-GCM 与密钥版本轮换）；篡改/缺失/错密钥返回缺失；配置启动校验（same_site 仅 lax|strict|none，none 要求 secure=true，max_age≥0）；bootstrap 在 cipher 后装配，`Application.Cookie()` 访问器，`router.Context.Cookies()` 通过 KV `support.CookieKey` 请求注入；不改 session cookie 行为。
+- **文件**：`cookie/{cookie.go,cookie_test.go}`、`config/{cookie.go,config.go,defaults.go,config_test.go}`、`app.go`、`app_cookie.go`、`router/{context_cookie.go,context_cookie_test.go}`、`support/keys.go`、`bootstrap/{bootstrap.go,bootstrap_test.go}`
+- **依赖**：T2(config)、T16(crypt)
+- **验收线**：`go test ./cookie ./config` 与 `go test ./router -run TestContextCookies`、`go test ./bootstrap -run 'TestBootstrapCookie|TestBootstrapRejectsInvalidCookieConfig'` 全绿；默认属性/覆盖/去重/删除/签名篡改/加密与错密钥/无 cipher/Context 注入/非法配置均覆盖
 - **状态**：已实现
 
 ---
