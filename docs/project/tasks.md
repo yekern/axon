@@ -590,11 +590,11 @@
 
 - **来源**：F-14、P-4（无重连、无 publisher confirm、按毫秒创建无界 durable delay 队列）
 - **行为**：RabbitMQ 驱动增加连接/channel 监控重建；启用 publisher confirm/mandatory 并传播发布失败；延迟队列使用有界/可回收策略（限制 TTL 类别、队列清理/上限），保持 `WithDelay` 语义；不新增新 broker 能力接口。
-- **文件**：`queue/rabbitmq.go`、`queue/rabbitmq_test.go`（新增或扩展现有 `queue/cloud_test.go`）、`docs/architecture/queue.md`
+- **文件**：`queue/rabbitmq.go`、`queue/rabbitmq_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
 - **依赖**：T14
 - **验收线**：`go test ./queue` 全绿；无 broker 时仍走 mock fallback；有 broker 集成测试时连接关闭后能恢复消费/发布，publish 确认失败返回错误，延迟队列数量受控/空闲可回收。
 - **回归测试**：使用可替换的 AMQP 接口/fake 或 CI RabbitMQ 容器测试：断线重连、confirm 失败、不同延迟 TTL、队列回收；无 broker 环境使用 build tag/集成测试跳过并明确报告。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T59 Shutdown 期间 handler/WebSocket drain（必须修复 · P1）
 
