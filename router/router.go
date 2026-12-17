@@ -38,11 +38,14 @@ type Router struct {
 
 	services func(*Context) // per-request service injector (bootstrap)
 
-	ws        *websocket.Manager  // websocket hub (set via SetWebSocket)
-	i18n      *i18n.Manager       // localization (set via SetI18n)
-	validator *validate.Validator // struct validation (set via SetValidator)
-	pool      sync.Pool
-	built     bool
+	beforeRouting []func(*http.Request) // request rewriters run before gin matches the route (e.g. method override)
+	maxBodyBytes  int64                 // pre-routing body limit (0 = unlimited; route-chain BodyLimit still applies)
+	fallback      HandlerFunc           // unmatched GET/HEAD handler (Fallback)
+	ws            *websocket.Manager    // websocket hub (set via SetWebSocket)
+	i18n          *i18n.Manager         // localization (set via SetI18n)
+	validator     *validate.Validator   // struct validation (set via SetValidator)
+	pool          sync.Pool
+	built         bool
 }
 
 // NewRouter creates a Router over a bare gin engine (no default middleware;
