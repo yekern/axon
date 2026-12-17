@@ -455,7 +455,9 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	// overrides (SetQueue/SetMailer/SetSMS/SetWebSocket) take effect. Custom
 	// dispatchers/notifiers installed by providers/options are left untouched.
 	if defaults.dispatcher != nil && app.EventDispatcher() == defaults.dispatcher {
-		defaults.dispatcher.SetQueue(app.Queue(), cfg.App.Name+".events")
+		if q := app.Queue(); q != nil {
+			defaults.dispatcher.SetQueue(q, cfg.App.Name+".events")
+		}
 	}
 	if defaults.notifier != nil && app.Notifier() == defaults.notifier {
 		defaults.notifier.Rebind(app.Mailer(), app.SMS(), app.WebSocket(), app.Queue())
@@ -527,6 +529,9 @@ func registerProbes(app *axon.Application) {
 		return sqlDB.PingContext(ctx)
 	})
 	app.RegisterProbe("redis", func() error {
+		if cfg := app.Config(); cfg != nil && !cfg.Redis.IsEnabled() {
+			return nil
+		}
 		rc := app.Redis()
 		if rc == nil {
 			return errors.New("redis unavailable")
@@ -549,6 +554,9 @@ func registerProbes(app *axon.Application) {
 		return nil
 	})
 	app.RegisterProbe("queue", func() error {
+		if cfg := app.Config(); cfg != nil && !cfg.Queue.IsEnabled() {
+			return nil
+		}
 		q := app.Queue()
 		if q == nil {
 			return errors.New("queue unavailable")
@@ -747,19 +755,21 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 
 	rc := opts.Redis
-	if rc == nil {
+	if rc == nil && cfg.Redis.IsEnabled() {
 		rc = redis.New(cfg.Redis)
 	}
-	// Store the client before Ping so a ping failure still closes its pools.
-	app.SetRedis(rc)
-	app.OnClose(func() {
-		if c := app.Redis(); c != nil && c != rc {
-			_ = c.Close()
+	if rc != nil {
+		// Store the client before Ping so a ping failure still closes its pools.
+		app.SetRedis(rc)
+		app.OnClose(func() {
+			if c := app.Redis(); c != nil && c != rc {
+				_ = c.Close()
+			}
+		})
+		app.OnClose(func() { _ = rc.Close() })
+		if err := rc.Ping(ctx).Err(); err != nil {
+			return fmt.Errorf("bootstrap: redis: %w", err)
 		}
-	})
-	app.OnClose(func() { _ = rc.Close() })
-	if err := rc.Ping(ctx).Err(); err != nil {
-		return fmt.Errorf("bootstrap: redis: %w", err)
 	}
 
 	// Only construct the default cache when no override is supplied, so an
@@ -789,14 +799,16 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	}
 
 	j := opts.JWT
-	if j == nil {
+	if j == nil && cfg.JWT.IsEnabled() {
 		var err error
 		j, err = auth.NewGuardRegistry(cfg.JWT, c)
 		if err != nil {
 			return fmt.Errorf("bootstrap: jwt: %w", err)
 		}
 	}
-	app.SetJWT(j)
+	if j != nil {
+		app.SetJWT(j)
+	}
 
 	var authorizer auth.Authorizer = auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute)
 	if opts.Authorizer != nil {
@@ -826,35 +838,42 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.OnClose(func() { hc.CloseIdleConnections() })
 
 	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
-	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
-		return fmt.Errorf("bootstrap: queue: %w", err)
-	}
-	if cfg.App.Env == "production" {
-		switch cfg.Queue.Driver {
-		case "nsq", "rocketmq":
-			app.Logger().Warn("queue driver is experimental and has not been verified against a real broker; batch ack/failover semantics require independent integration acceptance",
-				zap.String("queue.driver", cfg.Queue.Driver))
+	var q queue.Queue
+	if cfg.Queue.IsEnabled() {
+		if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {
+			return fmt.Errorf("bootstrap: queue: %w", err)
 		}
-	}
-	q, err := queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.QueueDrivers...)
-	if err != nil {
-		return fmt.Errorf("bootstrap: queue: %w", err)
-	}
-	// Wrap before event/notification consume the queue so those paths are
-	// traced too (no-op unchanged when tracing is disabled).
-	q = tracing.OnQueue(q)
-	app.SetQueue(q)
-	app.OnClose(func() {
-		if cur := app.Queue(); cur != nil && !sameInstance(cur, q) {
-			_ = cur.Close()
+		if cfg.App.Env == "production" {
+			switch cfg.Queue.Driver {
+			case "nsq", "rocketmq":
+				app.Logger().Warn("queue driver is experimental and has not been verified against a real broker; batch ack/failover semantics require independent integration acceptance",
+					zap.String("queue.driver", cfg.Queue.Driver))
+			}
 		}
-	})
-	app.OnClose(func() { _ = q.Close() })
+		q, err = queue.NewWithDeps(cfg.Queue, queue.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.QueueDrivers...)
+		if err != nil {
+			return fmt.Errorf("bootstrap: queue: %w", err)
+		}
+		// Wrap before event/notification consume the queue so those paths are
+		// traced too (no-op unchanged when tracing is disabled).
+		q = tracing.OnQueue(q)
+		app.SetQueue(q)
+		app.OnClose(func() {
+			if cur := app.Queue(); cur != nil && !sameInstance(cur, q) {
+				_ = cur.Close()
+			}
+		})
+		app.OnClose(func() { _ = q.Close() })
+	}
 
 	// event dispatcher (bridged to <app>.events via the queue).
 	dispatcher := opts.EventDispatcher
 	if dispatcher == nil {
-		dispatcher = event.NewDispatcher(event.WithQueue(q, cfg.App.Name+".events"))
+		if q != nil {
+			dispatcher = event.NewDispatcher(event.WithQueue(q, cfg.App.Name+".events"))
+		} else {
+			dispatcher = event.NewDispatcher()
+		}
 		if defaults != nil {
 			defaults.dispatcher = dispatcher
 		}
@@ -868,9 +887,12 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.OnClose(func() { dispatcher.Close() })
 
 	// i18n (locale files; missing/malformed → startup failure).
-	m, err := i18n.New(cfg.I18n)
-	if err != nil {
-		return fmt.Errorf("bootstrap: i18n: %w", err)
+	var m *i18n.Manager
+	if cfg.I18n.IsEnabled() {
+		m, err = i18n.New(cfg.I18n)
+		if err != nil {
+			return fmt.Errorf("bootstrap: i18n: %w", err)
+		}
 	}
 	app.SetI18n(m)
 
@@ -989,26 +1011,29 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	app.OnClose(func() { scheduler.Stop() })
 
 	// websocket hub (redis bus when enabled and available).
-	var bus websocket.Bus
-	if cfg.WS.BusEnabled && app.Redis() != nil {
-		channel := strings.TrimSpace(cfg.WS.BusChannel)
-		if channel == "" {
-			appName := strings.TrimSpace(app.Name())
-			if appName == "" {
-				appName = cfg.App.Name
+	var wsMgr *websocket.Manager
+	if cfg.WS.IsEnabled() {
+		var bus websocket.Bus
+		if cfg.WS.BusEnabled && app.Redis() != nil {
+			channel := strings.TrimSpace(cfg.WS.BusChannel)
+			if channel == "" {
+				appName := strings.TrimSpace(app.Name())
+				if appName == "" {
+					appName = cfg.App.Name
+				}
+				channel = websocket.DefaultBusChannel(appName, cfg.App.Env)
 			}
-			channel = websocket.DefaultBusChannel(appName, cfg.App.Env)
+			bus = websocket.NewRedisBus(app.Redis(), channel)
 		}
-		bus = websocket.NewRedisBus(app.Redis(), channel)
+		wsMgr = websocket.NewManager(cfg.WS, bus)
+		app.SetWebSocket(wsMgr)
+		app.OnClose(func() {
+			if m := app.WebSocket(); m != nil && m != wsMgr {
+				m.Close()
+			}
+		})
+		app.OnClose(func() { wsMgr.Close() })
 	}
-	wsMgr := websocket.NewManager(cfg.WS, bus)
-	app.SetWebSocket(wsMgr)
-	app.OnClose(func() {
-		if m := app.WebSocket(); m != nil && m != wsMgr {
-			m.Close()
-		}
-	})
-	app.OnClose(func() { wsMgr.Close() })
 
 	// notification orchestrator (mail/sms/websocket + queue for async; cache
 	// backing per-channel delivery dedup is rebound after providers).

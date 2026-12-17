@@ -4,7 +4,8 @@ import "time"
 
 // QueueConfig holds the message-queue backend settings.
 type QueueConfig struct {
-	Driver      string              `mapstructure:"driver"` // redis|database|sync|rocketmq|rabbitmq|nsq
+	Enabled     *bool               `mapstructure:"enabled"` // nil/true enabled; false skips queue construction/workers
+	Driver      string              `mapstructure:"driver"`  // redis|database|sync|rocketmq|rabbitmq|nsq
 	Concurrency int                 `mapstructure:"concurrency"`
 	RetryMax    int                 `mapstructure:"retry_max"`
 	Redis       RedisQueueConfig    `mapstructure:"redis"`
@@ -13,6 +14,9 @@ type QueueConfig struct {
 	RabbitMQ    RabbitMQConfig      `mapstructure:"rabbitmq"`
 	NSQ         NSQConfig           `mapstructure:"nsq"`
 }
+
+// IsEnabled reports whether queue assembly is enabled (nil defaults true).
+func (c QueueConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // QueueDatabaseConfig holds the database-backed queue settings.
 type QueueDatabaseConfig struct {

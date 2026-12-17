@@ -32,6 +32,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("database.default", "main")
 
 	// redis
+	v.SetDefault("redis.enabled", true)
 	v.SetDefault("redis.addr", "127.0.0.1:6379")
 	v.SetDefault("redis.password", "")
 	v.SetDefault("redis.db", 0)
@@ -58,6 +59,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("cache.database.table", "cache_entries")
 
 	// jwt (multi-guard; per-guard defaults applied by auth.NewJWTManager)
+	v.SetDefault("jwt.enabled", true)
 	v.SetDefault("jwt.default", "default")
 	v.SetDefault("jwt.secret", "")
 
@@ -76,6 +78,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("log.file.compress", true)
 
 	// ws
+	v.SetDefault("ws.enabled", true)
 	v.SetDefault("ws.path", "/ws")
 	v.SetDefault("ws.handshake_timeout", 10)
 	v.SetDefault("ws.heartbeat", 30)
@@ -89,6 +92,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("storage.disks.local.path", "/storage")
 
 	// queue
+	v.SetDefault("queue.enabled", true)
 	v.SetDefault("queue.driver", "redis")
 	v.SetDefault("queue.concurrency", 10)
 	v.SetDefault("queue.retry_max", 3)
@@ -108,6 +112,7 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("queue.nsq.lookupd", []string{})
 
 	// i18n
+	v.SetDefault("i18n.enabled", true)
 	v.SetDefault("i18n.default", "zh")
 	v.SetDefault("i18n.languages", []string{"zh", "en"})
 	v.SetDefault("i18n.dir", "./locales")

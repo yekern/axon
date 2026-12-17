@@ -56,10 +56,6 @@ type Driver interface {
 	Open(cfg *config.MailConfig) (Mailer, error)
 }
 
-func defaultDrivers() []Driver {
-	return []Driver{smtpDriver{}, aliyunDriver{}, tencentDriver{}, sendcloudDriver{}, logDriver{}}
-}
-
 func mergeDrivers(builtin, custom []Driver) []Driver {
 	if len(custom) == 0 {
 		return builtin

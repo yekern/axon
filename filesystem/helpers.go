@@ -12,6 +12,16 @@ import (
 	"github.com/yekern/axon/config"
 )
 
+// normalizeDomain strips any scheme and trailing slash so URL/Get/SignedURL
+// prepend https:// exactly once (Kodo's MakePrivateURL wants a bare domain).
+func normalizeDomain(domain string) string {
+	domain = strings.TrimSpace(domain)
+	domain = strings.TrimSuffix(domain, "/")
+	domain = strings.TrimPrefix(domain, "https://")
+	domain = strings.TrimPrefix(domain, "http://")
+	return domain
+}
+
 // newCloudTransport returns a shared transport shape with bounded dial/TLS/
 // response-header timeouts. No overall Client.Timeout is used so streaming
 // uploads/downloads are not cut off mid-body.

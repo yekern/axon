@@ -14,6 +14,7 @@
 | `axon new <module>` | 生成业务项目骨架;无参列出模板;拒绝覆盖非空目录 |
 | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
+| `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
 
 - `--config <path>` 全局 flag 指定配置文件(默认 `./config.toml`);命令惰性 boot,`key:generate`/`help` 不需要加载配置/DB。
 
@@ -53,6 +54,37 @@ func (c *ReportCommand) Register(root *cobra.Command, boot func() (*axon.Applica
 - 把 `NewReport()` 加入 `app.Commands` 切片即可注册。
 - `bootstrap.NewRootCommand` 会在业务命令注册后自动包装新命令树(包含挂在已有父命令下的新子命令):`RunE`/`Run` 结束时执行 `shutdownBooted()`(close hooks + `logger.Sync()`),无论成功还是返回错误,资源不泄漏。
 - 生成:`axon make command Report` -> `app/console/report.go`(`package console`)。
+
+## 2.1 最小 API 运行时与按需能力(T83)
+
+不需要 Redis/JWT/i18n/云 SDK 的纯 JSON API 可直接使用 `github.com/yekern/axon/minimal`：
+
+```go
+package main
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/yekern/axon/minimal"
+)
+
+func main() {
+	_ = minimal.Run(minimal.Options{
+		Name: "minimal-api",
+		Register: func(e *gin.Engine) error {
+			e.GET("/api/ping", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"pong": true}) })
+			return nil
+		},
+	})
+}
+```
+
+- `minimal.New(minimal.Options{ConfigPath, ConfigSections, Configure, Register, Middlewares})` 用于测试/嵌入；`App.Handler()`、`App.Run(ctx)` 提供 HTTP 与优雅关闭；内置 `/healthz`、`/readyz`。
+- 该包依赖图不含 Redis/JWT/i18n/数据库驱动/Storage/Queue/云 SDK；`scripts/measure-minimal.sh` 可复现度量（当前环境：minimal 382 个依赖包、CLI 983 个；二进制约 22 MiB vs 109 MiB）。
+- 完整 `bootstrap` 运行时支持按配置关闭未用能力：`[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false`（默认均 true，`*bool` nil 视为 true；关闭后对应组件/探针不创建）。例如关闭 Redis+queue+ws 后完整服务不再需要 Redis 运行；但依赖 JWT/I18n/WS/Queue 的路由应同时移除或保持开启。
+- **核心-only 构建标签**：`go build -tags axon_core ./...` / 生成项目 `go mod tidy -tags axon_core && go build -tags axon_core ./...` 会排除可选云存储/云短信/云邮件与 RocketMQ/RabbitMQ/NSQ SDK（保留 local storage、log/smtp mail、log sms、redis/database/sync queue；按需云驱动仍可通过 `bootstrap.Options.*Drivers` 注入）。默认构建不传 tag，保持完整内置驱动。
+- 生成项目默认仍是完整能力模板；如只需要核心 API，可按上面的 `minimal` 示例新建最小入口，或在完整项目使用 `-tags axon_core` 精简依赖。
 
 ## 3. 生成项目模板与注册约定
 

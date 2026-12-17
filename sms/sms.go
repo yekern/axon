@@ -163,10 +163,6 @@ type Driver interface {
 	Open(cfg *config.SmsConfig) (Sender, error)
 }
 
-func defaultDrivers() []Driver {
-	return []Driver{aliyunDriver{}, tencentDriver{}, huaweiDriver{}, logDriver{}}
-}
-
 func mergeDrivers(builtin, custom []Driver) []Driver {
 	if len(custom) == 0 {
 		return builtin

@@ -1,3 +1,5 @@
+// Core-only builds can exclude optional cloud/broker SDKs:
+//   go mod tidy -tags axon_core && go build -tags axon_core ./...
 module {{.Module}}
 
 go 1.27.3

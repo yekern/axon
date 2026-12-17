@@ -16,6 +16,8 @@ go run . seed           # 运行 starter PostSeeder（写入 2 条 post 记录�
 go run . serve          # 启动 HTTP 服务（默认 :8080）
 ```
 
+> 纯 API 最小运行时：使用 `github.com/yekern/axon/minimal`（仅 config/logger/gin，不引入 Redis/JWT/i18n/云 SDK）；核心-only 构建设置 `go mod tidy -tags axon_core && go build -tags axon_core ./...`。完整 bootstrap 也支持 `[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false` 关闭未用能力。
+
 常用命令：
 
 | 命令 | 说明 |

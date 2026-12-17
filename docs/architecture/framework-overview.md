@@ -110,6 +110,14 @@
 
 边界：`support/` 只放跨包共享值类型/context key；`util` 不替代 [crypt.md](crypt.md)（app.key/HMAC/哈希/GORM `Encrypted`）、[queue.md](queue.md) 的重试/死信语义或 [event.md](event.md) worker pool（panic 恢复）。生成项目 `go.mod` 不再引入 lancet；`examples/utils.go` 展示用法，脚手架命名转换复用 `util.ToSnakeCase`/`util.ToPascalCase`。
 
+## 5.1 默认与可选依赖、最小 API 运行时（T83）
+
+- **最小 API 运行时**：新增 `github.com/yekern/axon/minimal`，只依赖 `config` + `logger` + `gin` + 标准库，提供 `minimal.New(Options)`、`App.Handler()`、`App.Engine()`、`App.Run(ctx)` 与 `minimal.Run(Options)`（SIGINT/SIGTERM 优雅关闭）。它不装配 Redis、JWT、i18n、数据库驱动、Storage/Queue/Mail/SMS 或云 SDK；适合纯 JSON API/健康检查服务。完整能力仍由 `bootstrap` 装配。
+- **云/外部 Broker SDK 受控构建标签**：`-tags axon_core` 排除可选云存储（s3/oss/cos/obs/kodo）、云短信（aliyun/tencent/huawei）、云邮件（aliyun/tencent/sendcloud）以及 RocketMQ/RabbitMQ/NSQ 队列驱动；保留 core 驱动（storage local、sms/mail log(+smtp)、queue redis/database/sync）。自定义/可选驱动仍可通过 `bootstrap.Options.*Drivers` 注入。默认构建（不传 tag）保持完整内置驱动与既有行为。
+- **按配置按需装配（serve/完整 bootstrap）**：`[redis] enabled`、`[jwt] enabled`、`[i18n] enabled`、`[ws] enabled`、`[queue] enabled` 默认均为 true（`*bool`，Go 结构体零值 nil 也按 true 处理）；显式 `false` 时对应客户端/管理器/探针不初始化（如关闭 Redis+queue+ws 后无需 Redis 可用）。`[cron] enabled`、`[tracing] enabled`、`[ratelimit] enabled` 等既有开关继续生效；依赖被关闭组件的路由/调用会明确失败，不会静默降级。
+- **度量**：`scripts/measure-minimal.sh` 可复现依赖图与体积对比。当前环境实测（macOS arm64，Go 1.27.4）：`minimal` 包依赖 382 个包、`go list -deps ./cmd` 983 个包；`cmd` 依赖图含 178 个云/经纪人 SDK 匹配，`-tags axon_core` 为 0；`axon` CLI 二进制约 109 MiB，`examples/minimal` 约 22 MiB。数字随平台/依赖版本变化，但结构差异来自不引入可选栈。
+- **生成项目**：默认模板仍使用完整 `bootstrap`；核心-only 构建可在生成项目执行 `go mod tidy -tags axon_core && go build -tags axon_core ./...`，纯最小 API 可按 [cli-scaffold.md](../manual/cli-scaffold.md) 使用 `minimal` 包。
+
 ## 6. 配置契约
 
 顶层 `Config` 结构（各子结构字段语义见对应能力文档）：

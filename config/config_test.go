@@ -470,3 +470,39 @@ password = "pa$$word"
 		t.Fatalf("password = %q, want literal $$ preserved", got)
 	}
 }
+
+func TestCapabilityEnabledFlagsDefaultAndDisable(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	defaults, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load defaults: %v", err)
+	}
+	if !defaults.Redis.IsEnabled() || !defaults.JWT.IsEnabled() || !defaults.I18n.IsEnabled() ||
+		!defaults.WS.IsEnabled() || !defaults.Queue.IsEnabled() {
+		t.Fatal("capability flags should default enabled")
+	}
+	content := `[redis]
+enabled = false
+[jwt]
+enabled = false
+[i18n]
+enabled = false
+[ws]
+enabled = false
+[queue]
+enabled = false
+`
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load disabled flags: %v", err)
+	}
+	if cfg.Redis.IsEnabled() || cfg.JWT.IsEnabled() || cfg.I18n.IsEnabled() || cfg.WS.IsEnabled() || cfg.Queue.IsEnabled() {
+		t.Fatalf("flags not disabled: redis=%v jwt=%v i18n=%v ws=%v queue=%v",
+			cfg.Redis.IsEnabled(), cfg.JWT.IsEnabled(), cfg.I18n.IsEnabled(), cfg.WS.IsEnabled(), cfg.Queue.IsEnabled())
+	}
+}

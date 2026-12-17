@@ -1,3 +1,5 @@
+//go:build !axon_core
+
 package filesystem
 
 import (
@@ -185,16 +187,6 @@ func (k *kodoStorage) SignedURL(_ context.Context, key string, ttl time.Duration
 func (k *kodoStorage) UploadURL(context.Context, string, time.Duration) (string, error) {
 	// Kodo direct upload uses an upload token (form POST), not a presigned URL.
 	return "", ErrUnsupported
-}
-
-// normalizeDomain strips any scheme and trailing slash so URL/Get/SignedURL
-// prepend https:// exactly once (Kodo's MakePrivateURL wants a bare domain).
-func normalizeDomain(domain string) string {
-	domain = strings.TrimSpace(domain)
-	domain = strings.TrimSuffix(domain, "/")
-	domain = strings.TrimPrefix(domain, "https://")
-	domain = strings.TrimPrefix(domain, "http://")
-	return domain
 }
 
 // kodoTime converts Kodo's PutTime (100ns units) to a time.Time via the SDK.

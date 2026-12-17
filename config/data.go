@@ -25,11 +25,15 @@ type DatabaseConnection struct {
 
 // RedisConfig holds the Redis connection settings.
 type RedisConfig struct {
+	Enabled  *bool  `mapstructure:"enabled"` // nil/true enabled; false skips Redis client/Ping
 	Addr     string `mapstructure:"addr"`
 	Password string `mapstructure:"password"`
 	DB       int    `mapstructure:"db"`
 	PoolSize int    `mapstructure:"pool_size"`
 }
+
+// IsEnabled reports whether Redis client construction is enabled (nil defaults true).
+func (c RedisConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // CacheConfig holds the cache backend settings.
 type CacheConfig struct {

@@ -1,3 +1,5 @@
+//go:build !axon_core
+
 package queue
 
 import (

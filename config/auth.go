@@ -5,10 +5,14 @@ package config
 // secret/issuer/audience/TTL. Routes select a guard via Route.Guard(name);
 // the default guard is used when no guard is named.
 type JWTConfig struct {
+	Enabled *bool                     `mapstructure:"enabled"` // nil/true enabled; false skips JWT assembly/serve auth
 	Default string                    `mapstructure:"default"` // default guard name ("" → "default")
 	Secret  string                    `mapstructure:"secret"`  // shorthand: default guard secret when Guards is empty
 	Guards  map[string]JWTGuardConfig `mapstructure:"guards"`  // named guards
 }
+
+// IsEnabled reports whether JWT assembly is enabled (nil defaults to true).
+func (c JWTConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // JWTGuardConfig is one guard's signing/validation settings. Algo/TTL/
 // RefreshTTL default to HS256/2h/720h when empty; Secret is required (32+

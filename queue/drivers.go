@@ -42,15 +42,6 @@ type DepsDriver interface {
 	OpenWithDeps(cfg config.QueueConfig, deps Deps) (Queue, error)
 }
 
-// defaultDrivers lists the built-in backends; each type is declared next to
-// its implementation.
-func defaultDrivers() []Driver {
-	return []Driver{
-		redisDriver{}, databaseDriver{}, syncDriver{},
-		rocketmqDriver{}, rabbitmqDriver{}, nsqDriver{},
-	}
-}
-
 // mergeDrivers overlays custom drivers on the built-ins (same name wins).
 func mergeDrivers(builtin, custom []Driver) []Driver {
 	if len(custom) == 0 {
