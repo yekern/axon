@@ -142,12 +142,17 @@ Handler 内:`c.Can("update", post)`,或直接 `auth.Can(id, app.Authorizer(), "u
 
 ## 6. 示例与验证
 
-- 生成项目:`examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies/post.go`(`make policy Post`)。
-- 本地验证:
-  ```bash
-  curl -i http://127.0.0.1:8080/api/me                        # 401
-  curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me
-  ```
+生成项目已带:
+- `GET /api/me`(`app/routes/api.go` + `internal/handlers/auth.go`):`.Auth()` 保护,返回 `c.Identity()` JSON;无 token 401。
+- `app/console/token.go`:`token:issue <user-id> [--tenant t1] [--roles admin,user]` 为 default guard 签发 access/refresh token;production 默认拒绝(需 `--force`)。
+- `examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies`(`make policy Post` 自动注册)。
+
+本地验证:
+```bash
+TOKEN=$(go run . token:issue u1 --roles admin 2>/dev/null | sed -n 's/^access_token=//p')
+curl -i http://127.0.0.1:8080/api/me                         # 401
+curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me  # 200,返回 Identity
+```
 
 ## 7. 注意
 

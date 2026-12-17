@@ -130,7 +130,7 @@
 
 ### T9 脚手架生成器（new）
 
-- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、完整注释 `config.toml`、`.env.example`、`README.md`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api）+ `app/console/`（hello/worker）、`internal/`（models/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`、`views/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` + `views/prefs.html`（session/cookie/CSRF 表单），路由 `/`、`/prefs`、`/api/ping`、`/api/echo`；`new` 无参列模板。
+- **行为**：`axon new <module>` 从内嵌模板生成项目骨架（module 替换、完整注释 `config.toml`、`.env.example`、`README.md`、`main.go`、`app/{providers,middleware,configure}` + `app/routes/`（routes/web/api/ws）+ `app/console/`（hello/token/worker）、`internal/`（models/repositories/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks，含 starter 示例）、`database/{factories,seeders}`、`locales/`、`public/`、`migrations/`（starter `00001_create_posts.sql`）、`views/`、`examples/`）；`go.mod` 带框架 + lancet + gofakeit 依赖；starter 视图 `views/home.html` + `views/prefs.html`（session/cookie/CSRF 表单），路由 `/`、`/prefs`、`/api/ping`、`/api/me`、`/api/echo`、`/ws`；starter 数据库链路 Post/Repository/Factory/Seeder；`token:issue` 演示 JWT 签发，`/api/me` 需 `.Auth()`；`new` 无参列模板。
 - **文件**：`scaffold/templates/`、`cmd/new.go`
 - **依赖**：T8
 - **验收线**：`go run ./cmd new example.com/demo` → 进入 `go build ./...` 通过 → `go run . serve` 启动通过；生成目录含 `.env.example`/`public/`/`database/` 且 `go.mod` 含 lancet/gofakeit
@@ -138,7 +138,7 @@
 
 ### T9b make 命令（文件生成）
 
-- **行为**：`axon make model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder` 十六类，项目目录内按模板生成单文件（`make provider`/`middleware` 生成 `package app`，`make command` 生成 `app/console`，`event/listener/job/notification/request/policy/task` 生成到 `internal/` 对应包并自动接线/可直接使用）；命名转换（snake→Pascal）+ model/event/request `--fields` 解析；非项目目录报错。
+- **行为**：`axon make model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder` 十八类，项目目录内按模板生成单文件（`make provider`/`middleware` 生成 `package app`，`make command` 生成 `app/console`，`make repository` 生成 `internal/repositories` 仓储，`make test` 生成 handler 的 `testutil` 测试，`event/listener/job/notification/request/policy/task` 生成到 `internal/` 对应包并自动接线/可直接使用）；命名转换（snake→Pascal）+ model/event/request `--fields` 解析；非项目目录报错。
 - **文件**：`scaffold/templates/make/`、`cmd/make.go`
 - **依赖**：T9
 - **验收线**：`axon make model User --fields "name:string age:int"` 生成 `internal/models/user.go` 且 `go build ./...` 通过；`axon make factory User` 生成 `database/factories/user.go`；非项目目录运行报错
@@ -386,10 +386,20 @@
 
 ### T42 能力使用手册与生成项目示例包
 
-- **行为**：新增 `docs/manual/` 按能力拆分的能力使用文档(索引 README + bootstrap-config/http/auth/session/csrf/cookie/cache-redis-lock/queue/event/worker/notification/mail/sms/database/factory-seed/storage/httpclient/captcha/websocket/cron/crypt/validate/i18n/view-vite/logger-tracing/testing/cli-scaffold 共 28 篇;每篇含配置、使用步骤、示例代码、文件位置、注意事项与架构契约链接);生成项目新增 `examples/` 可编译示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation)及 `internal/notifications/welcome.go` starter;生成 README 增加目录说明与 `examples/` 文件对照表。
+- **行为**：新增 `docs/manual/` 按能力拆分的能力使用文档(索引 README + bootstrap-config/http/auth/session/csrf/cookie/cache-redis-lock/queue/event/worker/notification/mail/sms/database/factory-seed/storage/httpclient/captcha/websocket/cron/crypt/validate/i18n/view-vite/logger-tracing/testing/cli-scaffold 共 28 篇;每篇含配置、使用步骤、示例代码、文件位置、注意事项与架构契约链接);生成项目新增 `examples/` 可编译示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n)及 `internal/notifications/welcome.go` starter;生成 README 增加目录说明与 `examples/` 文件对照表。
 - **文件**：`docs/manual/*.md`、`docs/README.md`、`scaffold/templates/examples/*.go.tmpl`、`scaffold/templates/internal/notifications/welcome.go.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/scaffold_test.go`、`docs/architecture/{scaffold.md,framework-overview.md}`
 - **依赖**：T9、T41
 - **验收线**：`go test ./scaffold` 全绿;生成项目 `go build ./...` 通过且包含 `examples/*.go`、`internal/notifications/welcome.go`;README 示例表与文件一一对应;`docs/manual/` 按能力拆分且全部可从 `docs/manual/README.md` 与 `docs/README.md` 可达
+- **状态**：已实现
+
+---
+
+### T43 模板缺口补齐（auth / database / ws / make 扩展）
+
+- **行为**：生成项目新增受 `.Auth()` 保护的 `GET /api/me` 与 `token:issue` 演示签发命令(production 无 `--force` 拒绝);新增 starter 数据库链路(`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`、`databaseProvider` 注入 DB);新增受保护 `GET /ws`;新增 `examples/{database,mail_sms,i18n}.go` 并在 README 对照表登记;`make repository`(先生成 model)与 `make test`(先生成 handler)扩展至 18 类,`makeData` 增加 Module、kindSpec 增加 suffix。
+- **文件**：`scaffold/templates/{app/routes/api.go.tmpl,app/routes/ws.go.tmpl,app/console/token.go.tmpl,internal/handlers/auth.go.tmpl,internal/models/post.go.tmpl,internal/repositories/post.go.tmpl,migrations/00001_create_posts.sql.tmpl,database/factories/post.go.tmpl,database/seeders/post.go.tmpl,examples/database.go.tmpl,examples/mail_sms.go.tmpl,examples/i18n.go.tmpl,make/repository.go.tmpl,make/test.go.tmpl,app/providers.go.tmpl,README.md.tmpl}`、`scaffold/{make.go,scaffold_test.go,make_test.go}`、`cmd/make.go`、`docs/manual/*.md`、`docs/architecture/{scaffold.md,framework-overview.md}`
+- **依赖**：T9、T9b、T42
+- **验收线**：`go test ./scaffold` 全绿;生成项目 `go run . migrate && go run . seed` 成功;`token:issue` 签发 token 访问 `/api/me` 为 200、无 token 为 401;`make model/repository/handler/test` 后 `go mod tidy && go test ./...` 通过
 - **状态**：已实现
 
 ---

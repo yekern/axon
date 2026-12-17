@@ -69,7 +69,7 @@
 | 鉴权与权限（JWT/RBAC/Policy） | [auth.md](auth.md) | Q-2 / Q-31 |
 | 全局中间件（CORS / 限流 / 健康检查 / 装配顺序） | [middleware.md](middleware.md) | — |
 | 数据访问（gorm 二次封装/多数据源/redis/迁移） | [database.md](database.md) | Q-24 / Q-25 |
-| 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](scaffold.md) | Q-1 / Q-21 / Q-37 / Q-38 / Q-39 |
+| 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](scaffold.md) | Q-1 / Q-21 / Q-37 / Q-38 / Q-39 / Q-40 / Q-41 |
 | 缓存（gocache 封装） | [cache.md](cache.md) | — |
 | HTTP 客户端（resty 封装） | [httpclient.md](httpclient.md) | Q-26 |
 | 测试（testutil） | [testing.md](testing.md) | Q-27 |
@@ -574,7 +574,7 @@ trust_proxy = true
 | Q-18 | 表单验证 | validator/v10 + i18n 错误消息 + `Context.BindAndValidate` | [validate.md](validate.md) |
 | Q-19 | 会话 | 自研服务端 Session（cookie 只放 ID，数据存 gocache） | [session.md](session.md) |
 | Q-20 | CSRF | 自研同步令牌，token 存 session，恒定时间比较 | [session.md](session.md) |
-| Q-21 | make 命令 | 文件生成 16 类（model/handler/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
+| Q-21 | make 命令 | 文件生成 18 类（model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder），复用 new 模板引擎 | [scaffold.md](scaffold.md) |
 | Q-22 | 工厂/填充 | faker 用 gofakeit/v7 直接引用；框架提供 Factory + Seeder + `axon seed` | [factory.md](factory.md) |
 | Q-23 | 包分层 | 单向 DAG：support → 叶子 → router → middleware → bootstrap；Context 方法集中在 router 增量添加 | [core-architecture.md](core-architecture.md) |
 | Q-24 | gorm 二次封装 | 约定优先（减少 tag）+ Model 基类（雪花 ID/软删）+ 泛型 Repository + DB() 逃逸口；不重写 tag/DSL | [database.md](database.md) |
@@ -594,6 +594,7 @@ trust_proxy = true
 | Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；注册表 + `init` 自动接线与显式切片约定并存 | [scaffold.md](scaffold.md) |
 | Q-39 | 异步 worker | 生成 `worker` 命令并发消费 event bridge / notifications / job topics，支持信号优雅退出 | [scaffold.md](scaffold.md) |
 | Q-40 | 能力手册与示例 | 新增按能力拆分的配置/用法/示例手册(`docs/manual/<capability>.md`);生成项目提供可编译的 `examples/` 示例包与 notification starter | [manual/README.md](../manual/README.md) |
+| Q-41 | 模板缺口补齐 | 生成项目增加 auth(`/api/me` + `token:issue`)、数据库 starter 链路(Post/仓储/迁移/工厂/填充/provider)、受保护 `/ws` 与 database/mail_sms/i18n 示例;`make` 扩充 repository/test 至 18 类 | [scaffold.md](scaffold.md) |
 
 ## 8. 目录结构
 

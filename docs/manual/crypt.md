@@ -10,9 +10,11 @@
 ```toml
 [app]
 key = "${AXON_APP_KEY}"          # base64(32 字节),必需;生产缺失则拒绝启动
-# 密钥轮换:设置新后,旧密钥放入 previous(逗号分隔,可多个历史版本)
-# [app]
-# previous_key = "${AXON_APP_PREVIOUS_KEY}"
+```
+
+密钥轮换通过环境变量 `AXON_APP_PREVIOUS_KEY`(临时设置旧密钥,系统会尝试当前+previous 两个版本解密;新写入使用当前密钥的新版本号):
+```bash
+# .env(临时):AXON_APP_PREVIOUS_KEY=base64:<旧密钥>
 ```
 
 - 用 `axon key:generate` 生成 `app.key = base64:...` 与 `jwt.secret`。
@@ -32,7 +34,7 @@ raw, err := c.EncryptBytes([]byte{1, 2, 3})
 plain, err := c.DecryptBytes(raw)
 
 // 单向哈希 + 恒定时间校验(密码/令牌指纹,不可逆)
-hash, err := c.Hash("password")   // "v1:<salt>$<hash>" 之类的版本化格式(以实现为准)
+hash, err := c.Hash("password")   // argon2id PHC 格式:"argon2id$m=...,t=...,p=...$salt$hash"
 ok := c.VerifyHash("password", hash) // 参数非法/格式错误/长度越界返回 false,不 panic
 
 // 安全随机串
@@ -65,6 +67,6 @@ _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 不清�
 
 ## 5. 注意
 
-- 修改/轮换 app.key:先加入 `previous_key` 并发布,再解密+重加密旧数据,最后移除旧键;否则历史数据无法读取。
+- 修改/轮换 app.key:先设置 `AXON_APP_PREVIOUS_KEY` 为旧密钥并发布,再解密+重加密旧数据,最后移除旧键;否则历史数据无法读取。
 - 不要在错误信息/日志中打印明文或密钥;`logger` 的 `Mask` 不覆盖任意业务日志字符串。
 - 加密不可用于校验密码(用 `Hash`/`VerifyHash`);哈希校验失败统一返回 false/通用错误,避免泄露细节。

@@ -26,7 +26,7 @@
 生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure})`:
 
 - 框架内置命令:serve/migrate*/routes:list/key:generate/seed;
-- 业务 starter 命令:`hello`(演示惰性 boot)与 `worker`(异步消费者,见 [worker.md](worker.md))。
+- 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。
 
 自定义业务命令实现 `axon.CommandProvider`:
 
@@ -66,12 +66,14 @@ go mod tidy
 go build ./...
 ```
 
-目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`。
+目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。
 
 | 生成器 | 输出 | 接线方式 |
 |---|---|---|
 | `make model <Name> --fields "name:string"` | `internal/models/<name>.go` | gorm 模型(支持 `time.Time`) |
+| `make repository <Name>` | `internal/repositories/<name>.go` | `database.Repository[models.<Name>]` 仓储骨架(先生成 model) |
 | `make handler <Name>` | `internal/handlers/<name>.go` | 构造 + Index;路由注册后使用 |
+| `make test <Name>` | `internal/handlers/<name>_test.go` | `testutil.NewApp` handler 测试骨架(先生成 handler) |
 | `make service <Name>` | `internal/services/<name>.go` | 构造注入;handler/路由引用 |
 | `make request <Name> --fields ...` | `internal/requests/<name>.go` | `Bind(c)` 包装 `c.BindAndValidate` |
 | `make provider <Name>` | `app/provider_<name>.go` | `package app`,append 到 `Providers` |
@@ -89,7 +91,8 @@ go build ./...
 
 - 注册表自动接线:`internal/events`/`internal/listeners`/`internal/tasks` 由 `app/providers.go` 绑定;`policies`/`factories`/`seeders` 通过 blank import + `init`;`internal/jobs` 由 `worker` 命令导入。
 - 需要手动 append 的:`provider`、`command`、`middleware`(各自 slice),以及 `notification` 在调用处使用。
-- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation),随 `go build ./...` 编译校验,可按需复制到业务。
+- `make` 共 18 类;`make repository` 需先生成对应 model,`make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
+- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n),随 `go build ./...` 编译校验,可按需复制到业务。
 
 ## 4. 示例与验证
 
@@ -99,7 +102,12 @@ axon new example.com/demo
 cd demo && go mod tidy && go build ./...
 go run . routes:list
 go run . hello World
+go run . token:issue u1 --roles admin
 go run . worker
+axon make model Tag --fields "name:string"
+axon make repository Tag
+axon make handler Backup
+axon make test Backup
 axon make event OrderPaid --fields "order_id:string amount:int"
 axon make listener OrderPaid
 axon make job SendMail

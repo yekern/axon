@@ -11,10 +11,10 @@
 
 ## 2. HTTP Handler 测试
 
-`testutil.NewApp(t, opts...)` 构造轻量组合根:
+`testutil.NewApp(t, opts...)` 构造轻量 HTTP harness(不运行完整 bootstrap/providers):
 
-- 默认 sqlite 内存数据库(cache/redis 用 test stub/可选);
-- 可注入 `WithConfig`、`WithMiddleware`、`WithAuth`、`WithProviders` 等选项(以实现导出为准);
+- 选项:`WithConfig(cfg)`(router base URL、max body、注入 `"config"` KV)、`WithMiddleware(mws...)`、`WithAuthFactory(authFactory, permFactory...)`(覆盖鉴权/权限工厂,默认允许已注入 identity 的请求通过权限检查)。
+- 请求级:`WithAuth(id)` 注入 `*support.Identity` 绕过 JWT、`WithHeader(k,v)`、`WithJSON(body)`。
 - `app.Router` 可直接注册路由。
 
 ```go
@@ -49,7 +49,8 @@ func TestHello(t *testing.T) {
 
 ```go
 func TestUserRepository(t *testing.T) {
-    db := testutil.TestDB(t) // 独立 sqlite 内存库 + Migrator 迁移
+    // 独立 sqlite 内存库;WithModels 自动 AutoMigrate,或用 WithMigrations(dir) 跑 goose 迁移
+    db := testutil.TestDB(t, testutil.WithModels(&models.User{}))
     repo := database.NewRepository[models.User](db)
     u := &models.User{Name: "alice"}
     if err := repo.Create(context.Background(), u); err != nil { t.Fatal(err) }
@@ -59,8 +60,9 @@ func TestUserRepository(t *testing.T) {
 }
 ```
 
-- 每个测试独立内存库(`file:testutil-<n>?mode=memory&cache=shared` 唯一命名),默认单连接避免 SQLite shared-cache 锁;TestDB 自动 `AutoMigrate` 传入模型,测试结束清理。
-- 需要真实 mysql/postgres 语义时用 `TestDB`/选项指定外部连接(显式 Driver/DSN)。
+- 每个测试独立内存库(`file:testutil-<n>?mode=memory&cache=shared` 唯一命名),默认单连接避免 SQLite shared-cache 锁;测试结束自动关闭连接。
+- `WithModels(...)` 调用 `database.AutoMigrate`;`WithMigrations(dir)` 执行版本化 SQL;`WithConnection(conn)` 可指定真实 mysql/postgres 测试库(显式 Driver/DSN)。
+- 生成 handler 测试:`axon make handler User && axon make test User` 生成 `internal/handlers/user_test.go`(基于 `testutil.NewApp`,断言 `AssertStatus/AssertCode`);若改动了 handler 构造依赖需同步调整测试构造调用。
 
 ## 4. 运行测试
 

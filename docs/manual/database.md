@@ -133,12 +133,30 @@ go run . migrate:fresh           # 清库重建(仅 local/dev,开发慎用)
 - 生成项目 `migrations/` 初始为空;业务表用 `make migration` 添加后执行 `migrate`。
 - `database.EnsureDatabaseQueueTable` / cache database 表由迁移管理(见各自文档)。
 
-## 6. 示例与验证
+## 6. 生成项目的 starter 数据库链路
 
-- 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`make model`/`make migration` 生成模型与迁移;`database/seeders` 与 `go run . seed` 配合(见 [factory-seed.md](factory-seed.md))。
-- 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.NewApp` 的 `TestDB`(sqlite 内存)。
+生成项目已带完整可运行示例:
+- `internal/models/post.go`:`Post` 嵌入 `database.Model`
+- `internal/repositories/post.go`:`PostRepository` 包装 `database.Repository[models.Post]`,构造器接收 `*axon.Application`
+- `migrations/00001_create_posts.sql`:goose Up/Down 建表
+- `database/factories/post.go`:注册 `"posts"` 工厂 + `draft` state
+- `database/seeders/post.go`:注册 `"posts"` seeder;`app/providers.go` 的 `databaseProvider` 注入 `seeders.DB = app.DB()`
+- `examples/database.go`:`CreatePostDemo` 演示经 Repository 写入
 
-## 7. 注意
+```bash
+go run . migrate    # 建 post 表
+go run . seed       # 运行 PostSeeder,写入 2 条
+# 在代码中调用 examples.CreatePostDemo(app, ctx, "title", "body")
+```
+
+> 框架 GORM 配置使用 `SingularTable: true`:`Post` 对应表名 `post`(不是 `posts`);`"posts"` 只是 factory/seeder 的注册名。
+
+## 7. 示例与验证
+
+- 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`examples/database.go` 演示 Repository;`make model`/`make migration`/`make repository` 生成模型、迁移与仓储。
+- 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.TestDB`(sqlite 内存,见 [testing.md](testing.md))。
+
+## 8. 注意
 
 - `Repository.Delete` 为软删(需要模型嵌入 `database.Model`);`ForceDelete` 物理删除。
 - 多实例部署必须设置独立 `snowflake_node`,否则同毫秒 ID 可能冲突。

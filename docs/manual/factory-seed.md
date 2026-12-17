@@ -63,13 +63,16 @@ list := factory.Count[models.Post]("posts", 10, app.DB())
 
 ## 4. 定义与执行 Seeder
 
-`seed.Seeder` 接口只有 `Run(ctx context.Context) error`;生成项目的 seeder 由 `database/seeders` 包 `init` 注册,由 `app/providers.go` blank import 加载:
+生成项目已提供可运行的 starter:`database/seeders/post.go` 注册 `"posts"` seeder,`app/providers.go` 的 `databaseProvider` 在启动时注入 `appseeders.DB = app.DB()`;执行 `go run . seed` 会通过 `"posts"` 工厂写入 2 条 `models.Post`(需先 `go run . migrate`)。
+
+`seed.Seeder` 接口只有 `Run(ctx context.Context) error`;新增 seeder 遵循同样的包级 `DB` 约定:
 
 ```go
 package seeders
 
 import (
     "context"
+    "errors"
 
     "github.com/yekern/axon/factory"
     "github.com/yekern/axon/seed"
@@ -85,7 +88,8 @@ type PostSeeder struct{}
 
 func (s *PostSeeder) Run(ctx context.Context) error {
     // 建议保持幂等(例如按标题/唯一键 upsert,或清空后重建)
-    factory.Count[models.Post]("posts", 5, DB.WithContext(ctx))
+    if DB == nil { return errors.New("post seeder: DB not injected") }
+    factory.Count[models.Post]("posts", 2, DB.WithContext(ctx))
     return nil
 }
 
@@ -94,11 +98,11 @@ func init() {
 }
 ```
 
-在 `app/providers.go` 增加一个极薄的 provider(或在已有 database provider 中设置):
+生成项目已在 `app/providers.go` 提供 `databaseProvider` 完成同样的注入:
 
 ```go
-func seedersProvider(app *axon.Application) error {
-    seeders.DB = app.DB()
+func databaseProvider(app *axon.Application) error {
+    appseeders.DB = app.DB()
     return nil
 }
 ```

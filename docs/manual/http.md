@@ -120,7 +120,7 @@ bootstrap 固定装配:
 
 ## 6. 示例与验证
 
-- 生成项目:`app/routes/{routes,web,api}.go`、`internal/handlers/{home,ping}.go`;`/prefs` 演示表单 CSRF;`/api/echo` 演示 `BindAndValidate`。
+- 生成项目:`app/routes/{routes,web,api,ws}.go`、`internal/handlers/{home,ping,auth}.go`;`/prefs` 演示表单 CSRF;`/api/echo` 演示 `BindAndValidate`;`/api/me` 演示 `.Auth()`;`/ws` 演示 `Upgrade().Auth()`。
 - 手动验证:
   ```bash
   go run . routes:list

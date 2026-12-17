@@ -51,9 +51,11 @@
 ```bash
 cd <project>
 go mod tidy
-go run . migrate            # 执行 migrations/
+go run . migrate            # 执行 starter post 表迁移
+go run . seed               # 运行 starter PostSeeder(写入 2 条 post)
 go run . serve              # HTTP + 静态资源 + cron
 go run . routes:list
+go run . token:issue u1 --roles admin   # 本地演示 JWT(production 需 --force)
 go run . hello World
 go run . worker             # 异步消费者:事件桥/通知/注册 job
 ```
@@ -67,7 +69,9 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 
 ### 生成项目示例文件对照
 
-- Web/视图/i18n/session/cookie/CSRF:`views/home.html`、`views/prefs.html`、`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/requests/echo.go`、`app/routes/*.go`
-- 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
-- 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation}.go`(随 `go build ./...` 编译,不注册路由)
-- CLI:`app/console/{hello,worker}.go`;业务 Provider 接线:`app/providers.go`
+- Web/视图/i18n/session/cookie/CSRF:`views/home.html`、`views/prefs.html`、`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/requests/echo.go`、`app/routes/{routes,web,api,ws}.go`
+- 鉴权:`GET /api/me`(`internal/handlers/auth.go`, `.Auth()`)、`app/console/token.go`(`token:issue` 演示 JWT,production 需 `--force`)、`internal/policies` + `make policy`
+- 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/providers.go` 的 `databaseProvider` 注入 `seeders.DB = app.DB()`
+- 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/events/user_registered.go`、`internal/listeners/user_registered.go`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
+- 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation,database,mail_sms,i18n}.go`(随 `go build ./...` 编译,不注册路由)
+- CLI:`app/console/{hello,token,worker}.go`;业务 Provider 接线:`app/providers.go`

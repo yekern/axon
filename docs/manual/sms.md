@@ -28,7 +28,7 @@ default_sign = ""
 ```go
 res, err := app.SMS().Send(ctx, sms.SendRequest{
     Phones:   []string{"13800138000"},
-    Template: "SMS_123456",
+    TemplateID: "SMS_123456",
     ParamsMap: map[string]string{
         "code": "123456",
         "ttl":  "5",
@@ -48,7 +48,7 @@ _ = res // *sms.SendResult:Success 数量、BizID、厂商原始信息等
 ```go
 // 本地日志驱动
 _, _ = app.SMS().Send(ctx, sms.SendRequest{
-    Phones: []string{"13800138000"}, Template: "demo", ParamsMap: map[string]string{"code": "1234"},
+    Phones: []string{"13800138000"}, TemplateID: "demo", ParamsMap: map[string]string{"code": "1234"},
 })
 ```
 

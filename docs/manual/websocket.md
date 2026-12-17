@@ -64,7 +64,8 @@ n := m.ConnCount()
 
 ## 4. 示例与验证
 
-- 生成项目:`examples/captcha_ws.go` 的 `WebSocketBroadcastDemo` / `WebSocketSendToUserDemo`;路由 `/ws` 可按上面示例添加。
+- 生成项目:`app/routes/ws.go` 已注册受 `.Auth()` 保护的 `GET /ws`(`ws.connect`):握手成功后向连接发送 welcome JSON(浏览器传 `["Bearer", token]`)。`examples/captcha_ws.go` 提供 `WebSocketBroadcastDemo` / `WebSocketSendToUserDemo`。
+- 本地获取 token:`TOKEN=$(go run . token:issue u1 2>/dev/null | sed -n 's/^access_token=//p')`,再连接 `ws://127.0.0.1:8080/ws` 并携带 `Sec-WebSocket-Protocol: Bearer, $TOKEN`。
 - 框架测试:`go test ./websocket` 覆盖升级/鉴权子协议/房间/广播/用户定向/跨实例 bus/并发安全。
 
 ## 5. 注意
