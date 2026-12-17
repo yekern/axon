@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_rocketmq) || axon_rocketmq
 
-package queue
+package drivers
 
 import (
 	"context"
@@ -79,7 +79,7 @@ func (rocketmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, er
 		return nil, err
 	}
 	if cfg.RocketMQ.Endpoint == "" {
-		return newMemoryQueue(cfg.RetryMax), nil // no instance → mock
+		return nil, ErrNoInstance // no instance → caller maps to memory mock
 	}
 	return newRocketMQ(cfg)
 }

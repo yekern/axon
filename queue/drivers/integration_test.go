@@ -1,6 +1,6 @@
 //go:build !axon_core && !axon_no_rocketmq && !axon_no_rabbitmq && !axon_no_nsq
 
-package queue
+package drivers
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
 )
@@ -653,4 +655,19 @@ func TestBrokerIntegrationRocketMQ(t *testing.T) {
 		_ = integrationWaitConsume(t, doneMain, 15*time.Second)
 		_ = integrationWaitConsume(t, doneDLQ, 15*time.Second)
 	})
+}
+
+// New is a drivers-package test helper mapping a config to the optional driver
+// implementation without importing the public queue facade.
+func New(cfg config.QueueConfig, _ *goredis.Client) (Queue, error) {
+	switch cfg.Driver {
+	case "rocketmq":
+		return rocketmqDriver{}.Open(cfg, nil)
+	case "rabbitmq":
+		return rabbitmqDriver{}.Open(cfg, nil)
+	case "nsq":
+		return nsqDriver{}.Open(cfg, nil)
+	default:
+		return nil, fmt.Errorf("queue: unsupported driver %q", cfg.Driver)
+	}
 }

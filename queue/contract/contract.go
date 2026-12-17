@@ -113,3 +113,7 @@ const (
 	// DeadLetter means the handler failed past retry_max; move to the DLQ.
 	DeadLetter
 )
+
+// ErrNoInstance signals that an optional driver was opened without a broker
+// instance; public queue.New maps it to the process-local memory mock.
+var ErrNoInstance = errors.New("queue: driver has no configured instance")

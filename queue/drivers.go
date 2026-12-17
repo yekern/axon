@@ -1,11 +1,13 @@
 package queue
 
 import (
+	"errors"
 	"fmt"
 
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/queue/contract"
 )
 
 // mergeDrivers overlays custom drivers on the built-ins (same name wins).
@@ -42,9 +44,17 @@ func NewWithDeps(cfg config.QueueConfig, deps Deps, drivers ...Driver) (Queue, e
 	for _, drv := range all {
 		if drv.Name() == cfg.Driver {
 			if dd, ok := drv.(DepsDriver); ok {
-				return dd.OpenWithDeps(cfg, deps)
+				q, err := dd.OpenWithDeps(cfg, deps)
+				if errors.Is(err, contract.ErrNoInstance) {
+					return newMemoryQueue(cfg.RetryMax), nil
+				}
+				return q, err
 			}
-			return drv.Open(cfg, deps.Redis)
+			q, err := drv.Open(cfg, deps.Redis)
+			if errors.Is(err, contract.ErrNoInstance) {
+				return newMemoryQueue(cfg.RetryMax), nil
+			}
+			return q, err
 		}
 	}
 	return nil, fmt.Errorf("queue: unsupported driver %q", cfg.Driver)

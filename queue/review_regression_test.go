@@ -77,14 +77,6 @@ func TestMemoryQueueConsumeHonorsCancellationWithPendingRetry(t *testing.T) {
 	}
 }
 
-func TestRocketMQDelayAboveMaximumRejected(t *testing.T) {
-	q := &rocketMQQueue{}
-	err := q.Publish(context.Background(), "t", &Message{Body: []byte("x")}, WithDelay(24*time.Hour))
-	if !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("Publish(24h delay) err = %v, want ErrUnsupported", err)
-	}
-}
-
 func TestRedisQueueInstanceIDsDiffer(t *testing.T) {
 	q1, _, _ := testQueue(t, 1)
 	q2 := newRedisQueue(config.QueueConfig{

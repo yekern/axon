@@ -2,6 +2,9 @@
 
 package queue
 
-func RabbitMQDriver() Driver { return rabbitmqDriver{} }
+import "github.com/yekern/axon/queue/drivers"
+
+// RabbitMQDriver returns the built-in RabbitMQ driver for explicit registration.
+func RabbitMQDriver() Driver { return drivers.RabbitMQDriver() }
 
 func init() { registerBuiltin(RabbitMQDriver()) }

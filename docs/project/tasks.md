@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T117 已完成,T118-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T118 已完成,T119-T122 待实施。
 
 ### 任务分类总览
 
@@ -1381,7 +1381,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`queue/{rocketmq.go,rabbitmq.go,nsq.go,rocketmq_probe.go,*_test.go}`、`queue/drivers/*`、`queue/contract/*`、`scripts/verify-driver-tags.sh`、`docs/architecture/queue.md`、`docs/manual/queue.md`
 - **依赖**：T117
 - **验收线**：`go test ./queue/... ./bootstrap -count=1`、`go test -tags axon_core ./queue -count=1`、`scripts/verify-driver-tags.sh` 全绿；真实 broker 脚本或可运行环境回归不回归；driver 子包无反向依赖；默认 full build 自动注册，core/selected/exclude tags 正确。
-- **回归测试**：RocketMQ/NSQ/RabbitMQ 单测与集成、Probe 策略、重试/DLQ/headers/批量/优雅关闭、build tag 组合、显式构造器注入、无 broker skip；**状态**:未开始
+- **回归测试**:RocketMQ/NSQ/RabbitMQ 单测与集成、Probe 策略、重试/DLQ/headers/批量/优雅关闭、build tag 组合、显式构造器注入、无 broker skip;**状态**:已实现
 
 ### T119 `mail` 可选云驱动 contract 与子包化（P3）
 - **来源**：`mail` 857 行/10 文件，aliyun/tencent/sendcloud 云驱动与核心 smtp/log 混在同一包，虽已有 build tag 但 SDK 依赖/文件边界可进一步独立。

@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_nsq) || axon_nsq
 
-package queue
+package drivers
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ type nsqDriver struct{}
 func (nsqDriver) Name() string { return "nsq" }
 func (nsqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, error) {
 	if len(cfg.NSQ.NSQD) == 0 {
-		return newMemoryQueue(cfg.RetryMax), nil // no instance → mock
+		return nil, ErrNoInstance // no instance → caller maps to memory mock
 	}
 	return newNSQ(cfg)
 }

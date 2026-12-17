@@ -128,3 +128,4 @@ poll_interval = "100ms"
 - T96 外部队列 Probe 收口：RocketMQ 默认 `probe_mode=unverified` fail-closed，显式 opt-in `nameserver` TCP 可达性探测并带诊断；NSQ Probe 覆盖全部配置 nsqd producer 建连/Nop 写入边界；production 警告与文档区分本地实连回归与跨机故障注入未验证
 - T79 统一 Lease/Fencing 原语：database queue 增加 `locked_epoch` 写入/校验 fencing，心跳复用 `lease.Heartbeat`。
 - T117 queue contract 与核心拆分：公共接口/Message/Options/Driver/Deps/Outcome 迁入 `queue/contract` 并通过 alias 保持 `queue.*` 兼容；`Process`/Publish/Consume 选项解析与消息 clone 迁入 `queue/internal/retry`；Redis delay/inflight 与 Database worker/lease 按职责拆文件；公开 Queue/Probe/Retry/DLQ/生产校验与 custom driver 注入不变。
+- T118 可选驱动子包：RocketMQ/RabbitMQ/NSQ 实现迁入 `queue/drivers`（含驱动单测与真实 broker 集成测试），保留 `axon_core`/`axon_rocketmq`/`axon_rabbitmq`/`axon_nsq`/`axon_no_*` tags 与显式构造器；`rocketmq_probe` 策略常量/校验迁入 `queue/contract`，无实例打开由 `contract.ErrNoInstance` 映射 memory mock；驱动子包不反向 import public queue。

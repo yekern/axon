@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_rabbitmq) || axon_rabbitmq
 
-package queue
+package drivers
 
 import (
 	"context"
@@ -156,7 +156,7 @@ type rabbitmqDriver struct{}
 func (rabbitmqDriver) Name() string { return "rabbitmq" }
 func (rabbitmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, error) {
 	if cfg.RabbitMQ.URL == "" {
-		return newMemoryQueue(cfg.RetryMax), nil // no instance → mock
+		return nil, ErrNoInstance // no instance → caller maps to memory mock
 	}
 	return newRabbitMQ(cfg)
 }

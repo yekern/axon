@@ -5,10 +5,10 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 
 echo "== full default driver tests =="
-go test ./filesystem/... ./sms ./mail ./queue -count=1
+go test ./filesystem/... ./sms ./mail ./queue/... -count=1
 
 echo "== core-only tests =="
-go test -tags axon_core ./filesystem/... ./sms ./mail ./queue -count=1
+go test -tags axon_core ./filesystem/... ./sms ./mail ./queue/... -count=1
 
 echo "== core-only full build =="
 go build -tags axon_core ./...

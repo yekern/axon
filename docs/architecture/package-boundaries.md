@@ -146,7 +146,7 @@ queue/drivers/nsq.go
 - 核心 redis/database/sync/memory 驱动留在 queue 核心；外部队列驱动独立子包与细粒度 build tag。
 - `queue` public package 保持 `Queue`/`Driver`/`Message` alias 与 custom driver 注入契约。
 - T117 已落地 contract 与核心拆分：`queue/contract` 承载 Queue/Prober/Message/Handler/Publish/Consume Options/Driver/Deps/Outcome 与哨兵错误,`queue` 通过 type alias/wrapper 保持公开 API;`queue/internal/retry` 承载 Process/选项解析/消息 clone;Redis 拆出 delay/inflight,Database 拆出 worker/lease,核心文件达到门禁;公开 `queue`/custom driver 注入与 T96 Probe 语义不变。
-- T118 待执行:将 RocketMQ/RabbitMQ/NSQ 实现移至 `queue/drivers` 子包,驱动实现只依赖 contract/内部 helper,不反向 import public queue。
+- T118 已落地可选驱动边界:`queue/drivers` 承载 RocketMQ/RabbitMQ/NSQ 实现与细粒度 build tags,提供显式构造器并只依赖 `queue/contract`、`queue/internal/retry`、配置和 SDK,不反向 import public queue;无实例打开返回 `contract.ErrNoInstance`,public `NewWithDeps` 映射 memory fallback;`queue.RocketMQDriver()` 等公开构造器与默认自动注册兼容。
 
 ### 3.7 `mail` / `sms`
 

@@ -20,7 +20,7 @@ run_tests() {
   AXON_TEST_ROCKETMQ_ENDPOINT="${AXON_TEST_ROCKETMQ_ENDPOINT:-127.0.0.1:9876}" \
   AXON_TEST_ROCKETMQ_ACCESS_KEY="${AXON_TEST_ROCKETMQ_ACCESS_KEY:-}" \
   AXON_TEST_ROCKETMQ_SECRET_KEY="${AXON_TEST_ROCKETMQ_SECRET_KEY:-}" \
-  go test ./queue -run '^TestBrokerIntegration' -count=1 -v "$@"
+  go test ./queue/... -run '^TestBrokerIntegration' -count=1 -v "$@"
 }
 
 if [ "${1:-}" = "--no-compose" ]; then

@@ -1,30 +1,18 @@
 package queue
 
-import (
-	"fmt"
-	"strings"
-)
+import "github.com/yekern/axon/queue/contract"
 
 const (
 	// RocketMQProbeUnverified is the default fail-closed probe strategy.
-	RocketMQProbeUnverified = "unverified"
+	RocketMQProbeUnverified = contract.RocketMQProbeUnverified
 	// RocketMQProbeNameserver is an explicit opt-in TCP reachability check.
-	RocketMQProbeNameserver = "nameserver"
+	RocketMQProbeNameserver = contract.RocketMQProbeNameserver
 )
 
 func normalizeRocketMQProbeMode(mode string) string {
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode == "" {
-		return RocketMQProbeUnverified
-	}
-	return mode
+	return contract.NormalizeRocketMQProbeMode(mode)
 }
 
 func validateRocketMQProbeMode(mode string) error {
-	switch normalizeRocketMQProbeMode(mode) {
-	case RocketMQProbeUnverified, RocketMQProbeNameserver:
-		return nil
-	default:
-		return fmt.Errorf("queue: invalid queue.rocketmq.probe_mode %q (want unverified or nameserver)", mode)
-	}
+	return contract.ValidateRocketMQProbeMode(mode)
 }

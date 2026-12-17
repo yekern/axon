@@ -75,6 +75,7 @@ err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
 - Redis 延迟消息由 ZSET(唯一 token)+payload HASH 存储,发布与到期迁移用 Lua 脚本原子完成,不会因相同载荷合并或迁移中断丢失。
 - RabbitMQ 发布启用 publisher confirm + mandatory 并检测 return/nack/timeout;连接断开后发布/消费自动重连并重建拓扑;延迟队列按固定 TTL 桶向上取整(每 topic 数量有界,不会早于请求延迟)。
 - 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
+- 可选外部驱动(T118):RocketMQ/RabbitMQ/NSQ 实现位于 `queue/drivers` 子包,共享契约在 `queue/contract`;保留细粒度 build tags、生产 `CheckProduction`、RocketMQ `probe_mode` 与 NSQ 多 nsqd Probe;`queue.RocketMQDriver()` 等构造器及 `bootstrap.Options.QueueDrivers` 显式注入兼容,未配置实例时由 public `New` 保持 memory mock。
 
 ## 4. 生成项目的 Job 约定
 
