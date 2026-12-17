@@ -2,6 +2,10 @@ package auth_test
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +124,160 @@ func TestRefresh(t *testing.T) {
 	// old refresh is single-use after rotation
 	if _, _, err := m.Refresh(refresh); err == nil {
 		t.Fatal("old refresh should be consumed after rotation")
+	}
+}
+
+func TestRefreshReuseRevokesFamily(t *testing.T) {
+	c := newCache(t)
+	m := newJWT(t, c)
+	_, r1, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, r2, err := m.Refresh(r1)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	// Replaying the consumed refresh token must detect reuse and revoke the
+	// successor in the same family.
+	if _, _, err := m.Refresh(r1); err == nil || !strings.Contains(err.Error(), "reuse") {
+		t.Fatalf("replayed refresh error = %v, want reuse detection", err)
+	}
+	if _, _, err := m.Refresh(r2); err == nil {
+		t.Fatal("family successor should be revoked after reuse detection")
+	}
+	// A fresh login creates a new family and is unaffected by the old family.
+	_, r3, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Refresh(r3); err != nil {
+		t.Fatalf("new family should work after family revocation: %v", err)
+	}
+}
+
+func TestRefreshReuseOnlyRevokesSameFamily(t *testing.T) {
+	c := newCache(t)
+	m := newJWT(t, c)
+	_, rA, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rB, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rA2, err := m.Refresh(rA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Refresh(rA); err == nil {
+		t.Fatal("replayed rA should fail")
+	}
+	if _, _, err := m.Refresh(rA2); err == nil {
+		t.Fatal("family A successor should be revoked")
+	}
+	if _, _, err := m.Refresh(rB); err != nil {
+		t.Fatalf("unrelated family B should survive: %v", err)
+	}
+}
+
+func TestRevokeOnlyRemovesFamily(t *testing.T) {
+	c := newCache(t)
+	m := newJWT(t, c)
+	_, rA, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rB, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Revoke(rA); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if _, _, err := m.Refresh(rA); err == nil {
+		t.Fatal("revoked family token should fail")
+	}
+	if _, _, err := m.Refresh(rB); err != nil {
+		t.Fatalf("other family should survive Revoke: %v", err)
+	}
+}
+
+type setFailCache struct {
+	cache.CacheInterface
+	fail atomic.Bool
+}
+
+func (c *setFailCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if c.fail.Load() {
+		return errors.New("set failed")
+	}
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func TestRefreshStoreFailureDoesNotIssueTokens(t *testing.T) {
+	fc := &setFailCache{CacheInterface: newCache(t)}
+	m := newJWT(t, fc)
+	_, refresh, err := m.Sign(&support.Identity{UserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.fail.Store(true)
+	access, nextRefresh, err := m.Refresh(refresh)
+	if err == nil {
+		t.Fatal("Refresh should fail when storing the rotated token fails")
+	}
+	if access != "" || nextRefresh != "" {
+		t.Fatalf("failed Refresh leaked tokens: access=%q refresh=%q", access, nextRefresh)
+	}
+}
+
+func TestConcurrentSignRefreshRevokeAll(t *testing.T) {
+	c := newCache(t)
+	m := newJWT(t, c)
+	tokens := make([]string, 0, 12)
+	for range 12 {
+		_, r, err := m.Sign(&support.Identity{UserID: "u1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, r)
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errCh := make(chan error, 32)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 12 {
+			if _, _, err := m.Sign(&support.Identity{UserID: "u1"}); err != nil {
+				errCh <- err
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for _, r := range tokens {
+			_, _, _ = m.Refresh(r) // revocation/reuse errors are expected
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 8 {
+			if err := m.RevokeAll("u1"); err != nil {
+				errCh <- err
+			}
+		}
+	}()
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("unexpected concurrent error: %v", err)
 	}
 }
 

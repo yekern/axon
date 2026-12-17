@@ -25,8 +25,8 @@ const (
 	refreshType = "refresh"
 )
 
-// refreshKeyPrefix namespaces refresh tokens by user so RevokeAll can delete
-// them with a single prefix delete.
+// refreshKeyPrefix namespaces refresh tokens by guard/user/family so RevokeAll
+// can delete every family for a user and reuse detection can delete one family.
 const refreshKeyPrefix = "axon:refresh:"
 
 // JWTManager signs and validates HS-family JWTs (algorithm whitelist) and
@@ -125,6 +125,7 @@ type claims struct {
 	TenantID string   `json:"tenant,omitempty"`
 	Roles    []string `json:"roles,omitempty"`
 	Type     string   `json:"typ"`
+	Family   string   `json:"fam,omitempty"` // refresh token family (one login/device chain)
 	jwt.RegisteredClaims
 }
 
@@ -133,36 +134,57 @@ func (c claims) identity(guard string) *support.Identity {
 }
 
 // Sign issues an access+refresh pair for the identity and stores the refresh
-// token in the cache (TTL = refresh_ttl).
+// token in a new refresh-token family (TTL = refresh_ttl). It shares the
+// per-user serialization lock with Refresh/RevokeAll so a force logout and a
+// concurrent refresh cannot leave a live refresh token behind.
 func (m *JWTManager) Sign(identity *support.Identity) (access, refresh string, err error) {
 	if identity == nil || identity.UserID == "" {
 		return "", "", errors.New("auth: identity with a UserID is required")
 	}
+	err = m.withUserLock(identity.UserID, func() error {
+		var serr error
+		access, refresh, serr = m.issuePairLocked(identity, "")
+		return serr
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return access, refresh, nil
+}
+
+// issuePairLocked issues a fresh access+refresh pair and records the refresh
+// token under the given family. An empty family starts a new login family;
+// Refresh passes the consumed token's family so rotation stays in that family.
+// Callers must hold withUserLock for identity.UserID (except internal use).
+func (m *JWTManager) issuePairLocked(identity *support.Identity, familyID string) (access, refresh string, err error) {
+	if identity == nil || identity.UserID == "" {
+		return "", "", errors.New("auth: identity with a UserID is required")
+	}
 	now := time.Now()
-	access, err = m.signToken(identity, accessType, now, m.ttl)
+	access, err = m.signTokenWithJTI(identity, accessType, uuid.NewString(), "", now, m.ttl)
 	if err != nil {
 		return "", "", err
 	}
 	refreshJTI := uuid.NewString()
-	refresh, err = m.signTokenWithJTI(identity, refreshType, refreshJTI, now, m.refreshTTL)
+	if familyID == "" {
+		familyID = uuid.NewString()
+	}
+	refresh, err = m.signTokenWithJTI(identity, refreshType, refreshJTI, familyID, now, m.refreshTTL)
 	if err != nil {
 		return "", "", err
 	}
-	if err := m.cache.Set(context.Background(), m.refreshKey(identity.UserID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
+	if err := m.cache.Set(context.Background(), m.refreshKey(identity.UserID, familyID, refreshJTI), identity.TenantID, m.refreshTTL); err != nil {
 		return "", "", fmt.Errorf("auth: store refresh: %w", err)
 	}
 	return access, refresh, nil
 }
 
-func (m *JWTManager) signToken(identity *support.Identity, typ string, now time.Time, ttl time.Duration) (string, error) {
-	return m.signTokenWithJTI(identity, typ, uuid.NewString(), now, ttl)
-}
-
-func (m *JWTManager) signTokenWithJTI(identity *support.Identity, typ, jti string, now time.Time, ttl time.Duration) (string, error) {
+func (m *JWTManager) signTokenWithJTI(identity *support.Identity, typ, jti, family string, now time.Time, ttl time.Duration) (string, error) {
 	c := claims{
 		TenantID: identity.TenantID,
 		Roles:    identity.Roles,
 		Type:     typ,
+		Family:   family,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
 			Subject:   identity.UserID,
@@ -215,21 +237,39 @@ func (m *JWTManager) parse(token string, typ string) (*claims, error) {
 }
 
 // Refresh validates a refresh token and atomically consumes it (GetAndDelete),
-// then rotates a fresh access+refresh pair. Rotation makes the old refresh
-// single-use and is serialized with RevokeAll for the same user, so a force
-// logout racing with an in-flight refresh cannot leave a live refresh token
-// behind (auth.md §4).
+// then rotates a fresh access+refresh pair in the same token family. Rotation
+// makes the old refresh single-use; replaying a consumed/revoked token revokes
+// the whole family (all generations of that login/device chain). Sign, Refresh
+// and RevokeAll share a per-user serialization lock, so force logout racing
+// with an in-flight refresh cannot leave a live refresh token behind
+// (auth.md §4).
 func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, err error) {
 	c, err := m.parse(refreshToken, refreshType)
 	if err != nil {
 		return "", "", err
 	}
+	family := c.Family
 	err = m.withUserLock(c.Subject, func() error {
-		if _, ok := m.cache.GetAndDelete(context.Background(), m.refreshKey(c.Subject, c.ID)); !ok {
-			return errors.New("auth: refresh token revoked or expired")
+		ctx := context.Background()
+		if family == "" {
+			// Backward compatibility for a refresh token minted before families:
+			// consume the legacy key and start a new family for its successor.
+			legacyKey := refreshKeyPrefix + m.guard + ":" + encodeComponent(c.Subject) + ":" + c.ID
+			if _, ok := m.cache.GetAndDelete(ctx, legacyKey); !ok {
+				return errors.New("auth: refresh token revoked or expired")
+			}
+			var serr error
+			access, newRefresh, serr = m.issuePairLocked(c.identity(m.guard), "")
+			return serr
+		}
+		if _, ok := m.cache.GetAndDelete(ctx, m.refreshKey(c.Subject, family, c.ID)); !ok {
+			if derr := m.cache.DeleteByPrefix(ctx, m.refreshFamilyPrefix(c.Subject, family)); derr != nil {
+				return fmt.Errorf("auth: refresh token reuse detected (family revoke failed: %w)", derr)
+			}
+			return errors.New("auth: refresh token reuse or revocation detected")
 		}
 		var serr error
-		access, newRefresh, serr = m.Sign(c.identity(m.guard))
+		access, newRefresh, serr = m.issuePairLocked(c.identity(m.guard), family)
 		return serr
 	})
 	if err != nil {
@@ -238,18 +278,26 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 	return access, newRefresh, nil
 }
 
-// Revoke invalidates a single refresh token (logout of one device).
+// Revoke invalidates one login/device refresh chain (its token family). It
+// shares the per-user lock with Sign/Refresh/RevokeAll so a concurrent rotation
+// cannot leave a successor inside the revoked family alive.
 func (m *JWTManager) Revoke(refreshToken string) error {
 	c, err := m.parse(refreshToken, refreshType)
 	if err != nil {
 		return err
 	}
-	return m.cache.Delete(context.Background(), m.refreshKey(c.Subject, c.ID))
+	return m.withUserLock(c.Subject, func() error {
+		ctx := context.Background()
+		if c.Family == "" {
+			return m.cache.Delete(ctx, refreshKeyPrefix+m.guard+":"+encodeComponent(c.Subject)+":"+c.ID)
+		}
+		return m.cache.DeleteByPrefix(ctx, m.refreshFamilyPrefix(c.Subject, c.Family))
+	})
 }
 
-// RevokeAll invalidates every refresh token for a user in this guard (force
-// logout). The guard name in the prefix keeps guards isolated. It shares the
-// per-user serialization lock with Refresh.
+// RevokeAll invalidates every refresh token family for a user in this guard
+// (force logout). The guard name in the prefix keeps guards isolated. It shares
+// the per-user serialization lock with Sign and Refresh.
 func (m *JWTManager) RevokeAll(userID string) error {
 	return m.withUserLock(userID, func() error {
 		return m.cache.DeleteByPrefix(context.Background(), refreshKeyPrefix+m.guard+":"+encodeComponent(userID)+":")
@@ -260,9 +308,9 @@ func (m *JWTManager) RevokeAll(userID string) error {
 // backend does not expose AtomicLockStore.
 var refreshLocalMu sync.Mutex
 
-// withUserLock serializes refresh rotation and force-revocation for one user.
-// Built-in cache backends implement AtomicLockStore, extending the exclusion
-// across app instances.
+// withUserLock serializes Sign, refresh rotation and force-revocation for one
+// user. Built-in cache backends implement AtomicLockStore, extending the
+// exclusion across app instances.
 func (m *JWTManager) withUserLock(userID string, fn func() error) error {
 	ls, ok := m.cache.(cache.AtomicLockStore)
 	if !ok {
@@ -290,9 +338,14 @@ func (m *JWTManager) withUserLock(userID string, fn func() error) error {
 	}
 }
 
-// refreshKey namespaces the refresh cache entry by guard + user + jti. The
-// user ID is encoded so it cannot collide with another user's prefix (a ':'
-// in the ID would otherwise let RevokeAll("a") also match user "a:b").
-func (m *JWTManager) refreshKey(userID, jti string) string {
-	return refreshKeyPrefix + m.guard + ":" + encodeComponent(userID) + ":" + jti
+// refreshFamilyPrefix namespaces one refresh-token family by guard + user +
+// family. The user and family IDs are encoded so they cannot collide with
+// another user's or family's prefix.
+func (m *JWTManager) refreshFamilyPrefix(userID, familyID string) string {
+	return refreshKeyPrefix + m.guard + ":" + encodeComponent(userID) + ":" + encodeComponent(familyID) + ":"
+}
+
+// refreshKey namespaces an active refresh token by guard + user + family + jti.
+func (m *JWTManager) refreshKey(userID, familyID, jti string) string {
+	return m.refreshFamilyPrefix(userID, familyID) + jti
 }

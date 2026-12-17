@@ -27,7 +27,7 @@ issuer = "demo"
 ```
 
 - 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret`(`AXON_JWT_SECRET`)作为 `jwt.default` 指向的 guard 密钥;`key:generate` 输出 `.env` 兼容的 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`。
-- Refresh token 存在共享 cache 中(按 `axon:refresh:<guard>:<user>` 命名空间);多实例需共享 cache。
+- Refresh token 存在共享 cache 中(按 `axon:refresh:<guard>:<user>:<family>` 命名空间);每个登录/设备链有独立 family,多实例需共享 cache。
 
 ## 2. 身份与 token 流程
 
@@ -51,9 +51,11 @@ access, refresh, err := app.JWT().Default().Sign(id)
 parsed, err := app.JWT().Default().Parse(access)
 
 // 轮换/撤销
+// Refresh 消费旧 refresh 并在同一 family 内签发新的一对;旧 refresh 再次使用会触发重用检测并撤销整个 family。
 newAccess, newRefresh, err := app.JWT().Default().Refresh(refresh)
-_ = app.JWT().Default().Revoke(refresh)   // 撤销单个 refresh token
-_ = app.JWT().Default().RevokeAll("u1")   // 撤销该用户在当前 guard 的全部 refresh token
+_ = app.JWT().Default().Revoke(refresh)   // 撤销该 refresh 所在的单个登录/设备族
+_ = app.JWT().Default().RevokeAll("u1")   // 撤销该用户在当前 guard 的全部 refresh family
+// 注意:access token 到 exp 才失效;撤销窗口等于 jwt.ttl(建议 15m–2h,默认 2h)。
 
 // 多 guard
 adminMgr := app.JWT().Get("admin")
@@ -160,3 +162,5 @@ curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me  # 200,�
 - `JWTManager.Get`/`GuardRegistry.Get` 对未知 guard 会 panic;bootstrap 已校验配置,运行期 guard 名必须与配置一致。
 - `custom guard` 的权限缓存与 Identity.Guard 绑定,不同账号体系相同 UserID 不会串权限。
 - 修改密钥会使旧 access token 失效;轮换密钥时旧 refresh token 也需重新登录。
+- refresh token 是一族一轮换的 single-use token;重放已消费的旧 refresh 会撤销该族全部 refresh(含最新一代),请确保客户端串行刷新并持久化最新 token。
+- `Revoke`/`RevokeAll` 只撤销 refresh family;已签发 access token 仍在 `exp` 前有效,生产环境请将 `ttl` 设为可接受的短窗口。

@@ -564,7 +564,7 @@
 - **依赖**：T3、T5
 - **验收线**：`go test ./auth -count=1` 全绿；旧 refresh 再次使用返回错误并撤销同族 token；并发 `Sign/Refresh/RevokeAll` 无竞态；错误 refresh/错 guard 不互相影响。
 - **回归测试**：新增 refresh 重用/族撤销/并发撤销/失败不签发测试；现有 JWT/Refresh/Revoke/RBAC 测试通过。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T56 Redis Streams 队列 inflight 与保留策略（必须修复 · P1）
 
