@@ -1,0 +1,20 @@
+package listeners
+
+import (
+	"context"
+
+	"github.com/yekern/axon/event"
+)
+
+func init() {
+	Handle("{{.FileName}}", Handle{{.TypeName}})
+}
+
+// Handle{{.TypeName}} handles the "{{.FileName}}" event. Replace the TODO with
+// business logic; if you generated a matching event, type-assert:
+//   evt, ok := e.(*events.{{.TypeName}})
+func Handle{{.TypeName}}(ctx context.Context, e event.Event) error {
+	_ = ctx
+	_ = e
+	return nil
+}

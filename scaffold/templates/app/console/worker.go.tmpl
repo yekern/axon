@@ -1,0 +1,90 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/queue"
+
+	appjobs "{{.Module}}/internal/jobs"
+)
+
+// WorkerCommand runs the asynchronous queue consumers: event bridge,
+// notifications, and every job topic registered in internal/jobs.
+type WorkerCommand struct{}
+
+// NewWorker constructs the worker command.
+func NewWorker() *WorkerCommand {
+	return &WorkerCommand{}
+}
+
+// Register mounts the worker command on the root command tree.
+func (c *WorkerCommand) Register(root *cobra.Command, boot func() (*axon.Application, error)) error {
+	cmd := &cobra.Command{
+		Use:   "worker",
+		Short: "run queue consumers (events, notifications, jobs)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := boot()
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			conc := app.Config().Queue.Concurrency
+			if conc < 1 {
+				conc = 1
+			}
+			opts := []queue.ConsumeOption{queue.WithConcurrency(conc)}
+			jobTopics := appjobs.Topics()
+			app.Logger().Info(fmt.Sprintf("worker started: jobs=%v", jobTopics))
+
+			var (
+				wg       sync.WaitGroup
+				mu       sync.Mutex
+				firstErr error
+			)
+			run := func(name string, fn func(context.Context) error) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := fn(ctx); err != nil && !errors.Is(err, context.Canceled) {
+						mu.Lock()
+						if firstErr == nil {
+							firstErr = fmt.Errorf("%s: %w", name, err)
+						}
+						mu.Unlock()
+						stop()
+					}
+				}()
+			}
+
+			run("events", func(ctx context.Context) error {
+				return app.EventDispatcher().Consume(ctx, app.Name()+"-events", opts...)
+			})
+			run("notifications", func(ctx context.Context) error {
+				return app.Notifier().Consume(ctx, opts...)
+			})
+			for topic, handler := range appjobs.Snapshot() {
+				topic, handler := topic, handler
+				run("job:"+topic, func(ctx context.Context) error {
+					return app.Queue().Consume(ctx, topic, app.Name()+"-jobs", handler, opts...)
+				})
+			}
+
+			<-ctx.Done()
+			wg.Wait()
+			return firstErr
+		},
+	}
+	root.AddCommand(cmd)
+	return nil
+}

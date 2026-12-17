@@ -1,0 +1,19 @@
+package listeners
+
+import (
+	"context"
+
+	"github.com/yekern/axon/event"
+	"github.com/yekern/axon/logger"
+)
+
+func init() {
+	Handle("user_registered", HandleUserRegistered)
+}
+
+// HandleUserRegistered handles the "user_registered" event. Replace the log
+// line with business logic (type-assert e to *events.UserRegistered if needed).
+func HandleUserRegistered(ctx context.Context, e event.Event) error {
+	logger.WithContext(ctx).Info("event received: " + e.Name())
+	return nil
+}

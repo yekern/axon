@@ -1,0 +1,28 @@
+package jobs
+
+import (
+	"context"
+
+	"github.com/yekern/axon/queue"
+)
+
+// {{.TypeName}}Job handles messages on the "{{.FileName}}" topic. The starter
+// worker command consumes every topic registered in internal/jobs.
+type {{.TypeName}}Job struct{}
+
+// New{{.TypeName}}Job constructs {{.TypeName}}Job.
+func New{{.TypeName}}Job() *{{.TypeName}}Job {
+	return &{{.TypeName}}Job{}
+}
+
+// Handle implements queue.Handler. Returning an error requeues the message
+// until retry_max, then moves it to "{{.FileName}}.dlq".
+func (j *{{.TypeName}}Job) Handle(ctx context.Context, msg *queue.Message) error {
+	_ = ctx
+	_ = msg
+	return nil
+}
+
+func init() {
+	Register("{{.FileName}}", New{{.TypeName}}Job().Handle)
+}

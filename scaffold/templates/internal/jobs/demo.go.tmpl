@@ -1,0 +1,15 @@
+package jobs
+
+import (
+	"context"
+
+	"github.com/yekern/axon/logger"
+	"github.com/yekern/axon/queue"
+)
+
+func init() {
+	Register("demo", func(ctx context.Context, msg *queue.Message) error {
+		logger.WithContext(ctx).Info("job demo handled: " + string(msg.Body))
+		return nil
+	})
+}

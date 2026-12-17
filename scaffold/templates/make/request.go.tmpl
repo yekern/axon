@@ -1,0 +1,18 @@
+package requests
+
+import (
+{{if .Imports}}{{range .Imports}}	"{{.}}"
+{{end}}{{end}}	"github.com/yekern/axon/router"
+)
+
+// {{.TypeName}}Request is a validated request DTO. Adjust fields and validate
+// tags as needed; c.BindAndValidate reports localized field errors on failure.
+type {{.TypeName}}Request struct {
+{{range .Fields}}	{{.Name}} {{.Type}} `json:"{{.Column}}" form:"{{.Column}}" validate:"required"`
+{{end}}}
+
+// Bind binds the current request into r and validates it. It writes the error
+// envelope itself and returns false on failure.
+func (r *{{.TypeName}}Request) Bind(c *router.Context) bool {
+	return c.BindAndValidate(r)
+}

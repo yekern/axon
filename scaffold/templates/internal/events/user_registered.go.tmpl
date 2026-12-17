@@ -1,0 +1,16 @@
+package events
+
+import "github.com/yekern/axon/event"
+
+// UserRegistered is the starter event example. It is registered in init so the
+// queue bridge can reconstruct it; listeners are bound by app/providers.go.
+type UserRegistered struct {
+	UserID string `json:"user_id"`
+}
+
+// Name implements event.Event.
+func (*UserRegistered) Name() string { return "user_registered" }
+
+func init() {
+	Register("user_registered", func() event.Event { return &UserRegistered{} })
+}

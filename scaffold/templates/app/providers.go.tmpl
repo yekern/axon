@@ -5,6 +5,10 @@ import (
 	approutes "{{.Module}}/app/routes"
 	_ "{{.Module}}/database/factories"
 	_ "{{.Module}}/database/seeders"
+	appevents "{{.Module}}/internal/events"
+	applisteners "{{.Module}}/internal/listeners"
+	_ "{{.Module}}/internal/policies"
+	apptasks "{{.Module}}/internal/tasks"
 
 	"github.com/yekern/axon"
 )
@@ -13,6 +17,8 @@ import (
 // are assembled (core-architecture §3). Add your assembly funcs here.
 var Providers = []axon.Provider{
 	routes,
+	events,
+	tasks,
 }
 
 // Commands lists the business CLI commands (core-architecture §6). Each
@@ -20,6 +26,7 @@ var Providers = []axon.Provider{
 // automatically torn down after it returns.
 var Commands = []axon.CommandProvider{
 	appconsole.NewHello(),
+	appconsole.NewWorker(),
 }
 
 // routes mounts business middleware and routes.
@@ -30,4 +37,17 @@ func routes(app *axon.Application) error {
 	}
 	approutes.Register(r)
 	return nil
+}
+
+// events binds generated event constructors and listeners to the dispatcher.
+func events(app *axon.Application) error {
+	d := app.EventDispatcher()
+	appevents.Bind(d)
+	applisteners.Bind(d)
+	return nil
+}
+
+// tasks registers generated cron tasks on the scheduler.
+func tasks(app *axon.Application) error {
+	return apptasks.Apply(app.Cron())
 }

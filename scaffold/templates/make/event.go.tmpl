@@ -1,0 +1,19 @@
+package events
+
+import (
+{{if .Imports}}{{range .Imports}}	"{{.}}"
+{{end}}{{end}}	"github.com/yekern/axon/event"
+)
+
+// {{.TypeName}} is the {{.FileName}} event. Fields are JSON-tagged so the
+// queue bridge can serialize/deserialize it.
+type {{.TypeName}} struct {
+{{range .Fields}}	{{.Name}} {{.Type}} `json:"{{.Column}}"`
+{{end}}}
+
+// Name implements event.Event.
+func (*{{.TypeName}}) Name() string { return "{{.FileName}}" }
+
+func init() {
+	Register("{{.FileName}}", func() event.Event { return &{{.TypeName}}{} })
+}

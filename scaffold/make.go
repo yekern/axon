@@ -78,19 +78,30 @@ type kindSpec struct {
 }
 
 var kinds = map[string]kindSpec{
-	"model":      {"model.go.tmpl", "internal/models", "", ".go", "models"},
-	"handler":    {"handler.go.tmpl", "internal/handlers", "", ".go", "handlers"},
-	"service":    {"service.go.tmpl", "internal/services", "", ".go", "services"},
-	"provider":   {"provider.go.tmpl", "app", "provider_", ".go", "app"},
-	"command":    {"command.go.tmpl", "app/console", "", ".go", "console"},
-	"middleware": {"middleware.go.tmpl", "app/middleware", "", ".go", "middleware"},
-	"factory":    {"factory.go.tmpl", "database/factories", "", ".go", "factories"},
-	"seeder":     {"seeder.go.tmpl", "database/seeders", "", ".go", "seeders"},
+	"model":        {"model.go.tmpl", "internal/models", "", ".go", "models"},
+	"handler":      {"handler.go.tmpl", "internal/handlers", "", ".go", "handlers"},
+	"service":      {"service.go.tmpl", "internal/services", "", ".go", "services"},
+	"provider":     {"provider.go.tmpl", "app", "provider_", ".go", "app"},
+	"command":      {"command.go.tmpl", "app/console", "", ".go", "console"},
+	"middleware":   {"middleware.go.tmpl", "app", "middleware_", ".go", "app"},
+	"event":        {"event.go.tmpl", "internal/events", "", ".go", "events"},
+	"listener":     {"listener.go.tmpl", "internal/listeners", "", ".go", "listeners"},
+	"notification": {"notification.go.tmpl", "internal/notifications", "", ".go", "notifications"},
+	"request":      {"request.go.tmpl", "internal/requests", "", ".go", "requests"},
+	"policy":       {"policy.go.tmpl", "internal/policies", "", ".go", "policies"},
+	"job":          {"job.go.tmpl", "internal/jobs", "", ".go", "jobs"},
+	"task":         {"task.go.tmpl", "internal/tasks", "", ".go", "tasks"},
+	"factory":      {"factory.go.tmpl", "database/factories", "", ".go", "factories"},
+	"seeder":       {"seeder.go.tmpl", "database/seeders", "", ".go", "seeders"},
 }
 
 // Kinds lists the supported make kinds.
 func Kinds() []string {
-	return []string{"model", "handler", "service", "provider", "command", "migration", "middleware", "factory", "seeder"}
+	return []string{
+		"model", "handler", "service", "request", "provider", "command", "middleware",
+		"event", "listener", "job", "notification", "policy", "task",
+		"migration", "factory", "seeder",
+	}
 }
 
 // DetectProject verifies dir is a generated project (has a go.mod) and returns
@@ -191,7 +202,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		return fmt.Errorf("scaffold: unknown kind %q (want one of %s)", kind, strings.Join(Kinds(), "/"))
 	}
 	data.Package = spec.pkg
-	if kind == "model" {
+	if kind == "model" || kind == "event" || kind == "request" {
 		fields, err := ParseFields(fieldsSpec)
 		if err != nil {
 			return err
