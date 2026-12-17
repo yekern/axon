@@ -156,3 +156,61 @@ func TestEncrypted(t *testing.T) {
 		t.Fatalf("decrypted = %q, want hunter2", got.Secret.String())
 	}
 }
+
+func TestDecryptAcrossSecondRotation(t *testing.T) {
+	k1, k2, k3 := testKey(t), testKey(t), testKey(t)
+	// First rotation: K2 current, K1 previous, writes v2.
+	t.Setenv("AXON_APP_PREVIOUS_KEY", k1)
+	c2, err := NewCipher(k2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2FromK2, err := c2.Encrypt("from-k2")
+	if err != nil || !strings.HasPrefix(v2FromK2, "v2:") {
+		t.Fatalf("v2FromK2 = %q, %v", v2FromK2, err)
+	}
+	// Previous key removed; K2 keeps writing v1.
+	t.Setenv("AXON_APP_PREVIOUS_KEY", "")
+	c2Only, _ := NewCipher(k2)
+	v1FromK2, _ := c2Only.Encrypt("also-k2")
+	if !strings.HasPrefix(v1FromK2, "v1:") {
+		t.Fatalf("v1FromK2 = %q", v1FromK2)
+	}
+	// Second rotation: K3 current, K2 previous. Both K2 rows must still decrypt.
+	t.Setenv("AXON_APP_PREVIOUS_KEY", k2)
+	c3, err := NewCipher(k3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ ct, want string }{{v2FromK2, "from-k2"}, {v1FromK2, "also-k2"}} {
+		got, err := c3.Decrypt(tc.ct)
+		if err != nil || got != tc.want {
+			t.Fatalf("Decrypt(%q) = %q, %v; want %q", tc.ct, got, err, tc.want)
+		}
+	}
+}
+
+func TestVerifyHashMalformed(t *testing.T) {
+	c, _ := NewCipher(testKey(t))
+	for _, bad := range []string{
+		"",
+		"argon2id$m=0,t=0,p=0$c2FsdA$",
+		"argon2id$m=65536,t=0,p=4$c2FsdA$aGFzaA",
+		"argon2id$m=65536,t=3,p=0$c2FsdA$aGFzaA",
+		"argon2id$m=65536,t=3,p=4$c2FsdA$",
+	} {
+		if c.VerifyHash("password", bad) {
+			t.Fatalf("malformed hash accepted: %q", bad)
+		}
+	}
+}
+
+func TestEncryptedScanNull(t *testing.T) {
+	var e Encrypted
+	if err := e.Scan(nil); err != nil {
+		t.Fatalf("Scan(nil): %v", err)
+	}
+	if e.String() != "" {
+		t.Fatalf("Scan(nil) value = %q", e.String())
+	}
+}

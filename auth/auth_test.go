@@ -267,3 +267,43 @@ func TestGuardRegistry(t *testing.T) {
 		t.Fatal("empty guards should error")
 	}
 }
+
+func TestRBACGuardIsolation(t *testing.T) {
+	a := auth.NewRBACAuthorizer(newCache(t), func(_ context.Context, id *support.Identity) ([]string, error) {
+		if id.Guard == "admin" {
+			return []string{"*"}, nil
+		}
+		return []string{"read"}, nil
+	}, 0, time.Minute)
+
+	admin := &support.Identity{UserID: "1", Guard: "admin"}
+	api := &support.Identity{UserID: "1", Guard: "api"}
+	if !a.Check(admin, []string{"anything"}) {
+		t.Fatal("admin should be super user")
+	}
+	// Same numeric user ID under another guard must not inherit admin's cached *
+	if a.Check(api, []string{"write"}) {
+		t.Fatal("api guard inherited admin's cached permissions")
+	}
+	if !a.Check(api, []string{"read"}) {
+		t.Fatal("api guard should keep its own permissions")
+	}
+	if err := a.InvalidateUser("", "1"); err != nil {
+		t.Fatalf("InvalidateUser: %v", err)
+	}
+	if !a.Check(api, []string{"read"}) {
+		t.Fatal("api permissions lost after invalidation")
+	}
+}
+
+func TestGuardSecretShorthand(t *testing.T) {
+	g, err := auth.NewGuardRegistry(config.JWTConfig{
+		Secret: "0123456789abcdef0123456789abcdef",
+	}, newCache(t))
+	if err != nil {
+		t.Fatalf("shorthand registry: %v", err)
+	}
+	if len(g.Names()) != 1 || g.Names()[0] != "default" {
+		t.Fatalf("guards = %v, want [default]", g.Names())
+	}
+}
