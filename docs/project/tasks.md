@@ -570,11 +570,11 @@
 
 - **来源**：F-12、P-1（批次未标记 inflight 被 XAUTOCLAIM 重复处理；stream 无 trim）
 - **行为**：`XReadGroup` 取出的整批 entry 在处理前统一标记 inflight 并由 heartbeat 续期；`reclaimPending` 跳过本地 inflight；为 stream 增加可配置/有界保留（MaxLen 近似或等价的清理策略），避免长期无限增长；保持 handler panic 恢复、重试、DLQ 语义和现有 `WithDelay` 行为。
-- **文件**：`queue/redis.go`、`queue/redis_test.go`、`queue/review_regression_test.go`、`docs/manual/queue.md`、`docs/architecture/queue.md`
+- **文件**：`queue/redis.go`、`queue/review_regression_test.go`、`config/queue.go`、`config/defaults.go`、`docs/manual/queue.md`、`docs/architecture/queue.md`、`docs/manual/configuration.md`、`scaffold/templates/config.toml.tmpl`
 - **依赖**：T3、T13、T14
 - **验收线**：`go test ./queue -run 'TestRedis|TestAck|TestRetryDLQ|TestDelay'` 全绿；慢 handler + `WithConcurrency>1` 下无重复并发执行；stream 长度按配置/策略受控；现有 poison/DLQ/retry 测试通过。
 - **回归测试**：新增多 consumer 慢 handler/XAUTOCLAIM 复现（并发）、stream trim/XLEN 增长测试、consumer 实例名测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T57 Database queue lease 续租与失权取消（必须修复 · P1）
 

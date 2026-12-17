@@ -329,6 +329,7 @@ Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、�
 | `concurrency` | `10` | 每消费者并发度 |
 | `retry_max` | `3` | 最大重试尝试（超过进 `<topic>.dlq`） |
 | `redis.stream` / `redis.group` | `events` / `app-consumer` | Redis Streams 默认流与消费组 |
+| `redis.stream_max_len` | `10000` | Redis Stream 每流 `MAXLEN` 保留上限（普通/重试/DLQ/延迟迁移统一限长；`<=0` 回退默认） |
 | `database.table` | `queue_jobs` | database 队列表名（生产需 migrate） |
 | `database.poll_interval` | `100ms` | database 队列表轮询间隔（单 poller + worker pool） |
 | `rocketmq.endpoint` / `access_key` / `secret_key` / `producer_group` / `consumer_group` | `""` | RocketMQ 配置 |

@@ -103,6 +103,7 @@ retry_max = 3
 [queue.redis]
 stream = "events"
 group = "app-consumer"
+stream_max_len = 10000           # per-stream MAXLEN retention (<=0 uses default 10000)
 
 [queue.database]
 table = "queue_jobs"

@@ -42,7 +42,7 @@ type Handler func(ctx context.Context, msg *Message) error
 
 要点：
 
-- **统一重试 + 死信**：`retry.go` 封装消费循环——Handler 返回 error 则重试，达到 `retry_max`（`<=0` 视为首次失败即耗尽）投递到 `<topic>.dlq` 死信主题，避免毒消息无限 requeue。`Attempts` 对 NSQ/RocketMQ 使用 broker 投递计数，对 redis/database 使用序列化 `Message.Attempts` 框架自增（Redis 的 XAUTOCLAIM 只负责失联恢复，不代表重试次数）。Redis 消费者组从 `0` 起建组（消费前已发布的消息也会投递），消费者名包含进程实例 UUID；每 15s `XAUTOCLAIM` 回收超过 30s 未 ack 的 pending 消息，同时每个消费者每 10s 对本进程在途 entry 做 `XCLAIM ... JUSTID` 续期并跳过本进程在途 ID；重试/死信只有在重新入队成功后才 XACK 原消息；非法 JSON/缺字段的毒消息转入 `<topic>.dlq` 而不中断消费。RabbitMQ/NSQ/RocketMQ 同样在死信/重试发布失败时保留/requeue 原消息，避免丢失。
+- **统一重试 + 死信**：`retry.go` 封装消费循环——Handler 返回 error 则重试，达到 `retry_max`（`<=0` 视为首次失败即耗尽）投递到 `<topic>.dlq` 死信主题，避免毒消息无限 requeue。`Attempts` 对 NSQ/RocketMQ 使用 broker 投递计数，对 redis/database 使用序列化 `Message.Attempts` 框架自增（Redis 的 XAUTOCLAIM 只负责失联恢复，不代表重试次数）。Redis 消费者组从 `0` 起建组（消费前已发布的消息也会投递），消费者名 `<group>-<instanceUUID>-<worker>`；`XReadGroup` 返回的整批 entry 在调用任何 handler 前统一标记 inflight（`claimInflight` 原子去重），每 15s `XAUTOCLAIM` 回收超过 30s 未 ack 的 pending 消息，每个消费者每 10s 对本进程在途 entry 做 `XCLAIM ... JUSTID` 续期并原子跳过本进程在途 ID，避免慢 handler 批次中的后续消息被其它 consumer loop/实例重复处理；每次 `XADD`（普通/重试/DLQ/延迟迁移）带 `MAXLEN` 保留上限（`queue.redis.stream_max_len` 默认 10000，<=0 回退默认），防止 stream 无界增长；重试/死信只有在重新入队成功后才 XACK 原消息；非法 JSON/缺字段的毒消息转入 `<topic>.dlq` 而不中断消费。RabbitMQ/NSQ/RocketMQ 同样在死信/重试发布失败时保留/requeue 原消息，避免丢失。
 - **panic 恢复**：消费循环外包 `recover`，Handler panic 转为 error 走重试/死信并记录堆栈（统一 zap 日志），不击穿消费 goroutine。
 - **延迟消息**：`WithDelay(d)` 为可选能力——RocketMQ 原生延迟级别（超过 2h 返回 `ErrUnsupported`，不会静默截断）、RabbitMQ 用**按 TTL 分桶的队列级 `x-message-ttl` + DLX**（队列名 `topic.delay.<ms>`，不同延迟独立队列避免队头阻塞，超过 int32 ms 上限报错；绑定到命名 exchange，空 exchange 走默认交换机按队列名路由）、Redis 用 ZSET（唯一 token 作成员，按到期时间排序）+ payload HASH，发布与到期迁移各由一段 Lua 脚本原子执行（`HSET+ZADD`；`XADD+HDEL+ZREM`），相同载荷不会合并，也不会在移除与入 stream 之间丢失、database 用 `available_at` 列；NSQ/sync 无原生延迟，返回 `ErrUnsupported` 由调用方降级。与 [storage.md](storage.md) 的 `UploadURL` 一致的可选能力约定。
 - **驱动差异收敛**：`PublishOption`（`WithTag`→RocketMQ tags、`WithRoutingKey`→RabbitMQ routing key、`WithDelay`）与 `ConsumeOption`（`WithConcurrency`）统一成函数式选项；不同驱动忽略或报错未知选项。
@@ -72,8 +72,9 @@ type QueueDatabaseConfig struct {
 }
 
 type RedisQueueConfig struct {
-    Stream string `mapstructure:"stream"`   // 默认 stream key（topic 缺省时）
-    Group  string `mapstructure:"group"`    // 默认消费者组
+    Stream       string `mapstructure:"stream"`         // 默认 stream key（topic 缺省时）
+    Group        string `mapstructure:"group"`          // 默认消费者组
+    StreamMaxLen int64  `mapstructure:"stream_max_len"` // 每 stream MAXLEN 上限（默认 10000，<=0 回退默认）
 }
 type RocketMQConfig struct {
     Endpoint      string `mapstructure:"endpoint"`
@@ -101,6 +102,7 @@ retry_max = 3
 [queue.redis]
 stream = "events"
 group = "app-consumer"
+stream_max_len = 10000
 
 [queue.database]
 table = "queue_jobs"

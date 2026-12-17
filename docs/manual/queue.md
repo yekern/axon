@@ -16,6 +16,7 @@ retry_max = 3                  # 超过次数投递 <topic>.dlq
 [queue.redis]
 stream = "events"
 group = "app-consumer"
+stream_max_len = 10000         # 每 stream 的 MAXLEN 保留上限(<=0 使用默认 10000)
 
 # [queue.database]
 # table = "queue_jobs"
@@ -64,7 +65,7 @@ err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
 ```
 
 - `Consume` 阻塞直到 `ctx` 取消;应在信号优雅退出上下文(生成项目 `worker` 命令已处理)。
-- 每次投递尝试次数:各驱动统一由 `queue.Process` 按 `retry_max` 控制并在耗尽后写 `<topic>.dlq`(`retry_max <= 0` 表示首次失败即死信,不会无限重试);redis 消息自带框架 `Attempts` 计数并用 XAUTOCLAIM 回收失联 pending(本进程处理中的消息有心跳续期/跳过,超长 handler 不会被同进程消费者抢占),rabbitmq 用队列级 TTL 延迟桶 + DLX(不同延迟不互相阻塞),NSQ/RocketMQ 使用 broker 重投计数。
+- 每次投递尝试次数:各驱动统一由 `queue.Process` 按 `retry_max` 控制并在耗尽后写 `<topic>.dlq`(`retry_max <= 0` 表示首次失败即死信,不会无限重试);redis 消息自带框架 `Attempts` 计数并用 XAUTOCLAIM 回收失联 pending(本进程处理中的整批 entry 在调用任何 handler 前统一标记 inflight,heartbeat 持续 XCLAIM 续期,reclaim 原子跳过本进程在途 ID,慢 handler 不会被同进程/其它实例重复执行),rabbitmq 用队列级 TTL 延迟桶 + DLX(不同延迟不互相阻塞),NSQ/RocketMQ 使用 broker 重投计数。
 - 并发:`WithConcurrency(n)` 对 redis/database/memory/rabbitmq/nsq/rocketmq 均生效(NSQ 设置 MaxInFlight,RabbitMQ 设置 Qos 并起 n 个 worker,RocketMQ 设置消费 goroutine 数)。
 - Redis 延迟消息由 ZSET(唯一 token)+payload HASH 存储,发布与到期迁移用 Lua 脚本原子完成,不会因相同载荷合并或迁移中断丢失。
 - 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
@@ -109,6 +110,6 @@ go run . worker
 
 ## 6. 注意
 
-- `queue.driver=redis` 的 stream 会持久化在 Redis 中;不同环境建议配置不同 stream 前缀/Redis db。
+- `queue.driver=redis` 的 stream 会持久化在 Redis 中;`stream_max_len` 通过 XADD `MAXLEN` 对普通/重试/死信/延迟迁移统一限长(默认 10000,<=0 回退默认值),避免长期运行无限增长;不同环境建议配置不同 stream 前缀/Redis db。
 - 消费 handler 必须幂等(at-least-once 语义,异常/超时可能重复投递)。
 - DLQ topic 需要另外的消费者/巡检处理,不会自动重试。

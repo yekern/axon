@@ -21,25 +21,33 @@ import (
 // redisQueue drives Redis Streams with consumer groups. Retry is implemented
 // by framework-side Attempts increment + re-add (queue.md: redis stream retry
 // count, or framework increment when the driver lacks it).
+const defaultRedisStreamMaxLen int64 = 10000
+
 type redisQueue struct {
-	client     *goredis.Client
-	stream     string // default stream key
-	group      string // default consumer group
-	instanceID string // distinguishes consumers across processes
-	retryMax   int
+	client       *goredis.Client
+	stream       string // default stream key
+	group        string // default consumer group
+	instanceID   string // distinguishes consumers across processes
+	retryMax     int
+	streamMaxLen int64 // MAXLEN retention per stream (positive)
 
 	inflightMu sync.Mutex
 	inflight   map[string]map[string]struct{} // topic -> entry IDs currently being handled locally
 }
 
 func newRedisQueue(cfg config.QueueConfig, client *goredis.Client) *redisQueue {
+	maxLen := cfg.Redis.StreamMaxLen
+	if maxLen <= 0 {
+		maxLen = defaultRedisStreamMaxLen
+	}
 	return &redisQueue{
-		client:     client,
-		stream:     cfg.Redis.Stream,
-		group:      cfg.Redis.Group,
-		instanceID: uuid.NewString(),
-		retryMax:   cfg.RetryMax,
-		inflight:   make(map[string]map[string]struct{}),
+		client:       client,
+		stream:       cfg.Redis.Stream,
+		group:        cfg.Redis.Group,
+		instanceID:   uuid.NewString(),
+		retryMax:     cfg.RetryMax,
+		streamMaxLen: maxLen,
+		inflight:     make(map[string]map[string]struct{}),
 	}
 }
 
@@ -79,6 +87,7 @@ func (q *redisQueue) xadd(ctx context.Context, topic string, msg *Message) error
 	}
 	return q.client.XAdd(ctx, &goredis.XAddArgs{
 		Stream: topic,
+		MaxLen: q.streamMaxLen,
 		Values: map[string]interface{}{"data": data},
 	}).Err()
 }
@@ -98,11 +107,16 @@ return 1
 var delayMoveScript = goredis.NewScript(`
 local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])
 local moved = 0
+local maxlen = ARGV[3]
 for i = 1, #due do
     local token = due[i]
     local payload = redis.call('HGET', KEYS[2], token)
     if payload then
-        redis.call('XADD', KEYS[3], '*', 'data', payload)
+        if maxlen and maxlen ~= "" then
+            redis.call('XADD', KEYS[3], 'MAXLEN', maxlen, '*', 'data', payload)
+        else
+            redis.call('XADD', KEYS[3], '*', 'data', payload)
+        end
         moved = moved + 1
     end
     redis.call('HDEL', KEYS[2], token)
@@ -157,7 +171,7 @@ func (q *redisQueue) Consume(ctx context.Context, topic, group string, handler H
 	}()
 
 	for i := 0; i < o.Concurrency; i++ {
-		consumer := fmt.Sprintf("%s-%s-%d", group, q.instanceID, i)
+		consumer := q.consumerName(group, i)
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
@@ -232,17 +246,38 @@ func (q *redisQueue) consumeLoop(ctx context.Context, topic, group, consumer str
 		}
 
 		for _, s := range streams {
-			for _, entry := range s.Messages {
-				q.markInflight(topic, entry.ID)
-				q.handleEntry(ctx, topic, group, entry, handler)
-				q.unmarkInflight(topic, entry.ID)
-			}
+			// Mark the whole batch before running any handler so a slow first
+			// message cannot leave later entries unmarked in the PEL long enough
+			// for another loop/instance to XAUTOCLAIM and execute them twice.
+			q.handleEntries(ctx, topic, group, s.Messages, handler)
 		}
+	}
+}
+
+// handleEntries claims and processes a batch of stream entries. All entries are
+// marked inflight before any handler runs; an entry already inflight in this
+// process (for example reclaimed concurrently) is skipped atomically.
+func (q *redisQueue) handleEntries(ctx context.Context, topic, group string, entries []goredis.XMessage, handler Handler) {
+	if len(entries) == 0 {
+		return
+	}
+	claimed := make([]goredis.XMessage, 0, len(entries))
+	for _, entry := range entries {
+		if q.claimInflight(topic, entry.ID) {
+			claimed = append(claimed, entry)
+		}
+	}
+	for _, entry := range claimed {
+		func() {
+			defer q.unmarkInflight(topic, entry.ID)
+			q.handleEntry(ctx, topic, group, entry, handler)
+		}()
 	}
 }
 
 // reclaimPending claims stream entries idle longer than 30s and processes
 // them like normal deliveries, so a consumer crash never strands messages.
+// handleEntries atomically skips entries already inflight in this process.
 func (q *redisQueue) reclaimPending(ctx context.Context, topic, group, consumer string, handler Handler) {
 	msgs, _, err := q.client.XAutoClaim(ctx, &goredis.XAutoClaimArgs{
 		Stream:   topic,
@@ -255,14 +290,7 @@ func (q *redisQueue) reclaimPending(ctx context.Context, topic, group, consumer 
 	if err != nil {
 		return
 	}
-	for _, entry := range msgs {
-		if q.isInflight(topic, entry.ID) {
-			continue // still being handled by this process; heartbeat owns visibility
-		}
-		q.markInflight(topic, entry.ID)
-		q.handleEntry(ctx, topic, group, entry, handler)
-		q.unmarkInflight(topic, entry.ID)
-	}
+	q.handleEntries(ctx, topic, group, msgs, handler)
 }
 
 // inflightHeartbeat renews the visibility timeout of entries currently being
@@ -296,17 +324,27 @@ func (q *redisQueue) inflightHeartbeat(ctx context.Context, topic, group, consum
 }
 
 func (q *redisQueue) markInflight(topic, id string) {
+	q.claimInflight(topic, id)
+}
+
+// claimInflight marks id inflight and reports whether this caller claimed it.
+// It is atomic so two local loops cannot process the same entry concurrently.
+func (q *redisQueue) claimInflight(topic, id string) bool {
 	if id == "" {
-		return
+		return false
 	}
 	q.inflightMu.Lock()
+	defer q.inflightMu.Unlock()
 	set := q.inflight[topic]
 	if set == nil {
 		set = make(map[string]struct{})
 		q.inflight[topic] = set
 	}
+	if _, exists := set[id]; exists {
+		return false
+	}
 	set[id] = struct{}{}
-	q.inflightMu.Unlock()
+	return true
 }
 
 func (q *redisQueue) unmarkInflight(topic, id string) {
@@ -404,9 +442,10 @@ func (q *redisQueue) delayPump(ctx context.Context, topic string) {
 		case <-ticker.C:
 		}
 		now := strconv.FormatInt(time.Now().UnixNano(), 10)
+		maxLen := strconv.FormatInt(q.streamMaxLen, 10)
 		for {
 			moved, err := delayMoveScript.Run(ctx, q.client,
-				[]string{delayKey(topic), delayPayloadKey(topic), topic}, now, batch).Int64()
+				[]string{delayKey(topic), delayPayloadKey(topic), topic}, now, batch, maxLen).Int64()
 			if err != nil {
 				if ctx.Err() == nil {
 					logger.WithContext(ctx).Warn("queue: redis delay move failed", zap.Error(err))
@@ -418,6 +457,10 @@ func (q *redisQueue) delayPump(ctx context.Context, topic string) {
 			}
 		}
 	}
+}
+
+func (q *redisQueue) consumerName(group string, index int) string {
+	return fmt.Sprintf("%s-%s-%d", group, q.instanceID, index)
 }
 
 func (q *redisQueue) Close() error {

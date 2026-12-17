@@ -22,8 +22,9 @@ type QueueDatabaseConfig struct {
 
 // RedisQueueConfig holds the Redis Streams queue settings.
 type RedisQueueConfig struct {
-	Stream string `mapstructure:"stream"`
-	Group  string `mapstructure:"group"`
+	Stream       string `mapstructure:"stream"`
+	Group        string `mapstructure:"group"`
+	StreamMaxLen int64  `mapstructure:"stream_max_len"` // per-stream MAXLEN retention; <=0 uses default 10000
 }
 
 // RocketMQConfig holds the RocketMQ queue settings.
