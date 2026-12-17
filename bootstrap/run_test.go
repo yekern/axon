@@ -41,6 +41,88 @@ func TestGenerateKeys(t *testing.T) {
 	}
 }
 
+type testCommandProvider struct {
+	register func(root *cobra.Command, boot func() (*axon.Application, error)) error
+}
+
+func (p testCommandProvider) Register(root *cobra.Command, boot func() (*axon.Application, error)) error {
+	return p.register(root, boot)
+}
+
+func TestBusinessCommandTeardown(t *testing.T) {
+	closed := false
+	cp := testCommandProvider{
+		register: func(root *cobra.Command, boot func() (*axon.Application, error)) error {
+			parent := &cobra.Command{Use: "parent"}
+			parent.AddCommand(&cobra.Command{
+				Use: "probe",
+				RunE: func(cmd *cobra.Command, args []string) error {
+					OnClose(func() { closed = true })
+					return errors.New("boom")
+				},
+			})
+			root.AddCommand(parent)
+			return nil
+		},
+	}
+	root, err := NewRootCommand(Options{
+		Name:     "test",
+		Version:  "0.0.0",
+		Commands: []axon.CommandProvider{cp},
+	})
+	if err != nil {
+		t.Fatalf("NewRootCommand: %v", err)
+	}
+	root.SetArgs([]string{"parent", "probe"})
+	if err := root.Execute(); err == nil || err.Error() != "boom" {
+		t.Fatalf("Execute error = %v, want boom", err)
+	}
+	if !closed {
+		t.Fatal("business command did not run shutdown hooks on return/error")
+	}
+}
+
+func TestBusinessCommandTeardownUnderExistingParent(t *testing.T) {
+	closed := false
+	cp := testCommandProvider{
+		register: func(root *cobra.Command, boot func() (*axon.Application, error)) error {
+			var parent *cobra.Command
+			for _, c := range root.Commands() {
+				if c.Name() == "migrate" {
+					parent = c
+					break
+				}
+			}
+			if parent == nil {
+				return errors.New("built-in migrate command not found")
+			}
+			parent.AddCommand(&cobra.Command{
+				Use: "probe",
+				RunE: func(cmd *cobra.Command, args []string) error {
+					OnClose(func() { closed = true })
+					return errors.New("boom")
+				},
+			})
+			return nil
+		},
+	}
+	root, err := NewRootCommand(Options{
+		Name:     "test",
+		Version:  "0.0.0",
+		Commands: []axon.CommandProvider{cp},
+	})
+	if err != nil {
+		t.Fatalf("NewRootCommand: %v", err)
+	}
+	root.SetArgs([]string{"migrate", "probe"})
+	if err := root.Execute(); err == nil || err.Error() != "boom" {
+		t.Fatalf("Execute error = %v, want boom", err)
+	}
+	if !closed {
+		t.Fatal("subcommand under existing parent did not run shutdown hooks")
+	}
+}
+
 func TestNewRootCommandSubcommands(t *testing.T) {
 	root, err := NewRootCommand(Options{Name: "test", Version: "0.0.0"})
 	if err != nil {
