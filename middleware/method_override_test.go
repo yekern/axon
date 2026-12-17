@@ -151,8 +151,10 @@ func TestMethodOverrideQueryWithCSRF(t *testing.T) {
 		SafeMethods: []string{"GET", "HEAD", "OPTIONS", "TRACE"},
 	}))
 	r.GET("/token", func(ctx *router.Context) {
-		v, _ := ctx.Session().Get(csrf.SessionKey)
-		tok, _ := v.(string)
+		s := ctx.Session()
+		tok := strings.Repeat("a", 64)
+		s.Set(csrf.SessionKey, tok)
+		s.Set(csrf.SessionIDKey, s.ID())
 		ctx.String(http.StatusOK, tok)
 	})
 	r.DELETE("/photos/:id", func(ctx *router.Context) {

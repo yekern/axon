@@ -1,11 +1,13 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +62,16 @@ func newGin(w http.ResponseWriter, cookies ...*http.Cookie) *gin.Context {
 	return gc
 }
 
+type countingSessionCache struct {
+	cache.CacheInterface
+	sets atomic.Int64
+}
+
+func (c *countingSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	c.sets.Add(1)
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
 func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {
@@ -69,6 +81,67 @@ func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	}
 	t.Fatal("session cookie not set")
 	return nil
+}
+
+func TestLazyFromSaveAndTouch(t *testing.T) {
+	counted := &countingSessionCache{CacheInterface: memoryCache(t)}
+	mgr := New(counted, testConfig(60))
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	if s == nil || s.ID() == "" {
+		t.Fatal("From should return an in-memory fresh session with an id")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("From emitted cookie for untouched session: %q", got)
+	}
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("Save untouched: %v", err)
+	}
+	if got := counted.sets.Load(); got != 0 {
+		t.Fatalf("untouched Save wrote cache %d times", got)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("untouched Save emitted cookie: %q", got)
+	}
+	s.Touch()
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("Save touched: %v", err)
+	}
+	if got := counted.sets.Load(); got != 1 {
+		t.Fatalf("Touch Save wrote cache %d times, want 1", got)
+	}
+	if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session="+s.ID()) {
+		t.Fatalf("Touch Save cookie = %q", got)
+	}
+}
+
+func TestUnmodifiedSaveDoesNotSlideTTL(t *testing.T) {
+	c, mr := redisCache(t)
+	mgr := New(c, testConfig(10))
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec)
+	mr.FastForward(8 * time.Second)
+	rec2 := httptest.NewRecorder()
+	gc2 := newGin(rec2, ck)
+	s2 := mgr.From(gc2)
+	if s2.ID() != s.ID() {
+		t.Fatal("session expired before TTL")
+	}
+	if err := mgr.Save(gc2, s2); err != nil {
+		t.Fatalf("unmodified Save: %v", err)
+	}
+	mr.FastForward(3 * time.Second) // 11s total > 10s
+	s3 := mgr.From(newGin(httptest.NewRecorder(), ck))
+	if s3.ID() == s.ID() {
+		t.Fatal("unmodified Save unexpectedly slid TTL")
+	}
 }
 
 func TestSetGet(t *testing.T) {
@@ -201,7 +274,7 @@ func TestTTL(t *testing.T) {
 	}
 	ck := sessionCookie(t, rec1)
 
-	// 8s later (still within the 10s TTL): session loads and Save slides TTL.
+	// 8s later (still within the 10s TTL): an explicit Touch Save slides TTL.
 	mr.FastForward(8 * time.Second)
 	rec2 := httptest.NewRecorder()
 	gc2 := newGin(rec2, ck)
@@ -212,6 +285,7 @@ func TestTTL(t *testing.T) {
 	if v, ok := s2.Get("k"); !ok || v != "v" {
 		t.Fatalf("k = %v, %v", v, ok)
 	}
+	s2.Touch()
 	if err := mgr.Save(gc2, s2); err != nil {
 		t.Fatalf("Save refresh: %v", err)
 	}

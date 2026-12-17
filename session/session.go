@@ -57,6 +57,18 @@ func (s *Session) Get(key string) (any, bool) {
 	return v, ok
 }
 
+// Touch marks the session for save without changing its values, so a handler
+// can explicitly refresh TTL/cookie state (formerly an implicit side effect of
+// every request).
+func (s *Session) Touch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destroyed || s.invalid {
+		return
+	}
+	s.dirty = true
+}
+
 // Set stores v under key; it is persisted on the next Save.
 func (s *Session) Set(key string, v any) {
 	s.mu.Lock()
@@ -106,6 +118,9 @@ func (s *Session) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.destroyed || s.invalid {
+		return nil
+	}
+	if !s.dirty {
 		return nil
 	}
 	if s.idErr != nil {
@@ -262,6 +277,12 @@ func (s *Session) isInvalid() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.invalid
+}
+
+func (s *Session) state() (destroyed, invalid, dirty, fresh bool, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.destroyed, s.invalid, s.dirty, s.fresh, s.id
 }
 
 func applyDelta(base map[string]any, del map[string]struct{}, set map[string]any) map[string]any {

@@ -1,9 +1,10 @@
 package middleware_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,16 +86,99 @@ func TestSessionMiddleware(t *testing.T) {
 	if rec2.Code != http.StatusOK || rec2.Body.String() != "bob" {
 		t.Fatalf("get response = %d %q, want bob", rec2.Code, rec2.Body.String())
 	}
-	// Middleware Save refreshes the cookie on every request (sliding TTL).
-	if got := rec2.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session="+ck.Value) {
-		t.Fatalf("session cookie not refreshed: %q", got)
+	// A loaded but unmodified session must not persist or re-emit the cookie.
+	for _, ck2 := range rec2.Result().Cookies() {
+		if ck2.Name == "axon_session" {
+			t.Fatalf("unmodified request refreshed session cookie: %+v", ck2)
+		}
 	}
 
-	// A request that never touches the session still gets a session created by
-	// the middleware (无 cookie 则建新会话 → 请求结束 Save).
+	// A request that never touches the session stays stateless: no session is
+	// created and no cookie is emitted.
 	rec3 := httptest.NewRecorder()
 	r.Handler().ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/noop", nil))
-	if got := rec3.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
-		t.Fatalf("noop request did not create a session cookie: %q", got)
+	if got := rec3.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("noop request emitted session cookie: %q", got)
+	}
+}
+
+type countingSessionCache struct {
+	cache.CacheInterface
+	sets atomic.Int64
+}
+
+func (c *countingSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	c.sets.Add(1)
+	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func TestSessionLazyPersistenceAndTouch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	counted := &countingSessionCache{CacheInterface: base}
+	mgr := session.New(counted, config.SessionConfig{
+		CookieName: "axon_session", TTL: 60, HttpOnly: true, SameSite: "lax", Path: "/",
+	})
+	r := router.NewRouter("")
+	r.Use(middleware.Session(mgr))
+	r.GET("/noop", func(c *router.Context) { c.String(http.StatusOK, "ok") })
+	r.GET("/touch", func(c *router.Context) {
+		c.Session().Touch()
+		c.String(http.StatusOK, "touched")
+	})
+
+	// No-cookie GET and 404 must not write the session store or emit a cookie.
+	for _, tc := range []struct {
+		path string
+		code int
+	}{{"/noop", http.StatusOK}, {"/missing", http.StatusNotFound}} {
+		w := httptest.NewRecorder()
+		r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != tc.code {
+			t.Fatalf("GET %s = %d, want %d", tc.path, w.Code, tc.code)
+		}
+		if got := w.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("GET %s emitted cookie: %q", tc.path, got)
+		}
+	}
+	if got := counted.sets.Load(); got != 0 {
+		t.Fatalf("untouched requests wrote session cache %d times", got)
+	}
+
+	// Explicit Touch marks dirty, persists once, and sends the session cookie.
+	w := httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/touch", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /touch = %d", w.Code)
+	}
+	var ck *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "axon_session" {
+			ck = c
+		}
+	}
+	if ck == nil || ck.Value == "" {
+		t.Fatalf("Touch did not emit session cookie: %v", w.Header().Values("Set-Cookie"))
+	}
+	if got := counted.sets.Load(); got != 1 {
+		t.Fatalf("Touch save count = %d, want 1", got)
+	}
+
+	// Loading the persisted session without modifying it is again read-only.
+	req := httptest.NewRequest(http.MethodGet, "/noop", nil)
+	req.AddCookie(ck)
+	w = httptest.NewRecorder()
+	r.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /noop with cookie = %d", w.Code)
+	}
+	if got := w.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("unmodified loaded session refreshed cookie: %q", got)
+	}
+	if got := counted.sets.Load(); got != 1 {
+		t.Fatalf("unmodified loaded session wrote cache: sets=%d, want 1", got)
 	}
 }

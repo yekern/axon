@@ -7,14 +7,8 @@ import (
 	"github.com/yekern/axon/csrf"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/router"
-	"github.com/yekern/axon/session"
 	"github.com/yekern/axon/support"
 )
-
-// csrfSessionIDKey binds the CSRF token to the session ID, so Session.Regenerate
-// (login/privilege elevation) invalidates the previous token and the next
-// request rotates it.
-const csrfSessionIDKey = csrf.SessionIDKey
 
 const (
 	defaultCSRFHeader = "X-CSRF-Token"
@@ -30,10 +24,12 @@ var defaultCSRFSafeMethods = []string{"GET", "HEAD", "OPTIONS", "TRACE"}
 //     are not cookie-authenticated and cannot be forged cross-site);
 //   - configured safe methods (default GET/HEAD/OPTIONS/TRACE).
 //
-// Safe methods ensure a token exists in the session (so forms/templates can
-// render it). Unsafe methods read the token from the configured header (or the
-// configured form field) and compare it in constant time; a mismatch returns
-// 403. A CSRF token is rotated automatically after Session.Regenerate().
+// Safe methods do not force a session or token: templates/forms generate one
+// lazily via the view csrf helper, so anonymous API/404 requests stay stateless.
+// Unsafe methods read the token from the configured header (or the configured
+// form field) and compare it in constant time; a mismatch returns 403 without
+// creating a session. A token is bound to the session ID and rotated after
+// Session.Regenerate().
 func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 	if !cfg.Enabled {
 		return func(c *router.Context) { c.Next() }
@@ -73,11 +69,18 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 			return
 		}
 		if csrf.SafeMethod(c.Request.Method, safeMethods) {
-			ensureCSRFToken(tokens, s)
 			c.Next()
 			return
 		}
-		stored := ensureCSRFToken(tokens, s)
+		storedVal, _ := s.Get(csrf.SessionKey)
+		stored, _ := storedVal.(string)
+		boundVal, _ := s.Get(csrf.SessionIDKey)
+		bound, _ := boundVal.(string)
+		if stored == "" || bound != s.ID() {
+			c.Fail(axonhttp.ErrForbidden)
+			c.Abort()
+			return
+		}
 		provided := c.GetHeader(headerName)
 		if provided == "" {
 			provided = c.PostForm(fieldName)
@@ -89,21 +92,6 @@ func CSRF(cfg config.CsrfConfig) router.MiddlewareFunc {
 		}
 		c.Next()
 	}
-}
-
-// ensureCSRFToken returns the session's CSRF token, generating a fresh token
-// when none exists or when the session ID changed (Session.Regenerate).
-func ensureCSRFToken(tokens *csrf.CSRF, s *session.Session) string {
-	stored, _ := s.Get(csrf.SessionKey)
-	tok, _ := stored.(string)
-	bound, _ := s.Get(csrfSessionIDKey)
-	sid, _ := bound.(string)
-	if tok == "" || sid != s.ID() {
-		tok = tokens.Token()
-		s.Set(csrf.SessionKey, tok)
-		s.Set(csrfSessionIDKey, s.ID())
-	}
-	return tok
 }
 
 func hasBearerAuth(header string) bool {

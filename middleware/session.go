@@ -12,9 +12,10 @@ import (
 	"github.com/yekern/axon/support"
 )
 
-// Session installs the session manager in the request KV, ensures a session
-// exists (creating one when the request has no cookie), and persists it after
-// the handler chain completes (refreshing TTL and writing the cookie).
+// Session installs the session manager in the request KV and lazily resolves
+// the request session. Nothing is persisted or written to Set-Cookie unless
+// the session is marked dirty (Set/Delete/Touch/Regenerate/Destroy or CSRF
+// token generation) before the response is written.
 func Session(mgr *session.Manager) router.MiddlewareFunc {
 	return SessionProvider(func() *session.Manager { return mgr })
 }

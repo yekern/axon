@@ -520,11 +520,11 @@
 
 - **来源**：I-9、F-08（每个非 Raw 请求都创建/保存 session，POST `/api/echo` 和 404 均下发 Set-Cookie）
 - **行为**：`Manager.From` 加载 session 时不写 cookie/不写存储；fresh 且未修改的 session 在 `Save` 时直接跳过；`Set/Delete/Regenerate/Destroy`、CSRF token 生成或显式 `Touch` 才标记 dirty 并持久化；保证同一请求内 `Session.Regenerate` 的 CSRF token 轮换与并发轮换保护不变。
-- **文件**：`middleware/session.go`、`session/manager.go`、`session/session.go`、`middleware/session_test.go`、`session/session_test.go`、`docs/architecture/session.md`
+- **文件**：`middleware/session.go`、`session/manager.go`、`session/session.go`、`middleware/csrf.go`、`middleware/session_test.go`、`middleware/csrf_test.go`、`middleware/method_override_test.go`、`session/session_test.go`、`router/context_view.go`、`docs/architecture/session.md`、`docs/manual/http.md`
 - **依赖**：T3、T25、T26
 - **验收线**：`go test ./session ./middleware -count=1` 全绿；无 cookie 的 GET `/api/ping`、404、未修改 API 请求不产生 `Set-Cookie`、不写 session cache；设置 session 值、Destroy、Regenerate 和 CSRF 表单流程仍保存/轮换正确。
 - **回归测试**：新增“未触碰 session 不写缓存/不下发 cookie”“dirty 才保存”“并发轮换仍不覆盖新 cookie”测试；保留现有并发共享 Redis 测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T52 MethodOverride 请求体保留与预路由边界（必须修复 · P1）
 

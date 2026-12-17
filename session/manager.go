@@ -86,9 +86,10 @@ func (m *Manager) SetCache(store cache.CacheInterface) {
 }
 
 // From resolves the request's session from the session cookie and the cache.
-// A missing/expired/invalid cookie produces a fresh session (saved with a new
-// ID on the next Save). The resolved session is cached on the gin.Context so
-// repeated From calls in one request return the same *Session.
+// A missing/expired/invalid cookie produces a fresh in-memory session; it does
+// not write a cookie or store until the session is modified/Touched and saved.
+// The resolved session is cached on the gin.Context so repeated From calls in
+// one request return the same *Session.
 func (m *Manager) From(gc *gin.Context) *Session {
 	if gc == nil {
 		return m.newSession(nil, "", nil)
@@ -122,33 +123,20 @@ func (m *Manager) From(gc *gin.Context) *Session {
 			gc:      gc,
 		}
 	}
-	// Bind a fresh session cookie before the handler chain runs: once a handler
-	// writes the response, headers are already flushed and a Set-Cookie added
-	// afterwards would be lost. Loaded sessions defer their refresh cookie to
-	// SyncCookie (before the response is written) so a concurrent
-	// Regenerate/Destroy cannot be overwritten by a stale in-flight request.
-	if s.id != "" && s.fresh {
-		m.writeCookie(gc, s.id)
-	}
 	gc.Set(sessionInstanceKey, s)
 	return s
 }
 
 // SyncCookie writes the current session cookie just before response headers are
-// flushed. Loaded sessions are re-checked against the store so a request that
-// loaded an old ID cannot re-set it (or delete a new cookie) after another
-// request rotated/destroyed the session; fresh sessions are written
-// unconditionally (saved after the handler).
+// flushed. Untouched sessions do not emit a cookie; dirty loaded sessions are
+// re-checked against the store so a request that loaded an old ID cannot re-set
+// it (or delete a new cookie) after another request rotated/destroyed it.
 func (m *Manager) SyncCookie(gc *gin.Context, s *Session) {
 	if m == nil || gc == nil || s == nil {
 		return
 	}
-	s.mu.Lock()
-	destroyed, invalid, fresh, id := s.destroyed, s.invalid, s.fresh, s.id
-	s.mu.Unlock()
-	if destroyed || invalid || id == "" {
-		// Destroy() already emitted the clearing cookie; a stale session must
-		// not touch another request's freshly rotated cookie.
+	destroyed, invalid, dirty, fresh, id := s.state()
+	if destroyed || invalid || id == "" || !dirty {
 		return
 	}
 	if !fresh {
@@ -207,31 +195,48 @@ func (m *Manager) newSession(gc *gin.Context, id string, values map[string]any) 
 	return s
 }
 
-// Save persists the session (merging pending changes and refreshing TTL) and
-// writes the session cookie. A destroyed session clears the cookie instead.
+// Save persists a dirty session (merging pending changes and refreshing TTL)
+// and writes the session cookie; untouched sessions are a no-op. A destroyed
+// session clears the cookie, and an invalidated loaded session removes only
+// its in-flight cookie header without clobbering a concurrent rotation.
 func (m *Manager) Save(gc *gin.Context, s *Session) error {
 	if s == nil {
 		return errors.New("session: nil session")
 	}
+	destroyed, invalid, dirty, _, _ := s.state()
+	if destroyed {
+		if gc != nil {
+			m.clearCookie(gc)
+		}
+		return nil
+	}
+	if invalid {
+		if gc != nil {
+			m.removeCookieHeader(gc)
+		}
+		return nil
+	}
+	if !dirty {
+		return nil
+	}
 	if err := s.Save(); err != nil {
 		return err
 	}
-	if gc == nil {
-		return nil
-	}
 	if s.isDestroyed() {
-		// Explicit Destroy by this request: clear the browser cookie.
-		m.clearCookie(gc)
+		if gc != nil {
+			m.clearCookie(gc)
+		}
 		return nil
 	}
 	if s.isInvalid() {
-		// The loaded session vanished because another request rotated or
-		// destroyed it. Never emit a deletion cookie here: that would clobber
-		// the newer cookie written by the concurrent request.
-		m.removeCookieHeader(gc)
+		if gc != nil {
+			m.removeCookieHeader(gc)
+		}
 		return nil
 	}
-	m.writeCookie(gc, s.ID())
+	if gc != nil {
+		m.writeCookie(gc, s.ID())
+	}
 	return nil
 }
 

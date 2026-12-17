@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +15,12 @@ import (
 
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
-	"github.com/yekern/axon/csrf"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
+	"github.com/yekern/axon/support"
+	"github.com/yekern/axon/view"
 )
 
 func csrfTestConfig() config.CsrfConfig {
@@ -42,13 +45,21 @@ func newCSRFRouter(t *testing.T, cfg config.CsrfConfig) *router.Router {
 		SameSite:   "lax",
 		Path:       "/",
 	})
+	viewDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(viewDir, "token.html"), []byte(`{{csrf}}`), 0o644); err != nil {
+		t.Fatalf("write token view: %v", err)
+	}
+	renderer, err := view.New(viewDir, nil)
+	if err != nil {
+		t.Fatalf("view.New: %v", err)
+	}
 	r := router.NewRouter("")
+	r.SetServices(func(ctx *router.Context) {
+		ctx.Set(support.ViewKey, renderer)
+	})
 	r.Use(middleware.Session(sm), middleware.CSRF(cfg))
 	r.GET("/token", func(ctx *router.Context) {
-		s := ctx.Session()
-		v, _ := s.Get(csrf.SessionKey)
-		tok, _ := v.(string)
-		ctx.String(http.StatusOK, tok)
+		ctx.Render("token", nil)
 	})
 	r.POST("/submit", func(ctx *router.Context) { ctx.String(http.StatusOK, "ok") })
 	r.POST("/callback", func(ctx *router.Context) { ctx.String(http.StatusOK, "callback") }).NoCSRF()
@@ -159,6 +170,35 @@ func TestCSRFExempt(t *testing.T) {
 	rec = doCSRF(r, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("POST non-bearer auth = %d, want 403", rec.Code)
+	}
+}
+
+func TestCSRFSafeRequestsStayStateless(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newCSRFRouter(t, csrfTestConfig())
+	r.GET("/api/ping", func(ctx *router.Context) { ctx.String(http.StatusOK, "pong") })
+
+	// Safe API GET and 404 do not create a session or emit a cookie.
+	for _, tc := range []struct {
+		path string
+		code int
+	}{{"/api/ping", http.StatusOK}, {"/missing", http.StatusNotFound}} {
+		w := doCSRF(r, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != tc.code {
+			t.Fatalf("GET %s = %d, want %d", tc.path, w.Code, tc.code)
+		}
+		if got := w.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("GET %s emitted session cookie %q", tc.path, got)
+		}
+	}
+
+	// Unsafe request without cookie/session fails closed without creating one.
+	w := doCSRF(r, httptest.NewRequest(http.MethodPost, "/submit", nil))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("POST /submit without session = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("rejected unsafe request created session cookie: %q", got)
 	}
 }
 

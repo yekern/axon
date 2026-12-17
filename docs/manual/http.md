@@ -116,8 +116,8 @@ bootstrap 固定装配:
 6. `BodyLimit`:`server.max_body_bytes` 超限返回 413(解析请求体前)。已知 `Content-Length` 超限的普通路由会在此之前直接 413(不进入 CORS/Request-ID/AccessLog/Session 链,避免放大开销);未知长度由 `MaxBytesReader` 在读取时截断;`Raw()` 路由仍受 `MaxBytesReader` 限制。
 7. `Lang`:`?lang=` → `Accept-Language` → `i18n.default`。
 8. `RateLimit`(ip 维度):在 Session/CSRF 之前执行,CSRF 拒绝的匿名请求仍计入限流且被限流请求不创建 session。
-9. `Session`:加载/创建服务端 session,响应写出前同步 cookie,请求结束自动 Save。
-10. `CSRF`:有 session 的写请求校验 token;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免。
+9. `Session`:请求内懒加载 session;无 cookie 不写 cookie/缓存;仅 `Set/Delete/Touch` 或 CSRF token 生成标记 dirty 后在响应写出前同步 cookie、请求结束 Save;未修改请求不下发 `Set-Cookie`。
+10. `CSRF`:安全方法不强制创建 session/token;写请求校验 token,无 session/token 或绑定不符直接 403 且不创建 session;Bearer 请求豁免;`Route.NoCSRF()` 显式豁免;模板 `{{csrf}}` 按需生成 token。
 11. 业务全局 `r.Use(...)` → Group 中间件 → Route 中间件 → 鉴权/权限 → `RateLimit`(user/ip+user post-auth)→ 处理器;`.Auth()` 校验失败时先执行同一限流器的 IP 回退检查(可能直接 429),再返回 401。
 
 - 健康检查(匿名、`Raw` 绕过上述中间件):`GET /healthz` 恒 200;`GET /readyz` 运行所属 `Application` 的 DB/Redis/queue/cron 探针,全就绪 200,否则 503 + `checks` 明细。`app.RegisterProbe(name, fn)` 可追加探针;兼容入口 `bootstrap.RegisterProbe` 委托活跃 Application。panic 探针会被 recover 为失败项返回 503。

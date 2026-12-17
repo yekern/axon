@@ -60,26 +60,21 @@ func (c *Context) csrfToken() string {
 	if s == nil {
 		return ""
 	}
-	v, ok := s.Get(csrf.SessionKey)
-	if !ok {
-		return ""
-	}
+	v, _ := s.Get(csrf.SessionKey)
 	tok, _ := v.(string)
-	if tok == "" {
-		return ""
-	}
-	// A token bound to a previous session ID (Session.Regenerate in this same
-	// request) must rotate now, or a form rendered after login would submit a
-	// stale token and get 403 on first POST.
-	if boundVal, ok := s.Get(csrf.SessionIDKey); ok {
-		if bound, _ := boundVal.(string); bound != "" && bound != s.ID() {
-			tok = (&csrf.CSRF{}).Token()
-			if tok == "" {
-				return ""
-			}
-			s.Set(csrf.SessionKey, tok)
-			s.Set(csrf.SessionIDKey, s.ID())
+	// The view helper generates a token on demand (marking the session dirty so
+	// the session middleware persists it). A token bound to a previous session
+	// ID (Session.Regenerate in this same request) must rotate now, or a form
+	// rendered after login would submit a stale token and get 403 on first POST.
+	boundVal, _ := s.Get(csrf.SessionIDKey)
+	bound, _ := boundVal.(string)
+	if tok == "" || (bound != "" && bound != s.ID()) {
+		tok = (&csrf.CSRF{}).Token()
+		if tok == "" {
+			return ""
 		}
+		s.Set(csrf.SessionKey, tok)
+		s.Set(csrf.SessionIDKey, s.ID())
 	}
 	return tok
 }
