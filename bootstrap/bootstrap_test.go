@@ -23,6 +23,7 @@ import (
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/cookie"
 	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/queue"
@@ -115,6 +116,70 @@ func TestConfigure(t *testing.T) {
 	}
 	if _, err := fs.Disk("documents"); err != nil {
 		t.Fatalf("documents disk not configured by Configure: %v", err)
+	}
+}
+
+func TestBootstrapCookie(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name:       "test",
+		Version:    "0.0.0",
+		ConfigPath: cfgPath,
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			a.Router().GET("/cookie/set", func(c *router.Context) {
+				mgr := c.Cookies()
+				if mgr == nil {
+					c.Fail(axonhttp.ErrInternal)
+					return
+				}
+				if err := mgr.Set(c.Context, "pref", "zh", cookie.WithMaxAge(60)); err != nil {
+					c.Fail(axonhttp.ErrInternal)
+					return
+				}
+				c.Success(nil)
+			})
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	if app.Cookie() == nil {
+		t.Fatal("Application.Cookie() is nil")
+	}
+	rec := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cookie/set", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cookie set status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var set *http.Cookie
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == "pref" {
+			set = ck
+		}
+	}
+	if set == nil || set.Value != "zh" || !set.HttpOnly || set.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("Set-Cookie = %v", rec.Header().Values("Set-Cookie"))
+	}
+}
+
+func TestBootstrapRejectsInvalidCookieConfig(t *testing.T) {
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	_, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name:       "test",
+		Version:    "0.0.0",
+		ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.Cookie.SameSite = "bogus"
+			return nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "cookie.same_site") {
+		t.Fatalf("invalid cookie.same_site err = %v, want validation error", err)
 	}
 }
 

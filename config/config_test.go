@@ -197,6 +197,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Level != "info" || cfg.Log.File.Path != "./storage/logs/app.log" {
 		t.Fatalf("log defaults = %+v", cfg.Log)
 	}
+	if cfg.Cookie.Path != "/" || !cfg.Cookie.HttpOnly || cfg.Cookie.Secure || cfg.Cookie.SameSite != "lax" || cfg.Cookie.MaxAge != 0 {
+		t.Fatalf("cookie defaults = %+v", cfg.Cookie)
+	}
 	// storage: default local disk must materialize from SetDefault map keys
 	// (the storage provider depends on it) with path = URL prefix /storage.
 	if cfg.Storage.Default != "local" {
