@@ -41,7 +41,7 @@ domain = ""                   # local 驱动忽略 domain
 - **云端统一上传契约(T85)**:
   - 阈值统一为 `filesystem.CloudMultipartThreshold = 16 MiB`(分片大小 `CloudMultipartPartSize = 8 MiB`):`size > 16 MiB` 或 `size = -1`(未知长度流式,支持时)走分片/流式路径;`size < -1` 返回 `ErrInvalidUpload`;`Content-Type` 统一校验(拒绝控制字符/非 `type/subtype`);声明的 `size` 由流式 reader 严格校验(过短/过长 `ErrSizeMismatch`)。
   - 校验和通过 `filesystem.WithChecksum("md5:<hex|base64>" | "sha256:<hex|base64>")` 提供,流式读取时验证,不整文件缓冲;不匹配返回 `ErrChecksumMismatch` 并中止上传。`FileInfo.ETag` 是云端实体标签(去引号):单分片通常为 MD5,但 multipart/composite ETag 是不透明值,**不能当内容校验和**。
-  - 加密通过 `filesystem.WithEncryption("AES256")` 请求服务端加密(S3/OSS/COS 支持 SSE AES256;OBS 通过当前 API 明确永久不支持逐对象 SSE AES256,错误提示配置 OBS bucket 默认 SSE-KMS/SSE-C 或迁移到 s3/oss/cos);其它模式或驱动返回 `ErrUnsupported`。上传契约/流式校验/分片重试实现由 T115 抽入 `filesystem/internal/cloudupload`,公开 API/错误身份/行为不变。能力矩阵:
+  - 加密通过 `filesystem.WithEncryption("AES256")` 请求服务端加密(S3/OSS/COS 支持 SSE AES256;OBS 通过当前 API 明确永久不支持逐对象 SSE AES256,错误提示配置 OBS bucket 默认 SSE-KMS/SSE-C 或迁移到 s3/oss/cos);其它模式或驱动返回 `ErrUnsupported`。上传契约/流式校验/分片重试实现由 T115 抽入 `filesystem/internal/cloudupload`,公开 API/错误身份/行为不变;T116 后可选云驱动实现位于 `filesystem/drivers`,共享契约在 `filesystem/driver`、云辅助在 `filesystem/internal/cloudutil`,外部只通过 public `filesystem` 或 driver 子包使用,build tags 与构造器兼容。能力矩阵:
 
 | 驱动 | 逐对象 ACL | SSE AES256 | 流式 `size=-1` | Multipart | 校验和(客户端流式) |
 |---|---|---|---|---|---|

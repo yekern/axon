@@ -1,10 +1,12 @@
 package filesystem
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/filesystem/driver"
 )
 
 // Filesystem is the multi-disk manager: a default disk plus named disks,
@@ -66,7 +68,11 @@ func (f *Filesystem) Names() []string {
 func newDisk(d config.StorageDisk, baseURL string, drivers []Driver) (Storage, error) {
 	for _, drv := range drivers {
 		if drv.Name() == d.Driver {
-			return drv.Open(d, baseURL)
+			s, err := drv.Open(d, baseURL)
+			if errors.Is(err, driver.ErrNoCredentials) {
+				return newMemory(d.Domain), nil
+			}
+			return s, err
 		}
 	}
 	return nil, fmt.Errorf("unsupported driver %q", d.Driver)

@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_kodo) || axon_kodo
 
-package filesystem
+package drivers
 
 import (
 	"context"
@@ -37,9 +37,7 @@ type kodoStorage struct {
 }
 
 func newKodo(d config.StorageDisk) (Storage, error) {
-	if m, ok, err := mockIfNoAK(d); ok {
-		return m, nil
-	} else if err != nil {
+	if err := checkNoCredentials(d); err != nil {
 		return nil, err
 	}
 	if d.Bucket == "" {

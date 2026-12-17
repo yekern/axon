@@ -1,17 +1,12 @@
 package filesystem
 
-import "github.com/yekern/axon/config"
+import "github.com/yekern/axon/filesystem/driver"
 
 // Driver constructs a disk from its config. Name returns the value matched
 // against the config's `driver` field; built-ins come from defaultDrivers and
 // framework users inject custom drivers via bootstrap.Options.FilesystemDrivers
 // — interface injection instead of a global string registry (Laravel-for-Go).
-// Each backend lives in its own file (local.go, s3.go, oss.go, …), which also
-// registers its Driver.
-type Driver interface {
-	Name() string
-	Open(cfg config.StorageDisk, baseURL string) (Storage, error)
-}
+type Driver = driver.Driver
 
 // mergeDrivers overlays custom drivers over builtins; a custom driver with the
 // same Name replaces the built-in.

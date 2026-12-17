@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T115 已完成,T116-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T116 已完成,T117-T122 待实施。
 
 ### 任务分类总览
 
@@ -1365,7 +1365,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`filesystem/*.go`、`filesystem/driver/*`、`filesystem/drivers/*`、`filesystem/*_test.go`、`scripts/verify-driver-tags.sh`、`docs/manual/storage.md`、`docs/architecture/framework-overview.md`
 - **依赖**：T115
 - **验收线**：`go test ./filesystem/... ./bootstrap -count=1`、`go test -tags axon_core ./filesystem -count=1`、`scripts/verify-driver-tags.sh` 全绿；默认完整与 selected/no driver 构建均通过；显式构造器/`Options.FilesystemDrivers` 与真实云 skip 行为不回归。
-- **回归测试**：云驱动构造/能力矩阵、build tag 组合、driver 注册/覆盖、upload/Abort/checksum、真实云集成 skip 与默认行为；**状态**:未开始
+- **回归测试**:云驱动构造/能力矩阵、build tag 组合、driver 注册/覆盖、upload/Abort/checksum、真实云集成 skip 与默认行为;**状态**:已实现
 
 ### T117 `queue` contract 与核心包内部拆分（P2/P3）
 - **来源**：`queue` 2829 行/15 文件，公共 Queue/Message/Options/Driver 类型、核心 redis/database/sync/memory 驱动、retry 与外部队列驱动混在一起；`rabbitmq.go` 619、`database.go` 504、`redis.go` 492 行。

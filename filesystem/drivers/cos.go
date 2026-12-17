@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_cos) || axon_cos
 
-package filesystem
+package drivers
 
 import (
 	"bytes"
@@ -28,9 +28,7 @@ type cosStorage struct {
 }
 
 func newCOS(d config.StorageDisk) (Storage, error) {
-	if m, ok, err := mockIfNoAK(d); ok {
-		return m, nil
-	} else if err != nil {
+	if err := checkNoCredentials(d); err != nil {
 		return nil, err
 	}
 	if d.Bucket == "" || d.Region == "" {

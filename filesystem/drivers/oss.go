@@ -1,6 +1,6 @@
 //go:build (!axon_core && !axon_no_oss) || axon_oss
 
-package filesystem
+package drivers
 
 import (
 	"bytes"
@@ -26,9 +26,7 @@ type ossStorage struct {
 }
 
 func newOSS(d config.StorageDisk) (Storage, error) {
-	if m, ok, err := mockIfNoAK(d); ok {
-		return m, nil
-	} else if err != nil {
+	if err := checkNoCredentials(d); err != nil {
 		return nil, err
 	}
 	if d.Endpoint == "" || d.Bucket == "" {

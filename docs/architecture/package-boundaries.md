@@ -129,7 +129,7 @@ filesystem/drivers/kodo.go
 ```
 
 - T115 已落地上传引擎与 SDK driver 解耦：`filesystem/internal/cloudupload/{contract,plan,reader,multipart}.go` 承载选项/能力/错误、prepare/checksum、流式 size/checksum/cancel、分片重试/Abort；public `filesystem` 通过错误/常量/选项/能力别名与薄适配保持 API/err identity 兼容，`helpers.go` 只保留域名/HTTP transport/凭据/URL/TTL 等基础设施。
-- `local`/`memory` 是核心 driver，云 driver 按 T99 的细粒度 tag 独立编译；driver 子包化与 `filesystem/driver` contract 留待 T116。
+- T116 已落地 driver 边界:`filesystem/driver` 是公开叶子 contract(Storage/FileInfo/Driver/Options/Capabilities/错误别名,不依赖 public filesystem);`filesystem/drivers` 承载 s3/oss/cos/obs/kodo 子包文件与 build tags,`filesystem/internal/cloudutil` 承载共享云辅助;public `filesystem` 通过薄适配/type alias/`ErrNoCredentials`→memory 兜底保持 `S3Driver()` 等构造器、`Options.FilesystemDrivers`、能力矩阵与行为兼容;driver 不反向 import public filesystem。
 - 保留 `Filesystem` 公开方法与 `With*` 选项；真实云凭据验收与 SDK HTTP mock 回归继续保留。
 
 ### 3.6 `queue`
