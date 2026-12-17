@@ -21,6 +21,11 @@ type Options struct {
 	Version string
 	// ConfigPath is the default TOML path; the --config flag overrides it.
 	ConfigPath string
+	// ConfigSections are typed business config sections registered by the
+	// generated project's config package. They merge Go defaults, config.toml
+	// [section], optional <section>.toml, AXON_* env overrides, and runtime
+	// Section.Set/SetTemp overrides.
+	ConfigSections []config.SectionSpec
 	// Providers are business providers that run after the framework built-ins
 	// are constructed; they mount routes and override defaults.
 	Providers []axon.Provider

@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/config"
 )
 
 // Run builds the command tree (built-in serve/migrate/routes:list/key:generate
@@ -38,14 +39,32 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 	var once sync.Once
 	var app *axon.Application
 	var bootErr error
-	boot := func() (*axon.Application, error) {
-		once.Do(func() {
-			bootOpts := opts
-			bootOpts.ConfigPath = configPath
-			app, bootErr = Bootstrap(bootOpts)
-		})
-		return app, bootErr
+	bootWith := func(afterLoad func(*config.Config)) func() (*axon.Application, error) {
+		return func() (*axon.Application, error) {
+			once.Do(func() {
+				bootOpts := opts
+				bootOpts.ConfigPath = configPath
+				if afterLoad != nil {
+					prev := bootOpts.Configure
+					bootOpts.Configure = func(cfg *config.Config) error {
+						if prev != nil {
+							if err := prev(cfg); err != nil {
+								return err
+							}
+						}
+						afterLoad(cfg)
+						return nil
+					}
+				}
+				app, bootErr = Bootstrap(bootOpts)
+			})
+			return app, bootErr
+		}
 	}
+	boot := bootWith(nil)
+	// docs:generate writes JSON to stdout when --out is omitted; route boot
+	// logs to stderr so the default output stays valid machine-readable JSON.
+	docsBoot := bootWith(func(cfg *config.Config) { cfg.Log.Output = "stderr" })
 
 	root.AddCommand(
 		newServeCmd(boot),
@@ -54,6 +73,7 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 		newMigrateStatusCmd(boot),
 		newMigrateFreshCmd(boot),
 		newRoutesCmd(boot),
+		newDocsGenerateCmd(docsBoot),
 		newKeygenCmd(),
 		newSeedCmd(boot),
 	)

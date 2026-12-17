@@ -1,0 +1,23 @@
+package config
+
+import axonconfig "github.com/yekern/axon/config"
+
+// SectionChange aliases the framework typed change event so app code can write
+// config.SectionChange[config.Payment] without importing the framework package.
+type SectionChange[T any] = axonconfig.SectionChange[T]
+
+var sections []axonconfig.SectionSpec
+
+// Register adds a typed configuration section. Call it from init() in a
+// config/*.go file; main passes Sections() to bootstrap.Options.ConfigSections.
+func Register(section axonconfig.SectionSpec) {
+	if section == nil {
+		return
+	}
+	sections = append(sections, section)
+}
+
+// Sections returns all registered configuration sections in registration order.
+func Sections() []axonconfig.SectionSpec {
+	return append([]axonconfig.SectionSpec(nil), sections...)
+}

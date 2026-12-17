@@ -210,4 +210,13 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("ratelimit.window", "1m")
 	v.SetDefault("ratelimit.key_by", "ip")
 	v.SetDefault("ratelimit.trust_proxy", false)
+
+	// api docs (OpenAPI + Scalar UI; disabled by default, scaffold enables local)
+	v.SetDefault("api_docs.enabled", false)
+	v.SetDefault("api_docs.path", "/docs")
+	v.SetDefault("api_docs.spec_path", "/openapi.json")
+	v.SetDefault("api_docs.ui", "scalar")
+	v.SetDefault("api_docs.scalar_js_url", DefaultScalarJSURL)
+	v.SetDefault("api_docs.title", "")
+	v.SetDefault("api_docs.description", "")
 }

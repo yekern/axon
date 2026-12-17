@@ -1,0 +1,7 @@
+package requests
+
+// PingQuery documents the query parameters of GET /api/ping. The handler can
+// read them via c.Query("name"); api_docs generation reflects this struct.
+type PingQuery struct {
+	Name string `form:"name" query:"name" json:"name,omitempty" validate:"max=50" doc:"Optional name to greet"`
+}

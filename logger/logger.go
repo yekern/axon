@@ -60,6 +60,8 @@ func buildWriter(cfg config.LogConfig) (io.Writer, func(), error) {
 	switch cfg.Output {
 	case "stdout":
 		return os.Stdout, nil, nil
+	case "stderr":
+		return os.Stderr, nil, nil
 	case "file":
 		return newRotateWriter(cfg.File)
 	case "both":

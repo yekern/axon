@@ -3,7 +3,7 @@
 Go 单体应用框架（Laravel-for-Go 风格）：**扁平装配、开箱即用的能力 + 脚手架生成业务项目**。
 框架本身是 Go module `github.com/yekern/axon`；业务项目通过 `axon new` 生成，不复制框架代码，只 import 框架库。
 
-内置能力：HTTP 路由与统一响应、固定中间件链、JWT 多守卫鉴权/RBAC/Policy、Session/CSRF/Cookie、GORM Repository/迁移/工厂/填充、Redis/cache/分布式锁、队列（Redis/database/RocketMQ/RabbitMQ/NSQ/sync）、事件/异步 worker、通知、邮件、短信、文件存储（local/S3/OSS/COS/OBS/Kodo）、cron（多实例 leader 租约）、WebSocket、i18n、模板视图/Vite、验证码、表单校验、通用工具 `util`（字符串/切片/日期/数字/类型转换）、日志/追踪、配置与 CLI 脚手架。
+内置能力：HTTP 路由与统一响应、固定中间件链、JWT 多守卫鉴权/RBAC/Policy、Session/CSRF/Cookie、GORM Repository/迁移/工厂/填充、Redis/cache/分布式锁、队列（Redis/database/RocketMQ/RabbitMQ/NSQ/sync）、事件/异步 worker、通知、邮件、短信、文件存储（local/S3/OSS/COS/OBS/Kodo）、cron（多实例 leader 租约）、WebSocket、i18n、模板视图/Vite、验证码、表单校验、通用工具 `util`（字符串/切片/日期/数字/类型转换）、API 文档（OpenAPI 3 + Scalar UI）、类型化配置段（分文件 TOML 合并 + 运行时覆盖）、日志/追踪、配置与 CLI 脚手架。
 
 > 第一次使用请直接看 [docs/manual/getting-started.md](docs/manual/getting-started.md)；目录说明见 [docs/manual/project-structure.md](docs/manual/project-structure.md)；完整配置说明见 [docs/manual/configuration.md](docs/manual/configuration.md)。能力级文档索引在 [docs/manual/README.md](docs/manual/README.md)。
 
@@ -70,6 +70,7 @@ curl -i http://127.0.0.1:8080/healthz          # 200
 curl -i http://127.0.0.1:8080/readyz           # 200（DB/Redis/queue/cron 探针）
 curl -s  'http://127.0.0.1:8080/api/ping?name=axon'
 curl -s  http://127.0.0.1:8080/ | head          # starter 页面（i18n 模板）
+curl -s  http://127.0.0.1:8080/openapi.json | head # OpenAPI 3(浏览器访问 /docs 查看 Scalar UI)
 
 # 鉴权：签发演示 JWT（production 需 --force）
 TOKEN=$(go run . token:issue u1 --roles admin 2>/dev/null | sed -n 's/^access_token=//p')
@@ -148,8 +149,9 @@ demo/
 |---|---|
 | [docs/manual/getting-started.md](docs/manual/getting-started.md) | 安装、创建项目、启动步骤、验证、常见问题 |
 | [docs/manual/project-structure.md](docs/manual/project-structure.md) | 生成项目目录结构、请求链路、ServiceProvider、扩展位置 |
-| [docs/manual/configuration.md](docs/manual/configuration.md) | 全局配置加载、全配置段说明、生产校验、多实例清单 |
-| [docs/manual/README.md](docs/manual/README.md) | 能力使用手册索引（28 篇：路由/鉴权/队列/cron/存储/通用工具…） |
+| [docs/manual/configuration.md](docs/manual/configuration.md) | 全局配置加载、类型化业务配置段与多文件合并、运行时覆盖、全配置段说明、生产校验 |
+| [docs/manual/api-docs.md](docs/manual/api-docs.md) | 接口文档：路由元数据、DTO schema 推导、docs:generate、Scalar UI |
+| [docs/manual/README.md](docs/manual/README.md) | 能力使用手册索引（29 篇：路由/鉴权/队列/cron/存储/通用工具/API 文档…） |
 | [docs/architecture/framework-overview.md](docs/architecture/framework-overview.md) | 框架总体设计与配置总契约 |
 | [docs/architecture/core-architecture.md](docs/architecture/core-architecture.md) | 组合根、扁平装配、bootstrap、路由/响应/权限、CLI |
 | [docs/architecture/scaffold.md](docs/architecture/scaffold.md) | `axon new` / `make` 与生成项目模板 |
@@ -165,6 +167,7 @@ go run . migrate                # 迁移（另有 migrate:status / migrate:rollb
 go run . seed                   # 数据填充（production 需 --force）
 go run . seed --only posts      # 只运行指定 seeder（逗号分隔）
 go run . routes:list            # 路由/权限/守卫清单
+go run . docs:generate --out docs/openapi.json # 生成 OpenAPI 3 文档
 go run . token:issue u1 --roles admin
 go run . hello World
 go test ./...

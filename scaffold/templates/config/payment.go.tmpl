@@ -1,0 +1,60 @@
+package config
+
+import (
+	"errors"
+	"time"
+
+	axonconfig "github.com/yekern/axon/config"
+)
+
+// Payment is the example typed business configuration section. Add more
+// sections the same way: define a struct with mapstructure tags, construct a
+// *axonconfig.Section in that file, and register it in init().
+//
+// Values merge in this order (later wins):
+//
+//	Go defaults in NewSection
+//	< config.toml [payment]
+//	< payment.toml (same directory as config.toml, or config/payment.toml)
+//	< AXON_PAYMENT_* environment variables (and ${VAR} placeholders)
+//	< runtime PaymentSection.Set / SetTemp overrides
+type Payment struct {
+	Driver     string       `mapstructure:"driver"`      // alipay | wechat | stripe | log
+	AppID      string       `mapstructure:"app_id"`
+	PrivateKey string       `mapstructure:"private_key"` // use "${PAYMENT_PRIVATE_KEY}" in TOML
+	NotifyURL  string       `mapstructure:"notify_url"`
+	Timeout    time.Duration `mapstructure:"timeout"`
+	Enabled    bool         `mapstructure:"enabled"`
+	Retry      PaymentRetry `mapstructure:"retry"`
+}
+
+// PaymentRetry holds nested payment retry settings.
+type PaymentRetry struct {
+	Max       int `mapstructure:"max"`
+	BackoffMS int `mapstructure:"backoff_ms"`
+}
+
+// PaymentSection is the typed handle registered for the "payment" section.
+var PaymentSection = axonconfig.NewSection("payment", Payment{
+	Driver:  "log",
+	Timeout: 10 * time.Second,
+	Retry:   PaymentRetry{Max: 3, BackoffMS: 200},
+}).WithDescription("payment provider settings").WithValidator(func(p Payment) error {
+	if !p.Enabled {
+		return nil
+	}
+	if p.Driver == "" || p.Driver == "log" {
+		return errors.New("payment.driver must be configured when enabled")
+	}
+	if p.AppID == "" || p.PrivateKey == "" {
+		return errors.New("payment.app_id and payment.private_key are required when enabled")
+	}
+	if p.Timeout <= 0 {
+		return errors.New("payment.timeout must be positive")
+	}
+	return nil
+})
+
+func init() {
+	Register(PaymentSection)
+}

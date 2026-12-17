@@ -43,6 +43,7 @@ func TestGenerate(t *testing.T) {
 
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
+		"config/config.go", "config/payment.go",
 		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
 		"app/provider_events.go", "app/provider_cron.go",
 		"app/middleware.go", "app/configure.go",
@@ -55,7 +56,7 @@ func TestGenerate(t *testing.T) {
 		"internal/listeners/registry.go", "internal/listeners/user_registered.go",
 		"internal/jobs/registry.go", "internal/jobs/demo.go",
 		"internal/notifications/welcome.go",
-		"internal/policies/policies.go", "internal/requests/echo.go",
+		"internal/policies/policies.go", "internal/requests/echo.go", "internal/requests/ping.go",
 		"internal/tasks/registry.go",
 		"examples/auth.go", "examples/cache.go", "examples/crypto.go",
 		"examples/notification.go", "examples/queue_event.go", "examples/cron.go",
@@ -86,10 +87,10 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("go.mod should not depend on lancet:\n%s", gomod)
 	}
 
-	// main.go imports the generated module's app package.
+	// main.go imports the generated module's app package and config sections.
 	b, _ = os.ReadFile(filepath.Join(dir, "main.go"))
-	if !strings.Contains(string(b), `"example.com/demo/app"`) {
-		t.Errorf("main.go missing module import: %s", b)
+	if !strings.Contains(string(b), `"example.com/demo/app"`) || !strings.Contains(string(b), `appconfig "example.com/demo/config"`) || !strings.Contains(string(b), "ConfigSections: appconfig.Sections()") {
+		t.Errorf("main.go missing module/config sections import: %s", b)
 	}
 	// Service providers are split by concern and aggregated in app/providers.go.
 	var providers strings.Builder
@@ -237,7 +238,7 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(cfg, `key = "${AXON_APP_KEY}"`) || !strings.Contains(cfg, `secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"`) {
 		t.Errorf("config.toml must reference secrets via env placeholders:\n%s", cfg)
 	}
-	for _, want := range []string{"[queue]", "[cron]", "[storage]", "[mail]", "[sms]", "[session]", "[csrf]", "[cors]", "[ratelimit]", "[tracing]", "[cookie]"} {
+	for _, want := range []string{"[queue]", "[cron]", "[storage]", "[mail]", "[sms]", "[session]", "[csrf]", "[cors]", "[ratelimit]", "[tracing]", "[cookie]", "[api_docs]"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config.toml missing section %q", want)
 		}
@@ -267,6 +268,8 @@ func TestGenerate(t *testing.T) {
 		"examples/mail_sms.go":     {"app.Mailer().Send", "app.SMS().Send"},
 		"examples/i18n.go":         {"app.I18n().TLang"},
 		"examples/utils.go":        {"util.ToIntDefault", "util.ToPascalCase", "util.FormatDateTime"},
+		"config/config.go":         {"func Register(", "func Sections("},
+		"config/payment.go":        {`NewSection("payment"`, "Register(PaymentSection)"},
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, file))
 		if err != nil {

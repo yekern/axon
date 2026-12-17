@@ -32,11 +32,14 @@ func expandEnvHook() mapstructure.DecodeHookFunc {
 		}
 		// Only explicit ${VAR} placeholders are substituted; a literal '$' in a
 		// password/secret (or shell-style $VAR) stays byte-for-byte intact.
-		s := data.(string)
-		return envPlaceholderRe.ReplaceAllStringFunc(s, func(match string) string {
-			return os.Getenv(match[2 : len(match)-1])
-		}), nil
+		return expandEnvString(data.(string)), nil
 	}
+}
+
+func expandEnvString(s string) string {
+	return envPlaceholderRe.ReplaceAllStringFunc(s, func(match string) string {
+		return os.Getenv(match[2 : len(match)-1])
+	})
 }
 
 // decodeHooks composes the placeholder hook with the string→duration and

@@ -20,6 +20,7 @@
 ├── go.mod              # module = 用户传入路径
 ├── main.go             # bootstrap.Run(bootstrap.Options{...})
 ├── config.toml         # 完整注释配置（默认值可运行）
+├── config/             # 业务类型化配置段（config.go 注册表 + payment.go 示例；新增 *.go 自动 init 注册）
 ├── .env.example / .env # 密钥（.env 已 gitignore）
 ├── README.md           # 命令、make、能力用法速查
 ├── app/
@@ -41,7 +42,7 @@
 │   ├── repositories/   # 仓储（starter post.go，基于 database.Repository）
 │   ├── services/       # 业务服务（starter Greeter 构造注入示例）
 │   ├── handlers/       # 请求处理器（starter home/ping/auth 示例）
-│   ├── requests/       # 请求 DTO（starter EchoRequest + make request）
+│   ├── requests/       # 请求 DTO（starter EchoRequest / PingQuery + make request）
 │   ├── events/         # 事件结构 + 注册表（starter UserRegistered + make event）
 │   ├── listeners/      # 事件监听器 + 注册表（starter UserRegistered 监听）
 │   ├── jobs/           # 队列 job + 注册表（starter demo job + make job）
@@ -72,6 +73,7 @@
 - **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`EventServiceProvider.Register` 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
 - **Policy**：`internal/policies` 被 `app/providers.go` blank import；`make policy` 生成文件在 `init` 调用 `auth.RegisterPolicy` 自动生效。
 - **定时任务**：`internal/tasks` 注册表由 `CronServiceProvider.Register` 在 bootstrap 时 `Apply(app.Cron())`；`serve` 启动调度器，`make task` 生成文件通过 `init` 自动注册。
+- **业务配置段**：`config/config.go` 提供 `Register`/`Sections()`，`config/payment.go` 示例声明 `Payment` 结构体 + `NewSection("payment", Payment{...}, WithValidator(...))` 并在 `init` 注册；`main.go` 传 `ConfigSections: config.Sections()`。同一段的默认值、`config.toml [payment]`、同目录 `payment.toml`(或 `config/payment.toml`)、`AXON_PAYMENT_*` 环境变量在启动时合并，运行时可通过 `PaymentSection.Set/SetTemp/Reset/Watch` 覆盖与监听；新增 `config/xxx.go` 仿照该模式即可。
 - **能力示例包**：`examples/*.go` 按能力提供可编译的函数级示例(auth JWT/Policy、cache+lock、crypt+GORM Encrypted、notification、queue/event、cron、storage/httpclient、captcha/websocket、validation、database、mail_sms、i18n、utils)；不注册路由、不影响启动,随 `go build ./...` 编译校验,并与 `internal/notifications/welcome.go` starter 配套；完整配置/用法见仓库 `docs/manual/README.md`(按能力拆分多篇文档;生成项目 README 列出对应文件)。
 
 **异步 worker（queue / event bridge / notification）**：
@@ -155,6 +157,7 @@
 | Console starter | `go run . hello World` | 输出 `hello, World (app=demo env=local)`；命令结束执行 close hooks |
 | Worker starter | `go run . worker` 启动后 SIGTERM | 日志 `worker started: jobs=[...]`；退出码 0；无 panic |
 | make 全量 | 生成 `model/repository/handler/test/service/request/event/listener/job/notification/policy/task/provider/command/middleware/migration/factory/seeder` 后 `go mod tidy && go build ./... && go test ./...` | 全部生成物编译/测试通过；`repository` 引用 `models.<Name>`；`test` 基于 `testutil` 断言 200/0 |
-| 配置与 README | 检查生成 `config.toml` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]` 等段；README 含 quickstart、make 表与能力示例 |
+| 配置与 README | 检查生成 `config.toml` / `config/config.go` / `config/payment.go` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]/[api_docs]` 等段；`main.go` 传 `ConfigSections: appconfig.Sections()`；README 含 quickstart、make 表、业务配置段与能力示例 |
+| 配置段合并 | 在生成项目添加 `payment.toml` 或 `[payment]` 并 `PaymentSection.Get(app.Config())` | 默认 < `config.toml [payment]` < `payment.toml` < `AXON_PAYMENT_*` 合并生效;`Set/SetTemp/Watch` 运行时覆盖/回退正确;未知 key/段启动报错 |
 | 能力示例包 | 生成项目 `examples/*.go` + `internal/notifications/welcome.go` 后 `go build ./...` | 示例全部编译通过;README 示例对照表列出 auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils;字段与 APP 名正确渲染 |
-| 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 全局入门 3 篇 + 能力文档 28 篇(共 32 篇);每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |
+| 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 全局入门 3 篇 + 能力文档 29 篇(共 33 篇);每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |

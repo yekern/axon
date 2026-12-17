@@ -139,6 +139,7 @@ curl -s http://127.0.0.1:8080/ | head
 - `/healthz`：200（进程存活）
 - `/readyz`：200（database、redis、queue、cron 探针均正常；任一探针失败返回 503 与明细）
 - `/api/ping?name=axon`：统一 JSON 响应 envelope，`data.message` 包含 `axon`
+- `/openapi.json`：OpenAPI 3.0 JSON；浏览器访问 `/docs` 打开 Scalar API 文档 UI（`[api_docs] enabled=true` 时）;也可用 `go run . docs:generate --out docs/openapi.json` 导出文件
 - `/`：starter 页面（`views/home.html`，i18n 模板渲染）
 
 ### 验证鉴权
@@ -217,7 +218,7 @@ go run . key:generate
 | `database ... table cache_entries/queue_jobs does not exist` | 使用了 database 驱动但未迁移；执行 `go run . migrate`（production 不自动建表）。 |
 | `sms: driver "log" is not allowed in production` / `mail: ...` | production 禁止 `log` 驱动；在 `config.toml` 配置真实厂商配置。 |
 | 端口被占用 | 改 `config.toml` 的 `[server] port`，或临时 `AXON_SERVER_PORT=18080 go run . serve`。 |
-| 修改了配置但未生效 | 配置不是热加载；重启进程。确认 `--config` 路径、当前工作目录的 `.env` 与环境变量优先级（见 [configuration.md](configuration.md)）。 |
+| 修改了配置但未生效 | 静态配置不是热加载；重启进程。确认 `--config` 路径、当前工作目录的 `.env` 与环境变量优先级（见 [configuration.md](configuration.md)）；业务配置段可在线覆盖 `Section.Set/SetTemp`。 |
 | `axon new` 拒绝生成 | 目标目录已存在且非空；换目录名或清理目标目录（生成器不会覆盖）。 |
 | `make` 拒绝生成 | 目标文件已存在；确认名称合法（字母/数字/下划线，不以 `_`/数字开头），`migration` 会自动生成新版本号。 |
 

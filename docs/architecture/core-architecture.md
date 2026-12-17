@@ -58,7 +58,7 @@ type Application struct {
 
 ```go
 func (a *Application) Router() *router.Router
-func (a *Application) Config() *config.Config
+func (a *Application) Config() *config.Config // 内置强类型字段 + 注册业务 Section(业务段运行时覆盖走 Section.Set/SetTemp)
 func (a *Application) Logger() *zap.Logger
 func (a *Application) DB(name ...string) *gorm.DB  // 无参取默认连接，有参取命名连接
 func (a *Application) Database() *database.Manager // 多数据源管理器
@@ -416,6 +416,7 @@ type CommandProvider interface {
 | `serve` | T8 | 启动 HTTP + 挂 `public/` 到 `/`（robots/favicon/`.well-known/*`/静态资源） |
 | `migrate` / `migrate:rollback` | T8（迁移引擎 T3） | 版本化迁移（database.md） |
 | `routes:list` | T8 | 打印路由/权限清单 |
+| `docs:generate` | T8 | 根据路由文档元数据与 DTO 生成 OpenAPI 3.0 JSON(`--out`/`--format json`) |
 | `key:generate` | T8 | 输出 `.env` 兼容的 `AXON_APP_KEY` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET` 两个独立密钥 |
 | `new` | T9 | 脚手架骨架生成 |
 | `make` | T9b | 文件生成（18 类构件，见 scaffold.md） |

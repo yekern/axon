@@ -127,10 +127,18 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 	app := axon.NewApplication(opts.Name, opts.Version)
 
 	// Step 2: configuration.
-	cfg, err := config.Load(opts.ConfigPath)
+	cfg, err := config.Load(opts.ConfigPath, config.WithSections(opts.ConfigSections...))
 	if err != nil {
 		return nil, err
 	}
+	// Close section TTL timers/watchers if boot fails before the lifecycle
+	// defer/hook takes ownership.
+	cleanupCfg := true
+	defer func() {
+		if cleanupCfg {
+			cfg.Close()
+		}
+	}()
 	// Apply the preset for the loaded env first, then let Configure run and
 	// only mark format/output explicit when Configure actually changed them
 	// (a callback that only tweaks storage must not disable production's
@@ -177,6 +185,9 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 			logger.Sync()
 		}
 	}()
+	// Config section TTL timers/watchers stop with the app lifecycle.
+	OnClose(app.Config().Close)
+	cleanupCfg = false
 
 	// Tracing provider (OTLP when enabled; no-op otherwise). Registered before
 	// router/assembly so the gin middleware and hooks see the active provider;
@@ -738,6 +749,9 @@ func finalizeRouter(app *axon.Application) error {
 	})
 
 	registerHealthRoutes(r)
+	if err := registerAPIDocs(app); err != nil {
+		return fmt.Errorf("bootstrap: api docs: %w", err)
+	}
 	return nil
 }
 
@@ -818,6 +832,9 @@ func validateConfig(cfg *config.Config) error {
 		}
 	default:
 		return fmt.Errorf("bootstrap: invalid cookie.same_site %q", cfg.Cookie.SameSite)
+	}
+	if err := validateAPIDocsConfig(cfg); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
 	}
 	return nil
 }

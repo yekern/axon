@@ -5,7 +5,7 @@
 > 契约:[framework-overview.md](../architecture/framework-overview.md)、`docs/architecture/*.md`
 > 取代:无|被取代:无
 
-本目录包含**全局入门**与**按能力/功能**拆分的使用说明(索引 1 篇 + 全局入门 3 篇 + 能力文档 28 篇,共 32 篇)。第一次使用请先读下面「全局入门」;每篇能力文档包含配置键、接入方式、使用步骤、示例代码、生成项目对应文件和注意事项。设计契约、边界与决策仍以 `docs/architecture/` 为准。
+本目录包含**全局入门**与**按能力/功能**拆分的使用说明(索引 1 篇 + 全局入门 3 篇 + 能力文档 29 篇,共 33 篇)。第一次使用请先读下面「全局入门」;每篇能力文档包含配置键、接入方式、使用步骤、示例代码、生成项目对应文件和注意事项。设计契约、边界与决策仍以 `docs/architecture/` 为准。
 
 ## 全局入门(先读这些)
 
@@ -25,6 +25,7 @@
 | HTTP/路由/响应/中间件 | [http.md](http.md) | [core-architecture.md](../architecture/core-architecture.md)、[middleware.md](../architecture/middleware.md) |
 | 鉴权与权限(JWT/RBAC/Policy) | [auth.md](auth.md) | [auth.md](../architecture/auth.md) |
 | 通用工具(util) | [utils.md](utils.md) | [utils.md](../architecture/utils.md) |
+| 接口文档(OpenAPI 3 + Scalar UI) | [api-docs.md](api-docs.md) | [api-docs.md](../architecture/api-docs.md) |
 | 会话(session) | [session.md](session.md) | [session.md](../architecture/session.md) |
 | CSRF | [csrf.md](csrf.md) | [session.md](../architecture/session.md) |
 | Cookie(业务 cookie) | [cookie.md](cookie.md) | [cookie.md](../architecture/cookie.md) |
@@ -66,7 +67,8 @@ go run . migrate            # 执行 starter post 表迁移
 go run . seed               # 运行 starter PostSeeder(写入 2 条 post)
 go run . serve              # HTTP + 静态资源 + cron
 go run . routes:list
-go run . token:issue u1 --roles admin   # 本地演示 JWT(production 需 --force)
+go run . docs:generate --out docs/openapi.json # 生成 OpenAPI 3.0 文档
+go run . token:issue u1 --roles admin # 本地演示 JWT(production 需 --force)
 go run . hello World
 go run . worker             # 异步消费者:事件桥/通知/注册 job
 ```
@@ -76,6 +78,7 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 - 完整全局配置说明见 [configuration.md](configuration.md)(加载优先级、环境变量映射、全部配置段、production 安全校验、多实例清单)。
 - 密钥类配置推荐放 `.env`(已 gitignore),模板用 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用。
 - 逐键总契约见 [framework-overview.md](../architecture/framework-overview.md) §6;各能力文档给出常用键。
+- 业务配置段(`config/*.go` 类型化定义)与 `config.toml [section]` / `<section>.toml` / 环境变量合并加载;需要在线修改的开关/阈值/TTL 覆盖在同一个段上用 `Section.Set/SetTemp/Watch`,详见 [configuration.md](configuration.md)。
 
 ### 生成项目示例文件对照
 
@@ -83,5 +86,5 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 - 鉴权:`GET /api/me`(`internal/handlers/auth.go`, `.Auth()`)、`app/console/token.go`(`token:issue` 演示 JWT,production 需 `--force`)、`internal/policies` + `axon make policy`
 - 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
 - 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/events/user_registered.go`、`internal/listeners/user_registered.go`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
-- 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation,database,mail_sms,i18n,utils}.go`(随 `go build ./...` 编译,不注册路由)
+- 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation,database,mail_sms,i18n,utils}.go`(随 `go build ./...` 编译,不注册路由);业务配置段示例:`config/{config,payment}.go`(init 自动注册,main 传入 `ConfigSections`)
 - CLI:`app/console/{hello,token,worker}.go`;业务 Provider 接线:`app/providers.go`

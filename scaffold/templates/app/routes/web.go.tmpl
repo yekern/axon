@@ -9,7 +9,7 @@ import (
 // registerWeb mounts browser-facing routes (HTML views, forms, sessions).
 func registerWeb(r *router.Router) {
 	home := handlers.NewHomeHandler()
-	r.GET("/", home.Index).Name("web.home")
-	r.GET("/prefs", home.Prefs).Name("web.prefs")
-	r.POST("/prefs", home.SavePrefs).Name("web.prefs.save")
+	r.GET("/", home.Index).Name("web.home").Hidden()
+	r.GET("/prefs", home.Prefs).Name("web.prefs").Hidden()
+	r.POST("/prefs", home.SavePrefs).Name("web.prefs.save").Hidden()
 }

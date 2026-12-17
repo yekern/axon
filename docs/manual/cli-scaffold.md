@@ -21,7 +21,7 @@
 
 生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure})`:
 
-- 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`key:generate`、`seed [--only a,b] [--force]`;
+- 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`docs:generate [--out file] [--format json]`、`key:generate`、`seed [--only a,b] [--force]`;
 - 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。
 
 自定义业务命令实现 `axon.CommandProvider`:
@@ -94,7 +94,7 @@ go build ./...
 - 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
 - `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
 - 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
-- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils),随 `go build ./...` 编译校验,可按需复制到业务。
+- 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils),随 `go build ./...` 编译校验,可按需复制到业务;`config/` 带 `config.go` 注册表与 `payment.go` 业务配置段示例,`payment.toml` / `config.toml [payment]` 合并覆盖默认值。
 
 ## 4. 示例与验证
 

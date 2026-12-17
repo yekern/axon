@@ -36,11 +36,35 @@ type Route struct {
 	permissions []string
 	noCSRF      bool
 	raw         bool             // bypass mountContext and the global middleware chain
+	upgrade     bool             // WebSocket upgrade route (not representable as normal JSON op)
 	middleware  []MiddlewareFunc // route-level (group middleware is prepended)
+	docs        RouteDocs
+}
+
+// RouteResponseDoc describes one documented response for API docs generation.
+// Body is an optional zero value of the response data DTO (the envelope is
+// added automatically by apidoc); nil means an envelope-only/error response.
+type RouteResponseDoc struct {
+	Status      int
+	Description string
+	Body        any
+}
+
+// RouteDocs holds optional API documentation metadata for a route. The router
+// itself does not depend on an OpenAPI implementation; apidoc consumes it.
+type RouteDocs struct {
+	Summary     string
+	Description string
+	Tags        []string
+	Deprecated  bool
+	Hidden      bool
+	Query       any // zero value of a struct describing query parameters
+	Request     any // zero value of a struct describing the JSON body
+	Responses   []RouteResponseDoc
 }
 
 // RouteInfo is the introspection view of a Route, returned by Routes() for
-// routes:list and permission auditing.
+// routes:list, permission auditing, and API documentation generation.
 type RouteInfo struct {
 	Method      string
 	Path        string
@@ -49,6 +73,9 @@ type RouteInfo struct {
 	Guard       string
 	Permissions []string
 	NoCSRF      bool
+	Raw         bool
+	Upgrade     bool
+	Docs        RouteDocs
 }
 
 // Auth marks the route as requiring authentication.
@@ -83,6 +110,47 @@ func (r *Route) NoCSRF() *Route { r.noCSRF = true; return r }
 // liveness/readiness probes.
 func (r *Route) Raw() *Route { r.raw = true; return r }
 
+// Summary sets the short API documentation summary.
+func (r *Route) Summary(s string) *Route { r.docs.Summary = s; return r }
+
+// Description sets the API documentation description.
+func (r *Route) Description(s string) *Route { r.docs.Description = s; return r }
+
+// Tags appends OpenAPI tag names assigned to the route.
+func (r *Route) Tags(tags ...string) *Route {
+	r.docs.Tags = append(r.docs.Tags, tags...)
+	return r
+}
+
+// Deprecated marks the route deprecated in API documentation.
+func (r *Route) Deprecated() *Route { r.docs.Deprecated = true; return r }
+
+// Hidden excludes the route from generated API documentation.
+func (r *Route) Hidden() *Route { r.docs.Hidden = true; return r }
+
+// Query sets a zero value of a struct describing query parameters. Fields use
+// `query` (or `form`/`json`) and `validate` tags.
+func (r *Route) Query(model any) *Route { r.docs.Query = model; return r }
+
+// Request sets a zero value of a struct describing the JSON request body.
+func (r *Route) Request(model any) *Route { r.docs.Request = model; return r }
+
+// Response appends one documented response. status is the HTTP status code;
+// body is an optional zero value of the response data DTO (the unified
+// envelope is generated automatically).
+func (r *Route) Response(status int, description string, body any) *Route {
+	r.docs.Responses = append(r.docs.Responses, RouteResponseDoc{
+		Status: status, Description: description, Body: body,
+	})
+	return r
+}
+
+// Doc replaces the route's documentation metadata in bulk.
+func (r *Route) Doc(docs RouteDocs) *Route {
+	r.docs = cloneRouteDocs(docs)
+	return r
+}
+
 // info snapshots the route metadata for introspection.
 func (r *Route) info() RouteInfo {
 	return RouteInfo{
@@ -93,7 +161,17 @@ func (r *Route) info() RouteInfo {
 		Guard:       r.guard,
 		Permissions: append([]string{}, r.permissions...),
 		NoCSRF:      r.noCSRF,
+		Raw:         r.raw,
+		Upgrade:     r.upgrade,
+		Docs:        cloneRouteDocs(r.docs),
 	}
+}
+
+func cloneRouteDocs(d RouteDocs) RouteDocs {
+	out := d
+	out.Tags = append([]string(nil), d.Tags...)
+	out.Responses = append([]RouteResponseDoc(nil), d.Responses...)
+	return out
 }
 
 // ResourceController declares the seven RESTful CRUD handlers for

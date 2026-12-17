@@ -4,7 +4,7 @@ package config
 type LogConfig struct {
 	Level     string        `mapstructure:"level"`  // debug|info|warn|error
 	Format    string        `mapstructure:"format"` // json|console
-	Output    string        `mapstructure:"output"` // stdout|file|both
+	Output    string        `mapstructure:"output"` // stdout|stderr|file|both
 	GormLevel string        `mapstructure:"gorm_level"`
 	SlowSQL   int           `mapstructure:"slow_sql"`
 	File      LogFileConfig `mapstructure:"file"`

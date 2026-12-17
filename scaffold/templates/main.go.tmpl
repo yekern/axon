@@ -7,15 +7,17 @@ import (
 	"github.com/yekern/axon/bootstrap"
 
 	"{{.Module}}/app"
+	appconfig "{{.Module}}/config"
 )
 
 func main() {
 	opts := bootstrap.Options{
-		Name:      "{{.AppName}}",
-		Version:   "0.1.0",
-		Providers: app.Providers,
-		Commands:  app.Commands,
-		Configure: app.Configure,
+		Name:           "{{.AppName}}",
+		Version:        "0.1.0",
+		Providers:      app.Providers,
+		Commands:       app.Commands,
+		Configure:      app.Configure,
+		ConfigSections: appconfig.Sections(),
 	}
 	if err := bootstrap.Run(opts); err != nil {
 		fmt.Fprintln(os.Stderr, err)

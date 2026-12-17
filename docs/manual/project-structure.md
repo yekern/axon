@@ -11,10 +11,11 @@
 
 ```text
 demo/
-├── main.go                         # 入口：bootstrap.Run(bootstrap.Options{Name, Version, Providers, Commands, Configure})
+├── main.go                         # 入口：bootstrap.Run(bootstrap.Options{Name, Version, Providers, Commands, Configure, ConfigSections})
 ├── go.mod                          # module example.com/demo; require github.com/yekern/axon
 ├── go.sum
-├── config.toml                     # 完整注释配置（默认值可运行；TOML）
+├── config.toml                     # 完整注释配置（默认值可运行；TOML；可含 [<section>] 覆盖业务段）
+├── config/                         # 业务类型化配置段（config.go 注册表 + payment.go 示例；init 自动注册）
 ├── .env                            # 本地密钥（gitignored；启动自动加载）
 ├── .env.example                    # 环境变量样例
 ├── .gitignore                      # 忽略 .env、/storage/ 等
@@ -73,7 +74,8 @@ main.go
   -> bootstrap.Run(bootstrap.Options{...})
      -> 解析 --config / 命令
      -> serve 命令惰性 boot()
-        -> config.Load：默认值 -> config.toml -> .env/环境变量 AXON_* -> Options.Configure
+        -> config.Load：内置默认/config.toml/.env+AXON_* + 业务段(Go 默认 < config.toml [section] < <section>.toml < AXON_<SECTION>_* < 运行时 Set/SetTemp)
+        -> Options.Configure（可补充框架内置动态 map 配置）
         -> validateConfig / logger.Init / gin mode / timezone / tracing
         -> createRouter：router.NewRouter(app.url) + SetMaxBodyBytes
         -> assemble：按固定顺序构造内置能力（cipher、cookie、database、redis、cache、jwt/authorizer、filesystem、httpclient、queue、event、i18n、validator、captcha、sms、mail、限流、session、view、cron、websocket、notifier）
@@ -148,7 +150,7 @@ var Providers = providerList(
 | 业务命令 | `app/console/`（`axon make command Sync`） | 追加到 `app/providers.go` 的 `Commands` 切片；实现 `CommandProvider.Register(root, boot)`，需要应用时调用 `boot()` |
 | 业务 Provider | `app/provider_<name>.go`（`axon make provider Foo`） | 实现 `Register(*axon.Application) error`，加入 `providerList(...)` |
 | 代码级配置 | `app/configure.go`（`Options.Configure`） | 仅用于配置文件中不便表达的动态 map/环境逻辑；返回值覆盖已加载配置 |
-| 配置值/密钥 | `config.toml` / `.env` / 环境变量 `AXON_*` | 详键见 [configuration.md](configuration.md)；`.env` 启动自动加载且已忽略提交 |
+| 配置值/密钥 | `config/*.go` 类型定义 + `config.toml` / `<section>.toml` / `.env` / 环境变量 `AXON_*` | 业务段合并与运行时覆盖见 [configuration.md](configuration.md)；`.env` 启动自动加载且已忽略提交 |
 | 页面与静态资源 | `views/`、`public/` | 模板用 `c.Render`；静态文件由 `serve` 的 `staticHandler` 提供；Vite 构建产物放 `public/build`（见 [view-vite.md](view-vite.md)） |
 | 语言包 | `locales/` | 与 `[i18n] languages` 配套；缺失/格式错启动失败 |
 

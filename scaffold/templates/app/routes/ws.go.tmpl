@@ -18,5 +18,5 @@ func registerWS(r *router.Router) {
 		}
 		msg, _ := json.Marshal(map[string]any{"type": "welcome", "user_id": id.UserID})
 		_ = conn.Send(msg)
-	}).Auth().Name("ws.connect")
+	}).Auth().Name("ws.connect").Hidden()
 }

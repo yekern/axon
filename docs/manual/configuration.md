@@ -2,7 +2,7 @@
 
 > 状态:已确认|日期:2026-12-17
 > 关联代码:`config/`、`bootstrap/`、`app/configure.go`、`config.toml`
-> 契约:[framework-overview.md](../architecture/framework-overview.md) §6、[core-architecture.md](../architecture/core-architecture.md)
+> 契约:[framework-overview.md](../architecture/framework-overview.md) §6、[config-system.md](../architecture/config-system.md)、[core-architecture.md](../architecture/core-architecture.md)
 > 取代:无|被取代:无
 
 本文是框架的**全局配置入口**：配置文件从哪来、如何覆盖、每个配置段负责什么、production 有哪些硬校验、多实例需要改哪些键。逐能力用法与 API 示例见 [README.md](README.md) 的能力手册；逐键完整契约见 [framework-overview.md](../architecture/framework-overview.md) §6。
@@ -31,7 +31,155 @@
 - `.env` 不提交（生成项目 `.gitignore` 已忽略）；`.env.example` 可提交。
 - `go run . key:generate` 输出可直接粘贴到 `.env` 的两行：`AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`。
 
-> 配置不是热加载；修改后重启进程。
+> 静态框架配置不是热替换的：`config.toml` / `.env` / 环境变量的结构性变更需要重启。业务配置段需要在线调整时使用同一段上的 `Section.Set` / `Section.SetTemp`（原子快照 + TTL，见下文「类型化业务配置段」），而不是重建整个 `Config`。
+
+### 类型化业务配置段（`config/*.go` + 多文件合并）
+
+框架内置段由 `config.Config` 强类型字段承载；业务自己的配置在生成项目 `config/*.go` 中定义结构体/默认值/校验并注册（模板已带 `config/payment.go` 示例）。**同一配置段可以分散在 Go 默认值、`config.toml` 的 `[payment]`、独立 `payment.toml` 和环境变量中，启动时合并为一份强类型值。**
+
+1）`config/payment.go` 声明类型与默认值（`init()` 注册，`main.go` 已传 `ConfigSections: appconfig.Sections()`）：
+
+```go
+package config
+
+import (
+	"errors"
+	"time"
+
+	axonconfig "github.com/yekern/axon/config"
+)
+
+type Payment struct {
+	Driver     string        `mapstructure:"driver"`
+	AppID      string        `mapstructure:"app_id"`
+	PrivateKey string        `mapstructure:"private_key"` // TOML 中写 "${PAYMENT_PRIVATE_KEY}"
+	NotifyURL  string        `mapstructure:"notify_url"`
+	Timeout    time.Duration `mapstructure:"timeout"`
+	Enabled    bool          `mapstructure:"enabled"`
+	Retry      PaymentRetry  `mapstructure:"retry"`
+}
+
+type PaymentRetry struct {
+	Max       int `mapstructure:"max"`
+	BackoffMS int `mapstructure:"backoff_ms"`
+}
+
+var PaymentSection = axonconfig.NewSection("payment", Payment{
+	Driver: "log", Timeout: 10 * time.Second,
+	Retry: PaymentRetry{Max: 3, BackoffMS: 200},
+}).WithValidator(func(p Payment) error {
+	if p.Enabled && (p.AppID == "" || p.PrivateKey == "") {
+		return errors.New("payment.app_id and payment.private_key are required when enabled")
+	}
+	return nil
+})
+
+func init() { Register(PaymentSection) }
+```
+
+新增 `config/xxx.go` 时按同样模式 `NewSection` + `init(){ Register(...) }`，无需改框架 `Config` 结构或在 `config.toml` 声明模式。
+
+2）值可以写在任意一层（低 → 高优先级）：
+
+```toml
+# config.toml（可选；只写需要覆盖的字段）
+[payment]
+driver = "alipay"
+app_id = "from-config-toml"
+timeout = "12s"
+[payment.retry]
+max = 4
+```
+
+```toml
+# payment.toml（与 config.toml 同目录；不存在时会尝试 config/payment.toml）
+# 两种写法都支持：顶层 key，或单个 [payment] 表
+app_id = "from-payment-toml"
+private_key = "${PAYMENT_PRIVATE_KEY}"
+enabled = true
+
+[retry]
+max = 5
+backoff_ms = 300
+```
+
+合并顺序（后者覆盖前者，嵌套表递归合并）：
+
+1. `NewSection` 的 Go 默认值
+2. `config.toml` 的 `[payment]`
+3. 同目录 `payment.toml`（或 `config/payment.toml`）
+4. `${VAR}` 占位符展开 + `AXON_PAYMENT_*` 环境变量（如 `AXON_PAYMENT_DRIVER`、`AXON_PAYMENT_RETRY_MAX`）
+5. 运行时 `PaymentSection.SetTemp` > `PaymentSection.Set`（可选，见下文）
+
+`.env`（已 gitignore）或部署环境提供密钥：
+
+```dotenv
+PAYMENT_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----...
+```
+
+3）业务代码强类型读取：
+
+```go
+pay, err := config.PaymentSection.Get(app.Config())
+if err != nil {
+	return err
+}
+// pay.Driver / pay.AppID / pay.PrivateKey / pay.Timeout ...
+```
+
+在 `ServiceProvider` 中构造支付客户端并注入 handler/service（不要做成全局可变单例）：
+
+```go
+payCfg, err := config.PaymentSection.Get(app.Config())
+if err != nil {
+	return err
+}
+client, err := payment.NewClient(payCfg)
+if err != nil {
+	return err
+}
+// 将 client 注入支付 handler/service
+```
+
+规则与校验：
+- 字段使用 `mapstructure` tag（小写 snake_case）；decoder 严格校验未知 key（如 `privte_key` 启动报错），未经校验的 key 不会静默生效；确需保留额外字段可在结构体中用 `mapstructure:",remain"`。
+- 段名必须小写 `[a-z][a-z0-9_]*`，不能与内置段重名/重复注册；`config.toml` 中出现未注册的顶层段（例如写了 `[payment]` 但没建 `config/payment.go`）启动直接报错。
+- `config/payment.go` 的 validator 在启动加载/每次运行时覆盖时都会执行；校验失败不会替换当前值。
+- `${VAR}` 仅作用于 Go 默认值/TOML 字符串（未设置变量展开为空，普通 `$`/`$VAR` 原样保留）；`AXON_*` 环境变量值按字面覆盖并按字段类型解码。
+
+4）运行时动态覆盖（同一类型化段，不需要额外配置框架）：
+
+```go
+// app.Config() 上的 Section 方法线程安全；适合功能开关/阈值/临时调试参数
+pay, _ := config.PaymentSection.Get(app.Config())
+
+// 持久运行时覆盖(进程内;不写回 TOML)
+_ = config.PaymentSection.Set(app.Config(), pay)
+
+// TTL 临时覆盖:到期自动回退到持久覆盖或合并后的静态配置
+_ = config.PaymentSection.SetTemp(app.Config(), pay, 5*time.Minute)
+
+// 监听该段的强类型变更(异步、按提交顺序、panic 隔离)
+cancel, _ := config.PaymentSection.Watch(app.Config(), func(ch config.SectionChange[config.Payment]) {
+	// ch.Old / ch.New / ch.OldSource / ch.NewSource (config|runtime|temp)
+})
+defer cancel()
+
+// 清除运行时覆盖，回到启动时合并值
+_ = config.PaymentSection.Reset(app.Config())
+```
+
+- 读取走 `atomic.Pointer` 不可变快照，无锁；写入互斥保护；临时覆盖到期由单 timer 自动清理并触发 watch；`Config.Close()` 在 serve 退出/启动失败清理时由 bootstrap 调用。
+- 运行时覆盖是**进程内**的：多实例需要共享动态值时，由外部广播并在各实例调用同一段的 `Set`/`Reset`；静态框架配置（数据库/Redis/JWT/路由中间件等）仍是启动快照，结构性变更需重启/滚动发布。
+
+### Viper Watch 与热重载说明
+
+Viper 本身提供 `WatchConfig`/`OnConfigChange`，但框架当前**不启用整树 watch 热替换**：
+
+- 框架内置组件（logger、DB、Redis、JWT、router 中间件、queue、cron 等）在 bootstrap 时按强类型配置构造；即使 Viper 重新读取 `config.toml`，也不会安全地重建这些资源。
+- 直接把新配置写回共享 `Config` 会与请求并发读取产生 data race，并缺少重新校验/关闭旧资源/回滚能力；`.env`/环境变量变化也不会触发 Viper watch。
+- 参考 `laravel-go-framework`：配置在启动时由环境/强类型结构体构造一次，运行期不替换整棵配置对象。本框架将"可在线变化"的能力收敛到类型化配置段的 `Set`/`SetTemp`/`Watch`，通过 atomic snapshot 保证稳定与性能。
+- `config.toml`/`payment.toml` 的静态改动仍需要重启；如果未来需要"改文件自动更新业务段"，应单独实现候选文件解析 → 校验 → 仅对允许动态的段原子应用（而不是替换整棵 `Config`）。
 
 ## 2. 最小可运行配置
 
@@ -145,7 +293,7 @@ Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、�
 |---|---|---|
 | `level` | `info` | `debug`/`info`/`warn`/`error` |
 | `format` | `console` | `console` / `json`；production 未显式设置时自动 `json` |
-| `output` | `stdout` | `stdout` / `file` / `both`；production 未显式设置时自动 `file` |
+| `output` | `stdout` | `stdout` / `stderr` / `file` / `both`；production 未显式设置时自动 `file`（`docs:generate` 强制 stderr 以避免污染 JSON stdout） |
 | `gorm_level` | `warn` | GORM 日志级别 |
 | `slow_sql` | `200` | 慢 SQL 阈值（毫秒） |
 | `file.path` | `./storage/logs/app.log` | 日志文件（`output=file/both` 时） |
@@ -328,6 +476,19 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 
 详见 [logger-tracing.md](logger-tracing.md)。
 
+### 3.21 `[api_docs]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 启用 OpenAPI JSON + Scalar UI;生成项目本地模板开启,生产建议关闭或网关保护 |
+| `path` | `/docs` | Scalar UI 路由;启用 `ui=scalar` 时必须以 `/` 开头且与 `spec_path` 不同 |
+| `spec_path` | `/openapi.json` | OpenAPI 3.0.3 JSON 路由;必须以 `/` 开头且不含空白 |
+| `ui` | `scalar` | `scalar`(Scalar standalone 页面)或 `none`(只暴露 spec) |
+| `scalar_js_url` | pinned jsDelivr URL(`@scalar/api-reference@1.88.2`) | Scalar standalone JS 地址;生产/离线建议下载到 `public/` 并设为站内路径如 `/scalar/standalone.js` |
+| `title` / `description` | `""` | `title` 空时使用 `<app.name> API`;`description` 写入 OpenAPI info |
+- 两个路由为 raw 路由,不经过 Session/CSRF/限流;生产开启时框架输出 warning(不拒绝启动),请确保反向代理/网关保护或关闭 `enabled`。
+- 启动校验:路径/URL 格式、`ui` 取值、`path != spec_path`;路由冲突由 `validateRoutes` 报错。详见 [api-docs.md](api-docs.md) 与 [../architecture/api-docs.md](../architecture/api-docs.md)。
+
 ## 4. 生产安全校验清单
 
 `app.env=production` 时框架启动期执行以下检查/行为（失败即拒绝启动）：
@@ -343,6 +504,7 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | cron 锁 | `cron.enabled=true && lock_ttl>0` 要求 cache 实现 `cache.DistributedLockStore`（`redis` 或 `database`），`memory`/`ristretto` 启动失败 |
 | queue | `driver=sync` 拒绝；`rocketmq` 需 endpoint；`rabbitmq` 需 url；`nsq` 需 nsqd |
 | storage | `oss/cos/obs/kodo/s3` 磁盘必须有 `access_key` + `secret_key`（cos 可用 `secret_id`） |
+| api_docs | 开启时仅打 warning,不拒绝启动;生产需要自行关闭或由反向代理/网关保护 `/docs` 与 `/openapi.json` |
 | 其他配置校验 | `app.env` 合法值、`snowflake_node` 0..1023、`server.port` 0..65535、`max_body_bytes>=0`、`cookie.max_age>=0`、`cron.timezone` 合法等 |
 
 建议但不强制（生产部署基线）：

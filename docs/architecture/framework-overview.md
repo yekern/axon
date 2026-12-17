@@ -94,6 +94,8 @@
 | 定时任务 | [cron.md](cron.md) | Q-13 |
 | WebSocket | [websocket.md](websocket.md) | Q-4 |
 | 通用工具（util） | [utils.md](utils.md) | Q-14 |
+| API 文档（OpenAPI 3 + Scalar UI） | [api-docs.md](api-docs.md) | Q-42 |
+| 配置系统（类型化配置段 + 多文件合并 + 运行时覆盖） | [config-system.md](config-system.md) | Q-43 |
 | 工厂 + 数据填充（factory/faker/seeder） | [factory.md](factory.md) | Q-22 |
 
 ## 5. 通用工具（util）
@@ -138,7 +140,10 @@ type Config struct {
     Csrf     CsrfConfig     `mapstructure:"csrf"`      // header/field/safe_methods（session.md）
     Cors      CorsConfig      `mapstructure:"cors"`      // allowed_origins/methods/headers（middleware.md §2）
     RateLimit RateLimitConfig `mapstructure:"ratelimit"` // driver/requests/window（middleware.md §3）
+    APIDocs   APIDocsConfig   `mapstructure:"api_docs"` // OpenAPI/Scalar（api-docs.md）
 }
+// 业务配置段由生成项目 config/*.go 中的 config.Section[T] 注册，经
+// bootstrap.Options.ConfigSections 传入；不放进固定 Config 结构体。
 
 type AppConfig struct {
     Name     string `mapstructure:"name"`
@@ -552,6 +557,15 @@ requests = 100
 window = "1m"
 key_by = "ip"          # ip | user | ip+user
 trust_proxy = true
+
+[api_docs]
+enabled = false
+path = "/docs"
+spec_path = "/openapi.json"
+ui = "scalar"          # scalar | none
+scalar_js_url = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js"
+title = ""             # 空 = "<app.name> API"
+description = ""
 ```
 
 ## 7. 决策索引
@@ -599,6 +613,8 @@ trust_proxy = true
 | Q-39 | 异步 worker | 生成 `worker` 命令并发消费 event bridge / notifications / job topics，支持信号优雅退出 | [scaffold.md](scaffold.md) |
 | Q-40 | 能力手册与示例 | 新增按能力拆分的配置/用法/示例手册(`docs/manual/<capability>.md`);生成项目提供可编译的 `examples/` 示例包与 notification starter | [manual/README.md](../manual/README.md) |
 | Q-41 | 模板缺口补齐 | 生成项目增加 auth(`/api/me` + `token:issue`)、数据库 starter 链路(Post/仓储/迁移/工厂/填充/provider)、受保护 `/ws` 与 database/mail_sms/i18n 示例;`make` 扩充 repository/test 至 18 类 | [scaffold.md](scaffold.md) |
+| Q-42 | API 文档 | OpenAPI 3.0.3 自研生成器(路由元数据 + DTO 反射,无注释重复)+ Scalar UI(可替换/可自托管);CLI `docs:generate` 与可选 `/openapi.json`、`/docs` | [api-docs.md](api-docs.md) |
+| Q-43 | 配置系统 | 框架内置段保持强类型字段;业务段用 `config.Section[T]` 在项目 `config/*.go` 定义并由 `init` 注册;按 Go 默认 `< config.toml [section] < <section>.toml < AXON_* 环境变量 < 运行时 Set/SetTemp` 合并;运行时读取走 atomic snapshot + TTL + typed watcher;不启用 Viper 整树 watch 热替换 | [config-system.md](config-system.md)、[manual/configuration.md](../manual/configuration.md) |
 
 ## 8. 目录结构
 
@@ -658,7 +674,10 @@ axon/
 ├── csrf/
 │   └── csrf.go               # CSRF 中间件 + Token
 ├── config/
-│   └── config.go             # Config 结构 + 加载
+│   ├── config.go             # 内置 Config 结构 + 加载
+│   ├── section.go            # 泛型 Section[T](默认/校验/解码/Set/SetTemp/Watch)
+│   ├── section_loader.go     # config.toml [section] + <section>.toml + 环境变量合并
+│   └── section_store.go      # atomic snapshot + TTL + 类型化 watcher
 ├── tracing/
 │   └── tracing.go            # OTel Init + 埋点（gin/gorm/httpclient/queue）
 ├── logger/
@@ -750,6 +769,7 @@ axon/
 │   ├── request.go
 │   ├── response.go
 │   └── db.go
+├── apidoc/                   # OpenAPI 3.0 生成器 + Scalar HTML 渲染
 ├── util/                     # 通用工具（仅标准库）：字符串/切片/日期/数字/类型转换
 │   ├── convert.go
 │   ├── string.go

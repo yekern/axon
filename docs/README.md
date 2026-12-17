@@ -8,7 +8,7 @@
 - [manual/getting-started.md](manual/getting-started.md) — 安装/构建 CLI、创建第一个项目、启动验证、常见排错
 - [manual/project-structure.md](manual/project-structure.md) — 生成项目目录结构、启动/请求链路、ServiceProvider 与扩展位置
 - [manual/configuration.md](manual/configuration.md) — 全局配置加载顺序、全部配置段与默认值、环境变量、生产安全校验与多实例清单
-- [manual/README.md](manual/README.md) — 使用手册总索引（全局入门 3 篇 + 能力文档 28 篇）
+- [manual/README.md](manual/README.md) — 使用手册总索引（全局入门 3 篇 + 能力文档 29 篇）
 - [architecture/framework-overview.md](architecture/framework-overview.md) — 框架总览：目标/非目标/技术选型/配置总契约/决策索引
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [project/tasks.md](project/tasks.md) — 开发计划（T1–T43 依赖顺序与状态）
@@ -26,6 +26,8 @@
 - [reviews/2026-12-17-manual-architecture-command-audit/report.md](reviews/2026-12-17-manual-architecture-command-audit/report.md) — 功能手册与架构文档命令示例复核快照（2026-12-17，只读）
 - [reviews/2026-12-17-util-replace-lancet/report.md](reviews/2026-12-17-util-replace-lancet/report.md) — 自研通用工具包并移除 lancet 依赖快照（2026-12-17，只读）
 - [reviews/2026-12-17-cursor-pagination/report.md](reviews/2026-12-17-cursor-pagination/report.md) — 完善分页(offset 加固 + 游标/keyset 分页)快照（2026-12-17，只读）
+- [reviews/2026-12-17-api-docs-scalar/report.md](reviews/2026-12-17-api-docs-scalar/report.md) — API 文档(OpenAPI 3 + Scalar UI)实现快照（2026-12-17，只读）
+- [reviews/2026-12-17-merged-config/report.md](reviews/2026-12-17-merged-config/report.md) — 类型化配置段与多文件合并重构快照（2026-12-17，只读）
 
 ## 能力设计（architecture/）
 
@@ -33,6 +35,8 @@
 |---|---|
 | 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](architecture/scaffold.md) |
 | 通用工具（字符串/切片/时间/数字/参数转换） | [utils.md](architecture/utils.md) |
+| API 文档（OpenAPI 3 + Scalar UI） | [api-docs.md](architecture/api-docs.md) |
+| 配置系统（类型化配置段 + 多文件 TOML 合并 + 运行时覆盖） | [config-system.md](architecture/config-system.md) |
 | 鉴权与权限（JWT/RBAC） | [auth.md](architecture/auth.md) |
 | 全局中间件（CORS/限流/健康检查/装配顺序） | [middleware.md](architecture/middleware.md) |
 | 数据访问（gorm 二次封装/redis/迁移） | [database.md](architecture/database.md) |
@@ -69,6 +73,6 @@
 | 开发计划/任务账本 | `docs/project/tasks.md` |
 | 决策记录 | 随能力文档的「决策」节；贯穿性决策见 overview |
 | 强制规范 | `docs/specs/` |
-| 教程/使用手册 | `docs/manual/`(全局入门:getting-started/project-structure/configuration;能力:其余 28 篇) |
+| 教程/使用手册 | `docs/manual/`(全局入门:getting-started/project-structure/configuration;能力:其余 29 篇) |
 | 验收/评审快照 | `docs/reviews/` |
 | 被取代/归档 | `docs/archive/` |

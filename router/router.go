@@ -322,7 +322,7 @@ func (r *Router) HEAD(path string, h HandlerFunc) *Route { return r.add(http.Met
 // subprotocol, never the query); onConnect is invoked with the established
 // connection, then the read/write pumps run until the connection closes.
 func (r *Router) Upgrade(path string, onConnect func(*Context, *websocket.Connection)) *Route {
-	return r.add(http.MethodGet, path, func(c *Context) {
+	rt := r.add(http.MethodGet, path, func(c *Context) {
 		if r.ws == nil {
 			c.Status(http.StatusInternalServerError)
 			return
@@ -342,6 +342,8 @@ func (r *Router) Upgrade(path string, onConnect func(*Context, *websocket.Connec
 		onConnect(c, conn)
 		r.ws.Run(conn) // blocks until the connection closes
 	}, nil)
+	rt.upgrade = true
+	return rt
 }
 
 func (r *Router) add(method, path string, h HandlerFunc, groupMW []MiddlewareFunc) *Route {

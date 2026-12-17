@@ -44,12 +44,14 @@ type Config struct {
 	Csrf       CsrfConfig       `mapstructure:"csrf"`
 	Cors       CorsConfig       `mapstructure:"cors"`
 	RateLimit  RateLimitConfig  `mapstructure:"ratelimit"`
+	APIDocs    APIDocsConfig    `mapstructure:"api_docs"`
 
 	// unexported: whether log.format/output were set explicitly in the file or
 	// env, recorded at Load so bootstrap can re-apply the production preset
 	// after Options.Configure may have changed app.env.
 	logFormatExplicit bool
 	logOutputExplicit bool
+	sections          *sectionStore
 }
 
 // Load builds the configuration from code defaults → a TOML file → AXON_*
@@ -57,7 +59,13 @@ type Config struct {
 //
 // If path is empty it reads "./config.toml" and tolerates its absence
 // (defaults + env still apply). A non-empty path must exist and parse.
-func Load(path string) (*Config, error) {
+func Load(path string, opts ...LoadOption) (*Config, error) {
+	loadOpts := loadOptions{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&loadOpts)
+		}
+	}
 	// Load a local .env (if present) into the process environment first, so
 	// AXON_* overrides written there flow through AutomaticEnv. Existing
 	// process env vars win (godotenv does not overwrite), and TOML still loads
@@ -90,6 +98,13 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg, viper.DecodeHook(decodeHooks())); err != nil {
 		return nil, fmt.Errorf("config: decode: %w", err)
+	}
+	loaded, err := loadSections(path, loadOpts.sections)
+	if err != nil {
+		return nil, err
+	}
+	if len(loadOpts.sections) > 0 {
+		cfg.sections = newSectionStore(loaded)
 	}
 
 	// Record whether log.format/output were explicit, so the production preset
