@@ -308,11 +308,11 @@
 
 ### T38 通知（多通道）
 
-- **行为**：`Notifier` + `Notification` 接口 + 多通道分发（mail/sms/ws，单通道失败隔离）+ `SendAsync`（走 queue）；Provider 追加 assemble 装配（顺序见 core §2 表）。
-- **文件**：`notification/notification.go`、`bootstrap/bootstrap.go`（追加）
+- **行为**：`Notifier` + `Notification` 接口 + 多通道分发（mail/sms/ws，单通道失败隔离：失败通道记日志继续，最终 `errors.Join` 聚合返回）+ `SendAsync`（序列化为队列消息发到 `notifications` topic，只调用请求通道的 accessor）+ `Handle`/`Consume`（队列消费者处理异步通知）；websocket `Manager.SendToUser(userID, data)`（本地按连接 Identity 匹配 + bus Message.User 跨实例）；assemble 顺序 websocket(#21) -> notification(#22)。
+- **文件**：`notification/{notification.go,notification_test.go}`、`websocket/{manager.go,bus.go,manager_user_test.go}`、`app_notification.go`、`app_websocket.go`、`bootstrap/bootstrap.go`（追加）
 - **依赖**：T22、T20、T7、T13（mail/sms/ws + queue 异步）
 - **验收线**：`go test ./notification -run 'TestSend|TestMultiChannel|TestFailIsolate|TestAsync'` 全绿；某通道失败其余通道仍投递、聚合 error 返回
-- **状态**：未开始
+- **状态**：已实现
 
 ### T39 追踪（OTel）
 
