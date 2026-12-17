@@ -21,8 +21,9 @@ import (
 type ristrettoCache struct {
 	mu     sync.Mutex
 	client *ristretto.Cache
-	keys   map[string]struct{} // key index: ristretto cannot iterate
+	keys   map[string]time.Time // key index with expiry (zero = no expiry); ristretto cannot iterate
 	ttl    time.Duration
+	writes uint64
 }
 
 func newRistrettoCache(ttl time.Duration) (*ristrettoCache, error) {
@@ -34,7 +35,7 @@ func newRistrettoCache(ttl time.Duration) (*ristrettoCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ristrettoCache{client: r, keys: make(map[string]struct{}), ttl: ttl}, nil
+	return &ristrettoCache{client: r, keys: make(map[string]time.Time), ttl: ttl}, nil
 }
 
 // ristrettoDriver registers the ristretto backend.
@@ -46,7 +47,38 @@ func (ristrettoDriver) Open(cfg config.CacheConfig, _ *goredis.Client) (CacheInt
 }
 
 func (c *ristrettoCache) Get(_ context.Context, key string) (any, bool) {
-	return c.client.Get(key)
+	v, ok := c.client.Get(key)
+	if !ok {
+		c.mu.Lock()
+		if _, tracked := c.keys[key]; tracked {
+			if _, live := c.client.Get(key); !live {
+				delete(c.keys, key)
+			}
+		}
+		c.mu.Unlock()
+	}
+	return v, ok
+}
+
+func (c *ristrettoCache) recordKeyLocked(key string, ttl time.Duration) {
+	if ttl > 0 {
+		c.keys[key] = time.Now().Add(ttl)
+	} else {
+		c.keys[key] = time.Time{}
+	}
+	c.writes++
+	if c.writes%256 == 0 {
+		c.pruneLocked(time.Now())
+	}
+}
+
+func (c *ristrettoCache) pruneLocked(now time.Time) {
+	for k, exp := range c.keys {
+		if !exp.IsZero() && !exp.After(now) {
+			c.client.Del(k)
+			delete(c.keys, k)
+		}
+	}
 }
 
 func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
@@ -59,7 +91,7 @@ func (c *ristrettoCache) Set(_ context.Context, key string, value any, ttl time.
 		return fmt.Errorf("cache: ristretto rejected set for %q", key)
 	}
 	c.client.Wait()
-	c.keys[key] = struct{}{}
+	c.recordKeyLocked(key, ttl)
 	return nil
 }
 
@@ -118,7 +150,7 @@ func (c *ristrettoCache) setStringChecked(key, value string, ttl time.Duration) 
 	if s, ok := v.(string); !ok || s != value {
 		return fmt.Errorf("cache: ristretto value mismatch for %q", key)
 	}
-	c.keys[key] = struct{}{}
+	c.recordKeyLocked(key, ttl)
 	return nil
 }
 
@@ -185,7 +217,7 @@ func (c *ristrettoCache) Clear(_ context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.client.Clear()
-	c.keys = make(map[string]struct{})
+	c.keys = make(map[string]time.Time)
 	return nil
 }
 

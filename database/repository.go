@@ -87,8 +87,10 @@ func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 }
 
 // ForceDelete hard-deletes the record with primary key id, bypassing soft delete.
+// The id is bound as a SQL parameter (GORM's Delete(dest, bareString) treats a
+// non-numeric string as a raw SQL condition, allowing deletion of unintended rows).
 func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error {
-	return r.conn(ctx).WithContext(ctx).Unscoped().Delete(new(T), id).Error
+	return r.conn(ctx).WithContext(ctx).Unscoped().Where("id = ?", id).Delete(new(T)).Error
 }
 
 // Query filters a List call. Where is equal-filter (AND); Like is LIKE

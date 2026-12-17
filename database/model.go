@@ -1,7 +1,9 @@
 package database
 
 import (
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwmarrin/snowflake"
@@ -14,13 +16,28 @@ import (
 // default is snowflake; only the literal "auto" switches to DB auto-increment.
 var (
 	idStrategy atomicString
+	snowNodeID atomic.Int64 // 0..1023; default 1 (single-node default)
+	snowMu     sync.Mutex
 	snowNode   *snowflake.Node
-	snowOnce   sync.Once
+	snowNodeOf int64
 )
+
+func init() { snowNodeID.Store(1) }
 
 // SetIDStrategy configures Model primary-key generation: "snowflake" (default)
 // or "auto" (DB auto-increment). Any other value falls back to snowflake.
 func SetIDStrategy(s string) { idStrategy.Store(s) }
+
+// SetNodeID configures the snowflake node ID (0..1023) used by new
+// snowflake IDs. Multi-instance deployments MUST give each instance a distinct
+// node ID so IDs generated in the same millisecond cannot collide.
+func SetNodeID(id int64) error {
+	if id < 0 || id > 1023 {
+		return fmt.Errorf("database: snowflake node id %d out of range (0..1023)", id)
+	}
+	snowNodeID.Store(id)
+	return nil
+}
 
 func currentStrategy() string {
 	if idStrategy.Load() == "auto" {
@@ -30,16 +47,18 @@ func currentStrategy() string {
 }
 
 // nextSnowflake returns a distributed-unique, roughly time-ordered ID.
-// Node ID is fixed at 1 (single-node default); multi-node deployment needs a
-// per-instance node ID (out of first-version scope).
 func nextSnowflake() uint64 {
-	snowOnce.Do(func() {
-		node, err := snowflake.NewNode(1)
+	id := snowNodeID.Load()
+	snowMu.Lock()
+	defer snowMu.Unlock()
+	if snowNode == nil || snowNodeOf != id {
+		node, err := snowflake.NewNode(id)
 		if err != nil {
 			panic(err)
 		}
 		snowNode = node
-	})
+		snowNodeOf = id
+	}
 	return uint64(snowNode.Generate().Int64())
 }
 

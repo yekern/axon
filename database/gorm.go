@@ -91,7 +91,7 @@ func BuildDSN(conn config.DatabaseConnection) (string, error) {
 // escaped, so passwords/dbnames/params with special characters cannot corrupt
 // or misparse the DSN.
 func pgQuote(s string) string {
-	if !strings.ContainsAny(s, " \t\n'\\") {
+	if s != "" && !strings.ContainsAny(s, " \t\r\n\v\f'\\") {
 		return s
 	}
 	s = strings.ReplaceAll(s, `\`, `\\`)
