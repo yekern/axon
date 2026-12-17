@@ -53,9 +53,11 @@ type Application struct {
 	cron       *cron.Scheduler
 	captcha    captcha.Captcha
 	sms        sms.Sender
-	mailer    mail.Mailer
-	validator *validate.Validator
-	session   *session.Manager
+	mailer     mail.Mailer
+	validator  *validate.Validator
+	session    *session.Manager
+	ws         *websocket.Manager
+	notifier   *notification.Notifier
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability

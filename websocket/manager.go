@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	gorilla "github.com/gorilla/websocket"
 	"github.com/google/uuid"
+	gorilla "github.com/gorilla/websocket"
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/support"
