@@ -59,6 +59,7 @@ type Application struct {
 	session    *session.Manager
 	ws         *websocket.Manager
 	notifier   *notification.Notifier
+	view       *view.Renderer
 }
 
 // NewApplication builds an empty composition root. Bootstrap fills the ability
