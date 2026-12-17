@@ -1,4 +1,4 @@
-//go:build !axon_core
+//go:build (!axon_core && !axon_no_oss) || axon_oss
 
 package filesystem
 

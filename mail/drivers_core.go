@@ -1,7 +1,15 @@
-//go:build axon_core
-
 package mail
 
+var builtinDrivers = []Driver{smtpDriver{}, logDriver{}}
+
+func registerBuiltin(d Driver) {
+	if d != nil {
+		builtinDrivers = append(builtinDrivers, d)
+	}
+}
+
 func defaultDrivers() []Driver {
-	return []Driver{smtpDriver{}, logDriver{}}
+	out := make([]Driver, len(builtinDrivers))
+	copy(out, builtinDrivers)
+	return out
 }

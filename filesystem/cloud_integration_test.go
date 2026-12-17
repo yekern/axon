@@ -1,4 +1,4 @@
-//go:build !axon_core
+//go:build !axon_core && !axon_no_s3 && !axon_no_oss && !axon_no_cos && !axon_no_obs && !axon_no_kodo
 
 package filesystem
 

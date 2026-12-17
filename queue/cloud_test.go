@@ -1,4 +1,4 @@
-//go:build !axon_core
+//go:build !axon_core && !axon_no_rocketmq && !axon_no_rabbitmq && !axon_no_nsq
 
 package queue
 

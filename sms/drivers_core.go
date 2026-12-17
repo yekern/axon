@@ -1,7 +1,15 @@
-//go:build axon_core
-
 package sms
 
+var builtinDrivers = []Driver{logDriver{}}
+
+func registerBuiltin(d Driver) {
+	if d != nil {
+		builtinDrivers = append(builtinDrivers, d)
+	}
+}
+
 func defaultDrivers() []Driver {
-	return []Driver{logDriver{}}
+	out := make([]Driver, len(builtinDrivers))
+	copy(out, builtinDrivers)
+	return out
 }

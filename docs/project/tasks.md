@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T98 已完成,T99-T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T99 已完成,T100 待实施;阶段 9 Bootstrap 拆分 T101-T107 全部完成。
 
 ### 任务分类总览
 
@@ -1185,7 +1185,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`filesystem/`、`sms/`、`mail/`、`queue/` 的驱动与测试文件/新子包、`scaffold/{scaffold.go,templates/*,templates_minimal/*,integration_test.go}`、`scripts/measure-minimal.sh`、`docs/manual/cli-scaffold.md`、`docs/architecture/framework-overview.md`
 - **依赖**：T83、T94
 - **验收线**：`go test ./... -count=1`、`go build -tags axon_core ./...`、`go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1` 全绿；可选驱动可独立导入/按需编译且默认行为不回归；生成完整与最小项目 `go mod tidy && go build ./... && go test ./...` 通过；度量脚本输出新旧依赖/体积对比。
-- **回归测试**：驱动注册/构建标签组合矩阵、core tag 测试、默认驱动行为、生成项目默认与 minimal 模板、度量脚本；**状态**:未开始
+- **回归测试**：驱动注册/构建标签组合矩阵、core tag 测试、默认驱动行为、生成项目默认与 minimal 模板、度量脚本；**状态**:已实现
 
 ### T100 `reencrypt` WAL 分段/崩溃尾部恢复增强（P3）
 - **来源**：T95 在提交前整批写入并 fsync 备份日志、事务失败截断，消除了“commit 成功后日志丢失”窗口；但操作系统崩溃或断电可能留下尾部半行 JSONL，当前 rollback 校验会因损坏整份文件拒绝，且缺少备份文件分段/checkpoint 恢复能力。

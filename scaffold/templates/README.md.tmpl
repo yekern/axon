@@ -17,6 +17,8 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 ```
 
 > 纯 API 最小运行时：使用 `github.com/yekern/axon/minimal`（仅 config/logger/gin，不引入 Redis/JWT/i18n/云 SDK）；核心-only 构建设置 `go mod tidy -tags axon_core && go build -tags axon_core ./...`。完整 bootstrap 也支持 `[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false` 关闭未用能力。
+>
+> **可选驱动按需编译与显式注册**：默认构建包含全部内置驱动；可使用细粒度标签 `axon_core`（仅核心）、`axon_s3/axon_oss/axon_cos/axon_obs/axon_kodo`、`axon_sms_aliyun/axon_sms_tencent/axon_sms_huawei`、`axon_mail_aliyun/axon_mail_tencent/axon_mail_sendcloud`、`axon_rocketmq/axon_rabbitmq/axon_nsq`，或使用 `axon_no_<driver>` 从完整构建中剔除指定驱动（示例：`go mod tidy -tags axon_core && go build -tags axon_core ./...` 或 `go build -tags 'axon_core,axon_s3' ./...`）。也可在 `main.go` 的 `bootstrap.Options` 通过 `FilesystemDrivers/SmsDrivers/MailDrivers/QueueDrivers` 显式注册 `filesystem.S3Driver()`、`sms.AliyunDriver()`、`mail.AliyunDriver()`、`queue.NSQDriver()` 等内置构造器（见 `app/drivers.go`）。
 
 常用命令：
 

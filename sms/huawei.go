@@ -1,4 +1,4 @@
-//go:build !axon_core
+//go:build (!axon_core && !axon_no_sms_huawei) || axon_sms_huawei
 
 package sms
 

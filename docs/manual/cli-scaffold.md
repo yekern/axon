@@ -81,9 +81,14 @@ func main() {
 ```
 
 - `minimal.New(minimal.Options{ConfigPath, ConfigSections, Configure, Register, Middlewares})` 用于测试/嵌入；`App.Handler()`、`App.Run(ctx)` 提供 HTTP 与优雅关闭；内置 `/healthz`、`/readyz`。
-- 该包依赖图不含 Redis/JWT/i18n/数据库驱动/Storage/Queue/云 SDK；`scripts/measure-minimal.sh` 可复现度量（当前环境：minimal 382 个依赖包、CLI 983 个；二进制约 22 MiB vs 109 MiB）。
+- 该包依赖图不含 Redis/JWT/i18n/数据库驱动/Storage/Queue/云 SDK；`scripts/measure-minimal.sh` 可复现度量（当前环境：minimal 382 个依赖包、完整 CLI 993 个；二进制约 22 MiB vs 104 MiB；T99 细粒度驱动标签度量见下）。
 - 完整 `bootstrap` 运行时支持按配置关闭未用能力：`[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false`（默认均 true，`*bool` nil 视为 true；关闭后对应组件/探针不创建）。例如关闭 Redis+queue+ws 后完整服务不再需要 Redis 运行；但依赖 JWT/I18n/WS/Queue 的路由应同时移除或保持开启。
-- **核心-only 构建标签**：`go build -tags axon_core ./...` / 生成项目 `go mod tidy -tags axon_core && go build -tags axon_core ./...` 会排除可选云存储/云短信/云邮件与 RocketMQ/RabbitMQ/NSQ SDK（保留 local storage、log/smtp mail、log sms、redis/database/sync queue；按需云驱动仍可通过 `bootstrap.Options.*Drivers` 注入）。默认构建不传 tag，保持完整内置驱动。
+- **核心-only 与细粒度驱动构建标签(T99)**：`go build -tags axon_core ./...` / 生成项目 `go mod tidy -tags axon_core && go build -tags axon_core ./...` 排除全部可选云存储/云短信/云邮件与 RocketMQ/RabbitMQ/NSQ SDK（保留 local storage、log/smtp mail、log sms、redis/database/sync queue）。细粒度可选标签：
+  - filesystem：`axon_s3`、`axon_oss`、`axon_cos`、`axon_obs`、`axon_kodo`
+  - sms：`axon_sms_aliyun`、`axon_sms_tencent`、`axon_sms_huawei`
+  - mail：`axon_mail_aliyun`、`axon_mail_tencent`、`axon_mail_sendcloud`
+  - queue：`axon_rocketmq`、`axon_rabbitmq`、`axon_nsq`
+  默认完整构建包含全部内置驱动；`-tags 'axon_core,axon_s3'` 只启用核心+S3；默认构建也可用 `axon_no_<driver>` 显式剔除指定驱动。显式注册入口：`filesystem.S3Driver()`/`S3Driver` 等构造器配合 `bootstrap.Options.FilesystemDrivers/SmsDrivers/MailDrivers/QueueDrivers`；自定义驱动同名覆盖内置。生成项目 `app/drivers.go` 与 README 给出示例；`scripts/verify-driver-tags.sh` 验证标签组合矩阵。
 - 生成项目默认仍是完整能力模板；也可用 `axon new --minimal example.com/demo` 生成最小 API 项目（基于 `minimal` 包，独立 `go.mod`/`config.toml`/`README.md`，无 Redis/JWT/i18n/云 SDK 依赖）。完整项目可用 `-tags axon_core` 精简可选驱动；T94 起 core tag 保留真实核心驱动测试（local storage / log sms / log mail / sync queue）。
 
 ## 3. 生成项目模板与注册约定

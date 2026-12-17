@@ -1,9 +1,20 @@
-//go:build axon_core
-
 package filesystem
 
-// defaultDrivers returns the core-only drivers available in an axon_core build.
-// Cloud drivers can still be injected via Options.FilesystemDrivers.
+// builtinDrivers contains the core drivers always compiled in. Optional cloud
+// drivers register themselves from their build-tagged driver_*.go files; use
+// axon_core for core-only builds or axon_no_<driver>/axon_<driver> tags for
+// fine-grained selection.
+var builtinDrivers = []Driver{localDriver{}}
+
+func registerBuiltin(d Driver) {
+	if d != nil {
+		builtinDrivers = append(builtinDrivers, d)
+	}
+}
+
+// defaultDrivers returns a copy of the compiled-in built-in drivers.
 func defaultDrivers() []Driver {
-	return []Driver{localDriver{}}
+	out := make([]Driver, len(builtinDrivers))
+	copy(out, builtinDrivers)
+	return out
 }

@@ -1,7 +1,15 @@
-//go:build axon_core
-
 package queue
 
+var builtinDrivers = []Driver{redisDriver{}, databaseDriver{}, syncDriver{}}
+
+func registerBuiltin(d Driver) {
+	if d != nil {
+		builtinDrivers = append(builtinDrivers, d)
+	}
+}
+
 func defaultDrivers() []Driver {
-	return []Driver{redisDriver{}, databaseDriver{}, syncDriver{}}
+	out := make([]Driver, len(builtinDrivers))
+	copy(out, builtinDrivers)
+	return out
 }

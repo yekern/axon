@@ -1,4 +1,4 @@
-//go:build !axon_core
+//go:build (!axon_core && !axon_no_mail_aliyun) || axon_mail_aliyun
 
 package mail
 

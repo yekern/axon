@@ -28,8 +28,22 @@ echo
 echo "== core-only test coverage (-tags axon_core) =="
 go test -tags axon_core ./filesystem ./sms ./mail ./queue -count=1
 echo
+selected_tags='axon_core,axon_s3,axon_sms_aliyun,axon_mail_aliyun,axon_nsq'
+echo "== per-domain driver dependency graph =="
+for pkg in ./filesystem ./sms ./mail ./queue; do
+	printf '%-14s full=%-4s core=%-4s\n' "$pkg" \
+		"$(go list -deps "$pkg" | count)" \
+		"$(go list -tags axon_core -deps "$pkg" | count)"
+done
+printf 'cmd (selected tags):         %s packages (%s)\n' \
+	"$(go list -tags "$selected_tags" -deps ./cmd | count)" "$selected_tags"
+printf 'cmd (selected tags) cloud:   %s\n' \
+	"$(go list -tags "$selected_tags" -deps ./cmd | matches "$cloud_re")"
+echo
 echo "== binary sizes =="
 go build -o "$TMP_DIR/axon" ./cmd
 go build -o "$TMP_DIR/minimal" ./examples/minimal
+go build -tags "$selected_tags" -o "$TMP_DIR/axon-selected" ./cmd
 printf 'axon CLI (full cmd):         %s bytes\n' "$(stat -f %z "$TMP_DIR/axon" 2>/dev/null || stat -c %s "$TMP_DIR/axon")"
+printf 'axon CLI (selected drivers): %s bytes\n' "$(stat -f %z "$TMP_DIR/axon-selected" 2>/dev/null || stat -c %s "$TMP_DIR/axon-selected")"
 printf 'minimal API example:         %s bytes\n' "$(stat -f %z "$TMP_DIR/minimal" 2>/dev/null || stat -c %s "$TMP_DIR/minimal")"
