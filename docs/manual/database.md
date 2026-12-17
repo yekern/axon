@@ -17,7 +17,7 @@ default = "main"
 
 [database.connections.main]
 driver = "sqlite"              # mysql | postgres | sqlite
-database = "storage/app.db"    # sqlite 文件;mysql/postgres 为库名
+database = "storage/app.db"    # sqlite 文件(位于 ./storage,与 local 对象根 ./storage/objects 分离);mysql/postgres 为库名
 # host = "127.0.0.1"
 # port = 3306                  # postgres 默认 5432
 # username = "root"

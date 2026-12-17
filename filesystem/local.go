@@ -15,7 +15,9 @@ import (
 )
 
 // defaultBaseDir is the fixed on-disk root for the local driver (storage.md §2).
-const defaultBaseDir = "./storage"
+// It is deliberately separate from runtime data under ./storage (SQLite DB and
+// logs) so user-controlled object keys cannot overwrite those files.
+const defaultBaseDir = "./storage/objects"
 
 // local stores objects under a fixed directory and serves them under a URL
 // prefix (path). Keys are cleaned and validated to stay inside dir.

@@ -243,6 +243,12 @@ func TestGenerate(t *testing.T) {
 			t.Errorf("config.toml missing section %q", want)
 		}
 	}
+	// Runtime data stays outside the local object root (./storage/objects).
+	for _, want := range []string{`database = "storage/app.db"`, `path = "./storage/logs/app.log"`} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config.toml missing runtime path %q", want)
+		}
+	}
 	b, _ = os.ReadFile(filepath.Join(dir, "README.md"))
 	readme := string(b)
 	for _, want := range []string{"go run . serve", "go run . token:issue", "go run . worker", "make event", "make job", "make notification", "make middleware", "make repository", "make test"} {

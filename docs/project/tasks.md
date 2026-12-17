@@ -446,11 +446,11 @@
 
 - **来源**：F-01、I-2（本地对象目录与 SQLite/日志重叠）
 - **行为**：将 `local` 驱动默认对象根从 `./storage` 改为独立目录（如 `./storage/objects`），保证默认 SQLite `storage/app.db`、日志 `./storage/logs/app.log` 不在对象可覆盖/删除范围内；不改变 `Storage` 公开接口；更新文档说明目录布局。不新增对象安全策略功能，只做目录隔离修复。
-- **文件**：`filesystem/local.go`、`filesystem/regression_test.go`、`docs/manual/storage.md`、`docs/manual/database.md`、`scaffold/scaffold_test.go`
+- **文件**：`filesystem/local.go`、`filesystem/regression_test.go`、`docs/manual/storage.md`、`docs/manual/database.md`、`docs/manual/configuration.md`、`docs/architecture/storage.md`、`docs/architecture/framework-overview.md`、`scaffold/templates/config.toml.tmpl`、`scaffold/scaffold_test.go`
 - **依赖**：—
 - **验收线**：`go test ./filesystem ./config ./scaffold` 全绿；默认 local 对象根与生成项目数据库/日志路径不重叠；`Put/Delete("app.db")` 不会命中数据库文件路径。
 - **回归测试**：新增 `filesystem` 根目录隔离与相对路径测试；`scaffold` 断言生成配置中数据库/日志目录不在 local 对象根内。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T45 生成项目独立构建与版本解析（必须修复 · P0）
 

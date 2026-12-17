@@ -353,7 +353,7 @@ default = "local"
 
 [storage.disks.local]
 driver = "local"
-path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage（URL 由 local 驱动生成，静态路由由业务自挂或反向代理提供）
+path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage/objects（URL 由 local 驱动生成，静态路由由业务自挂或反向代理提供）
 
 [storage.disks.s3]
 driver = "s3"

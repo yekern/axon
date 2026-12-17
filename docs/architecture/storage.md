@@ -56,7 +56,7 @@ func (f *Filesystem) Default() Storage                  // 默认盘（等同 Di
 要点：
 
 - **Provider**：`storage` Provider 读 `storage.disks.*`，按 driver 实例化全部盘并注入 `Filesystem`，`app.SetFilesystem`；未配置的盘不实例化（懒连接，避免本地开发连不上云）。
-- **路径安全**：`local` 驱动固定根目录 `./storage`，对 key 做 `path.Clean` 校验并逐段解析现有符号链接，拒绝 `..`、绝对路径与指向根外的 symlink 逃逸（读写/删除/复制/移动共用同一解析）。
+- **路径安全**：`local` 驱动固定对象根目录 `./storage/objects`（与 SQLite `storage/app.db`、日志 `./storage/logs/` 隔离），对 key 做 `path.Clean` 校验并逐段解析现有符号链接，拒绝 `..`、绝对路径与指向根外的 symlink 逃逸（读写/删除/复制/移动共用同一解析）。
 - **签名 URL**：`SignedURL`（下载）与 `UploadURL`（前端直传）按各 SDK 实现；local 的 `SignedURL/UploadURL` 返回 `ErrUnsupported`，S3 支持 `PresignedPutObject`，其它不支持的驱动返回 `ErrUnsupported` 由调用方降级为「服务端中转上传」。
 - **URL 生成**：local `URL(key)` = `app.url + path + key`（`app.url` 见 [framework-overview.md](framework-overview.md) §6；`path` 是 URL 前缀而非磁盘目录，`domain` 被忽略）；云盘 `URL(key)` = `https://<domain>/<key>`（配了 `domain`）或厂商默认域名（bucket+endpoint/region）；`SignedURL` 独立签名。所有云盘域名（s3/oss/cos/obs/kodo/memory mock）统一去除已有 scheme 后拼接强制 HTTPS（不会出现双 scheme）；Kodo 使用 `MakePrivateURLv2` 对 key 转义；COS Copy 由 SDK 单次转义；COS/OBS/OSS 云盘 List 完整分页。
 - **后端差异收敛**：各云 SDK 的 PutOption（ACL、ContentType、分片阈值、CDN 域名）统一成 `PutOption` 函数式选项；S3 驱动不支持逐对象 ACL，非空 `acl`/`WithACL` 返回明确错误，其它驱动按支持情况处理。
@@ -72,7 +72,7 @@ type StorageConfig struct {
 
 type StorageDisk struct {
     Driver    string `mapstructure:"driver"`     // local|s3|oss|cos|obs|kodo
-    Path      string `mapstructure:"path"`       // local URL 前缀，映射到固定磁盘目录 ./storage；默认 /storage
+    Path      string `mapstructure:"path"`       // local URL 前缀，映射到固定对象目录 ./storage/objects；默认 /storage
     Endpoint  string `mapstructure:"endpoint"`   // s3/oss/obs
     Region    string `mapstructure:"region"`     // s3/cos
     Bucket    string `mapstructure:"bucket"`
@@ -91,7 +91,7 @@ default = "local"
 
 [storage.disks.local]
 driver = "local"
-path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage（URL 由 local 驱动生成，静态路由由业务自挂或反向代理提供）
+path = "/storage"       # URL 前缀，文件存框架固定目录 ./storage/objects（URL 由 local 驱动生成，静态路由由业务自挂或反向代理提供）
 
 [storage.disks.s3]
 driver = "s3"

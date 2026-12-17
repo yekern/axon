@@ -355,7 +355,7 @@ Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、�
 |---|---|---|
 | `storage.default` | `local` | 默认磁盘名；必须出现在 `disks`（内置自动补 `local`） |
 | `disks.<name>.driver` | `local` | `local` / `s3` / `oss` / `cos` / `obs` / `kodo` |
-| `path` | `/storage` | local 磁盘的 URL 前缀（文件固定存 `./storage` 目录） |
+| `path` | `/storage` | local 磁盘的 URL 前缀（对象文件固定存 `./storage/objects` 目录） |
 | `endpoint` / `region` / `bucket` | `""` | 云盘连接参数（s3 必填 endpoint/bucket） |
 | `access_key` / `secret_key` | `""` | 云盘凭据（cos 兼容 `secret_id`）；**production 云盘必须有凭据** |
 | `domain` | `""` | 自定义 CDN/绑定域名（统一去 scheme 后按 HTTPS 拼接） |

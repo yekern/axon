@@ -58,6 +58,26 @@ func TestLocalRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestLocalDefaultRootDoesNotOverlapRuntimeData(t *testing.T) {
+	root, err := filepath.Abs(defaultBaseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runtimePath := range []string{"storage/app.db", "./storage/logs/app.log"} {
+		abs, err := filepath.Abs(runtimePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withinRoot(root, abs) {
+			t.Fatalf("local object root %q overlaps runtime path %q", root, abs)
+		}
+	}
+	l := newLocal(config.StorageDisk{Driver: "local", Path: "/storage"}, "https://example.com")
+	if l.dir != defaultBaseDir || l.path != "/storage" {
+		t.Fatalf("newLocal = dir:%q path:%q, want dir:%q path:/storage", l.dir, l.path, defaultBaseDir)
+	}
+}
+
 func TestLocalListSymlinkRootAndEscapingEntries(t *testing.T) {
 	realRoot := t.TempDir()
 	outside := t.TempDir()
