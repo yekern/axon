@@ -2,6 +2,7 @@
 # at startup; gitignored), or export these before running the server.
 AXON_APP_ENV=local
 # AXON_APP_KEY=base64:...   # required; real value lives in the gitignored .env
-# AXON_APP_PREVIOUS_KEY=base64:...   # temporary, for key rotation
+# AXON_APP_PREVIOUS_KEY=base64:...   # temporary, single previous key for rotation
+# AXON_APP_PREVIOUS_KEYS=base64:...,base64:... # ordered previous keyring keys (newest first)
 # AXON_SERVER_PORT=8080
 # AXON_JWT_GUARDS_DEFAULT_SECRET=your-secret

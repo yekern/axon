@@ -28,8 +28,8 @@ func TestCipher(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	if !strings.HasPrefix(ct, "v1:") {
-		t.Fatalf("ciphertext missing version prefix: %q", ct)
+	if !strings.HasPrefix(ct, "v3:"+c.KeyID()+":") {
+		t.Fatalf("ciphertext missing v3 key-id prefix: %q", ct)
 	}
 	// two encryptions differ (random nonce)
 	ct2, _ := c.Encrypt("hello 世界")
@@ -59,7 +59,7 @@ func TestRotation(t *testing.T) {
 	// pre-rotation cipher encrypts with v1
 	old, _ := NewCipher(oldKey)
 	oldCT, _ := old.Encrypt("before rotation")
-	if !strings.HasPrefix(oldCT, "v1:") {
+	if !strings.HasPrefix(oldCT, "v3:"+old.KeyID()+":") {
 		t.Fatalf("old ciphertext = %q", oldCT)
 	}
 
@@ -72,7 +72,7 @@ func TestRotation(t *testing.T) {
 
 	// new ciphertext uses v2
 	newCT, _ := c.Encrypt("after rotation")
-	if !strings.HasPrefix(newCT, "v2:") {
+	if !strings.HasPrefix(newCT, "v3:"+c.KeyID()+":") {
 		t.Fatalf("new ciphertext = %q", newCT)
 	}
 	// old ciphertext (v1) still decrypts via the previous key
@@ -121,8 +121,8 @@ func TestEncrypted(t *testing.T) {
 	if err := db.Raw("SELECT secret FROM secrets").Scan(&raw).Error; err != nil {
 		t.Fatalf("raw: %v", err)
 	}
-	if !strings.HasPrefix(raw.Secret, "v1:") {
-		t.Fatalf("column not encrypted: %q", raw.Secret)
+	if !strings.HasPrefix(raw.Secret, "v3:"+c.KeyID()+":") {
+		t.Fatalf("column not encrypted with current key id: %q", raw.Secret)
 	}
 
 	// reading decrypts transparently
@@ -137,30 +137,33 @@ func TestEncrypted(t *testing.T) {
 
 func TestDecryptAcrossSecondRotation(t *testing.T) {
 	k1, k2, k3 := testKey(t), testKey(t), testKey(t)
-	// First rotation: K2 current, K1 previous, writes v2.
+	c1, err := NewCipher(k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromK1, err := c1.Encrypt("from-k1")
+	if err != nil || !strings.HasPrefix(fromK1, "v3:"+c1.KeyID()+":") {
+		t.Fatalf("fromK1 = %q, %v", fromK1, err)
+	}
 	t.Setenv("AXON_APP_PREVIOUS_KEY", k1)
 	c2, err := NewCipher(k2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2FromK2, err := c2.Encrypt("from-k2")
-	if err != nil || !strings.HasPrefix(v2FromK2, "v2:") {
-		t.Fatalf("v2FromK2 = %q, %v", v2FromK2, err)
+	fromK2, err := c2.Encrypt("from-k2")
+	if err != nil || !strings.HasPrefix(fromK2, "v3:"+c2.KeyID()+":") {
+		t.Fatalf("fromK2 = %q, %v", fromK2, err)
 	}
-	// Previous key removed; K2 keeps writing v1.
-	t.Setenv("AXON_APP_PREVIOUS_KEY", "")
-	c2Only, _ := NewCipher(k2)
-	v1FromK2, _ := c2Only.Encrypt("also-k2")
-	if !strings.HasPrefix(v1FromK2, "v1:") {
-		t.Fatalf("v1FromK2 = %q", v1FromK2)
-	}
-	// Second rotation: K3 current, K2 previous. Both K2 rows must still decrypt.
-	t.Setenv("AXON_APP_PREVIOUS_KEY", k2)
-	c3, err := NewCipher(k3)
+	// Multi-generation rotation: K3 current with K2 + K1 previous. Old v3
+	// ciphertexts select their key by embedded key id.
+	c3, err := NewCipherKeyring(k3, k2, k1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ ct, want string }{{v2FromK2, "from-k2"}, {v1FromK2, "also-k2"}} {
+	if got := strings.Join(c3.KeyIDs(), ","); got != strings.Join([]string{c3.KeyID(), c2.KeyID(), c1.KeyID()}, ",") {
+		t.Fatalf("keyring order = %s", got)
+	}
+	for _, tc := range []struct{ ct, want string }{{fromK1, "from-k1"}, {fromK2, "from-k2"}} {
 		got, err := c3.Decrypt(tc.ct)
 		if err != nil || got != tc.want {
 			t.Fatalf("Decrypt(%q) = %q, %v; want %q", tc.ct, got, err, tc.want)

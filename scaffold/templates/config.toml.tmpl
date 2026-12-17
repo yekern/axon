@@ -6,8 +6,10 @@
 name = "{{.AppName}}"
 env = "local"                    # local | dev | production
 url = ""                         # public base URL, used by URL generator / signatures
-key = "${AXON_APP_KEY}"          # required; injected from gitignored .env
-timezone = "UTC"                 # global timezone
+key = "${AXON_APP_KEY}" # required; injected from gitignored .env
+# previous_key = "base64:..." # legacy one-generation rotation key (or AXON_APP_PREVIOUS_KEY)
+# previous_keys = ["base64:..."] # ordered previous keyring generations, newest first (or AXON_APP_PREVIOUS_KEYS)
+timezone = "UTC" # global timezone
 id_strategy = "snowflake"        # snowflake | auto (database.Model primary key)
 snowflake_node = 1               # 0..1023; use a unique value per instance
 

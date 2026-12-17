@@ -377,6 +377,49 @@ func TestLoadDotEnvDoesNotPolluteProcessEnv(t *testing.T) {
 	}
 }
 
+func TestAppKeyringConfigDefaultsAndOverride(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	defaults, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load defaults: %v", err)
+	}
+	if defaults.App.PreviousKey != "" || len(defaults.App.PreviousKeys) != 0 {
+		t.Fatalf("previous key defaults = %q %v", defaults.App.PreviousKey, defaults.App.PreviousKeys)
+	}
+	key1 := "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	key2 := "base64:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	key3 := "base64:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+	toml := "[app]\nkey = \"" + key1 + "\"\nprevious_key = \"" + key2 + "\"\nprevious_keys = [\"" + key3 + "\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		t.Fatalf("Load keyring config: %v", err)
+	}
+	if cfg.App.Key != key1 || cfg.App.PreviousKey != key2 || len(cfg.App.PreviousKeys) != 1 || cfg.App.PreviousKeys[0] != key3 {
+		t.Fatalf("keyring config = key=%q prev=%q prevs=%v", cfg.App.Key, cfg.App.PreviousKey, cfg.App.PreviousKeys)
+	}
+	t.Setenv("AXON_APP_PREVIOUS_KEY", key2)
+	envCfg, err := config.Load(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		t.Fatalf("Load env override: %v", err)
+	}
+	if envCfg.App.PreviousKey != key2 {
+		t.Fatalf("env previous_key = %q, want %q", envCfg.App.PreviousKey, key2)
+	}
+	key4 := "base64:AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
+	t.Setenv("AXON_APP_PREVIOUS_KEYS", key3+","+key4)
+	envCfg2, err := config.Load(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		t.Fatalf("Load env previous_keys override: %v", err)
+	}
+	if len(envCfg2.App.PreviousKeys) != 2 || envCfg2.App.PreviousKeys[0] != key3 || envCfg2.App.PreviousKeys[1] != key4 {
+		t.Fatalf("env previous_keys = %v, want [%s %s]", envCfg2.App.PreviousKeys, key3, key4)
+	}
+}
+
 func TestExpandEnv(t *testing.T) {
 	t.Setenv("AXON_APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	dir := t.TempDir()

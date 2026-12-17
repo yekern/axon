@@ -59,8 +59,8 @@ func (m *Manager) GetEncrypted(gc *gin.Context, name string) (string, bool)
 ```
 
 - **单次覆盖选项**: `WithPath/WithDomain/WithMaxAge/WithHttpOnly/WithSecure/WithSameSite`;`WithSameSite` 传非法值使 `Set`/`Delete` 返回错误。
-- **签名格式**: `base64url(value).base64url(HMAC-SHA256(payload))`,使用 `crypt.Cipher.HMAC` + 恒定时间比较;篡改/缺失返回 `("", false)`。
-- **加密格式**: 直接存 `crypt.Cipher.Encrypt(value)` 输出(`vN:base64(nonce||ciphertext||tag)`),自动获得版本前缀与密钥轮换兼容;篡改/错密钥 `GetEncrypted` 返回 `("", false)`。
+- **签名格式**: `base64url(value).base64url(HMAC-SHA256(payload))`,新签使用当前 `crypt.Cipher.HMAC`;验签通过 `VerifyHMACBytes` 依次尝试当前与 previous keyring 密钥并恒定时间比较(T82 previous-key cookie HMAC 兼容);篡改/缺失返回 `("", false)`。
+- **加密格式**: 直接存 `crypt.Cipher.Encrypt(value)` 输出(`v3:<key-id>:base64(nonce||ciphertext||tag)`,兼容读取旧 `v1/v2`),自动获得 keyring 元数据与密钥轮换兼容;篡改/错密钥/缺失 key `GetEncrypted` 返回 `("", false)`。
 - **重复写替换**: 同一请求内重复 Set 同名 cookie 时替换已有 `Set-Cookie`,不产生重复头(与 session 的 cookie 写入策略一致)。
 - **删除**: `Max-Age=-1` 且 `Expires` 为过去时间,兼容旧客户端。
 - **请求接入**:

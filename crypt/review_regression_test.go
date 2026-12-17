@@ -22,7 +22,7 @@ func TestDecryptRejectsWrongKeyAndTamperedCiphertext(t *testing.T) {
 	if _, err := c2.Decrypt(ct); err == nil {
 		t.Fatal("wrong key decrypted ciphertext")
 	}
-	prefix := "v1:"
+	prefix := "v3:" + c1.KeyID() + ":"
 	if !strings.HasPrefix(ct, prefix) {
 		t.Fatalf("ciphertext = %q", ct)
 	}

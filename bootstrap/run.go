@@ -83,6 +83,7 @@ func NewRootCommand(opts Options) (*cobra.Command, error) {
 		newDocsGenerateCmd(docsBoot),
 		newKeygenCmd(),
 		newSeedCmd(minimalBoot),
+		newReencryptCmd(minimalBoot),
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).

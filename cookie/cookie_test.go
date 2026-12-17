@@ -163,8 +163,8 @@ func TestEncryptedCookies(t *testing.T) {
 		t.Fatalf("SetEncrypted: %v", err)
 	}
 	ck := responseCookie(t, rec, "prefs")
-	if !strings.Contains(ck.Value, "v1:") {
-		t.Fatalf("encrypted cookie value = %q, want version prefix", ck.Value)
+	if !strings.HasPrefix(ck.Value, "v3:") || !strings.Contains(ck.Value, "v3:") {
+		t.Fatalf("encrypted cookie value = %q, want v3 key-id metadata prefix", ck.Value)
 	}
 	if strings.Contains(ck.Value, "theme=dark") {
 		t.Fatalf("plaintext leaked into cookie: %q", ck.Value)
@@ -199,6 +199,65 @@ func mustCipher(t *testing.T) *crypt.Cipher {
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestSignedAndEncryptedCookiePreviousKey(t *testing.T) {
+	oldCipher, err := crypt.NewCipher(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newCipher, err := crypt.NewCipherKeyring(
+		base64.StdEncoding.EncodeToString([]byte("fedcba9876543210fedcba9876543210")),
+		base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldMgr := New(config.CookieConfig{Path: "/", HttpOnly: true}, oldCipher)
+	newMgr := New(config.CookieConfig{Path: "/", HttpOnly: true}, newCipher)
+
+	// Signed cookie produced under the old key must verify under the keyring.
+	rec := httptest.NewRecorder()
+	if err := oldMgr.SetSigned(newGin(rec), "prefs", "dark-old"); err != nil {
+		t.Fatalf("old SetSigned: %v", err)
+	}
+	ckOld := responseCookie(t, rec, "prefs")
+	if got, ok := newMgr.GetSigned(newGin(httptest.NewRecorder(), ckOld), "prefs"); !ok || got != "dark-old" {
+		t.Fatalf("new keyring GetSigned old cookie = %q, %v", got, ok)
+	}
+
+	// New signed cookie verifies with the keyring, but not with old-only key.
+	recNew := httptest.NewRecorder()
+	if err := newMgr.SetSigned(newGin(recNew), "prefs", "dark-new"); err != nil {
+		t.Fatalf("new SetSigned: %v", err)
+	}
+	ckNew := responseCookie(t, recNew, "prefs")
+	if got, ok := newMgr.GetSigned(newGin(httptest.NewRecorder(), ckNew), "prefs"); !ok || got != "dark-new" {
+		t.Fatalf("new keyring GetSigned new cookie = %q, %v", got, ok)
+	}
+	if _, ok := oldMgr.GetSigned(newGin(httptest.NewRecorder(), ckNew), "prefs"); ok {
+		t.Fatal("old-only cipher verified a cookie signed with the new key")
+	}
+
+	// Encrypted cookies follow the same keyring rotation.
+	recEncOld := httptest.NewRecorder()
+	if err := oldMgr.SetEncrypted(newGin(recEncOld), "theme", "light-old"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := newMgr.GetEncrypted(newGin(httptest.NewRecorder(), responseCookie(t, recEncOld, "theme")), "theme"); !ok || got != "light-old" {
+		t.Fatalf("new keyring GetEncrypted old cookie = %q, %v", got, ok)
+	}
+	recEncNew := httptest.NewRecorder()
+	if err := newMgr.SetEncrypted(newGin(recEncNew), "theme", "light-new"); err != nil {
+		t.Fatal(err)
+	}
+	ckEncNew := responseCookie(t, recEncNew, "theme")
+	if !strings.HasPrefix(ckEncNew.Value, "v3:"+newCipher.KeyID()+":") {
+		t.Fatalf("new encrypted cookie = %q, want v3 key id %q", ckEncNew.Value, newCipher.KeyID())
+	}
+	if _, ok := oldMgr.GetEncrypted(newGin(httptest.NewRecorder(), ckEncNew), "theme"); ok {
+		t.Fatal("old-only cipher decrypted a cookie encrypted with the new key")
+	}
 }
 
 func TestDefaultAttributes(t *testing.T) {

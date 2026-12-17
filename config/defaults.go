@@ -11,6 +11,8 @@ func defaults(v *viper.Viper) {
 	v.SetDefault("app.env", "local")
 	v.SetDefault("app.url", "")
 	v.SetDefault("app.key", "")
+	v.SetDefault("app.previous_key", "")
+	v.SetDefault("app.previous_keys", []string{})
 	v.SetDefault("app.timezone", "UTC")
 	v.SetDefault("app.id_strategy", "snowflake")
 	v.SetDefault("app.snowflake_node", 1)

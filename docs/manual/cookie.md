@@ -75,7 +75,7 @@ _ = mgr.SetEncrypted(c.Context, "prefs", "theme=dark&lang=zh")
 prefs, ok := mgr.GetEncrypted(c.Context, "prefs")
 ```
 
-- 签名格式:`base64url(value).base64url(HMAC(payload))`,恒定时间比较;加密复用 `app.key`(与 `crypt.Cipher` 相同轮换机制)。
+- 签名格式:`base64url(value).base64url(HMAC(payload))`,恒定时间比较;新签名始终使用当前 key,`GetSigned` 会依次用 keyring 的当前及 previous 密钥验证(T82:旧 key 签发的 cookie 在轮换后仍有效,旧 key 不匹配新 key 签名)。加密复用 `app.key` keyring,密文为 `v3:<key-id>:...`,同时兼容读取旧 `v1/v2` 密文。
 - 签名/加密依赖 `app.Cipher()`,bootstrap 已自动装配;自定义环境未装配 cipher 时返回 `cookie.ErrNoCipher`。
 - 单个 cookie 受浏览器 ~4KB 限制,不适合大对象。
 

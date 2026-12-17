@@ -29,8 +29,9 @@ func VerifyPassword(plain, hash string) bool           // 不匹配/非法 hash/
 ```
 
 - **敏感字段落库**：`crypt.Encrypted` 实现 gorm `Valuer/Scanner`，模型字段声明为 `crypt.Encrypted` 即写入前自动加密、读出自动解密，业务无感（`Scan(nil)` 安全）。
-- **密钥来源**：`app.key`（config 或 `AXON_APP_KEY` 环境变量），`key:generate` 生成 32 字节 base64；缺失时启动期校验失败（不进半启动）。**唯一必需密钥**，无 `hash_algo`/`previous_key` 等常驻配置项。
-- **密钥轮换**：密文带版本前缀 `v1:`（当前密钥）或 `v2:`（存在 `AXON_APP_PREVIOUS_KEY` 时新写入）；旧 key 经环境变量 `AXON_APP_PREVIOUS_KEY` **临时**注入。解密时在 GCM 认证保护下依次尝试当前与 previous 密钥，因此字符串 `Decrypt` 与二进制 `DecryptBytes` 都能跨一次轮换回读；版本前缀仅作提示，不拒绝多轮轮换后的 `v1/v2`。迁移完成后移除该变量——不设常驻 `previous_key` 配置项。
+- **密钥来源(T82)**：`app.key` 为当前必需密钥；`previous_key`(兼容单代)与 `previous_keys`(多代数组，新→旧)可选，环境变量 `AXON_APP_PREVIOUS_KEY` / `AXON_APP_PREVIOUS_KEYS` 也可注入。缺失/非法当前 key 或非法 previous key 在启动期/构造 `NewCipher*` 时明确失败。
+- **多代 keyring 与 metadata**：`NewCipherKeyring(current, previous...)` 构造有序 keyring(当前→previous 新→旧,重复去重)；`KeyID()` 为当前密钥 SHA-256 前 8 字节 hex。新密文格式 `v3:<key-id>:base64(nonce||ciphertext||tag)`；`v3` 按 key-id 精确解密，缺失返回 `ErrMissingKey`。旧 `v1/v2/无前缀` 密文在 GCM 认证保护下依次尝试全部 keyring 密钥兼容读取，全部失败返回 `ErrMissingKey`；未知前缀 `ErrUnknownVersion`。`NeedsReencrypt` 用于判断是否为当前 key-id 的 v3；`DecryptBytes` 同样遍历 keyring。HMAC 新增 `VerifyHMAC/VerifyHMACBytes` 遍历 keyring(cookie previous-key 验签)。
+- **轮换/重加密工具**：`crypt:reencrypt`(别名 `reencrypt`)按表/列分批扫描 `crypt.Encrypted` 密文，`--dry-run` 校验统计；每批事务更新并以旧值条件做并发保护；`--backup-file` 追加旧/新值 JSONL 回滚日志，`--rollback-file` 校验后恢复；`--error-file` 记录失败行；当前 key-id 的 v3 行幂等跳过，失败批回滚后重跑续跑。
 - **算法**：对称 AES-256-GCM（带认证，防篡改）；用户密码哈希使用 `golang.org/x/crypto/bcrypt`（`bcrypt.GenerateFromPassword`/`CompareHashAndPassword`，默认 cost=10），不消耗/不依赖 `app.key`；显式拒绝超过 bcrypt 72 字节上限的密码；随机函数拒绝负数长度。
 
 ## 3. 配置
@@ -51,3 +52,4 @@ key = "base64:..."      # key:generate 生成；生产用 AXON_APP_KEY
 ## 5. 任务
 
 - T16 加解密：Cipher(AES-GCM/HMAC/Random) + bcrypt `HashPassword`/`VerifyPassword` + gorm Encrypted，验收 `go test ./crypt -run 'TestCipher|TestEncrypted|TestHashPassword|TestVerifyPassword'`
+- T82 多代密钥环与重加密：key-id/v3 密文元数据、多代 keyring、旧 v1/v2 兼容、cookie previous HMAC、`crypt:reencrypt` dry-run/备份/回滚/续跑与密钥轮换文档。

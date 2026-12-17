@@ -5,7 +5,6 @@
 package cookie
 
 import (
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -210,8 +209,7 @@ func (m *Manager) GetSigned(gc *gin.Context, name string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	expected, ok := m.sign(payload)
-	if !ok || subtle.ConstantTimeCompare([]byte(expected), []byte(sig)) != 1 {
+	if !m.verifySignature(payload, sig) {
 		return "", false
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(payload)
@@ -315,6 +313,20 @@ func (m *Manager) sign(payload string) (string, bool) {
 		return "", false
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), true
+}
+
+// verifySignature accepts HMACs produced by the current key or any previous
+// keyring generation (cookie rotation compatibility), comparing in constant
+// time for every candidate key.
+func (m *Manager) verifySignature(payload, sig string) bool {
+	if m == nil || m.cipher == nil {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil {
+		return false
+	}
+	return m.cipher.VerifyHMACBytes(payload, raw)
 }
 
 // write replaces any existing Set-Cookie header with the same cookie name so

@@ -694,7 +694,7 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 			return errors.New("bootstrap: app.key is required (run key:generate, or set AXON_APP_KEY)")
 		}
 		var err error
-		cipher, err = crypt.NewCipher(cfg.App.Key)
+		cipher, err = crypt.NewCipherFromConfig(cfg.App.Key, cfg.App.PreviousKey, cfg.App.PreviousKeys)
 		if err != nil {
 			return fmt.Errorf("bootstrap: crypt: %w", err)
 		}

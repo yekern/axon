@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T81 已完成;阶段 6 后续演进任务 T82-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T82 已完成;阶段 6 后续演进任务 T83-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -858,7 +858,7 @@
 - **候选文件**：`crypt/{cipher.go,encrypted.go,cipher_test.go}`、`cookie/{cookie.go,cookie_test.go}`、`config/{app.go,config.go,defaults.go}`、新增 CLI 命令文件、`docs/manual/{crypt.md,cookie.md}`、`docs/architecture/{crypt.md,cookie.md}`
 - **依赖**：T16、T40
 - **验收线**：`go test ./crypt ./cookie ./config ./cmd -count=1` 与 `go test -race ./crypt ./cookie -count=1` 全绿；多代轮换可解密旧数据/旧 cookie；re-encrypt 幂等且失败可回滚/续跑；缺失 key 明确拒绝启动/解密；旧 vN 兼容回归。
-- **回归测试**：多代 keyring 加解密、轮换顺序、错误 key/缺失 key、cookie 旧 HMAC、批量重加密幂等/中断恢复/dry-run、CLI 参数校验；**状态**：未开始
+- **回归测试**：多代 keyring 加解密、轮换顺序、错误 key/缺失 key、cookie 旧 HMAC、批量重加密幂等/中断恢复/dry-run、CLI 参数校验；**状态**：已实现
 
 ### T83 驱动拆包与完整能力栈按需装配（P2）
 
