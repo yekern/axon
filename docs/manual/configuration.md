@@ -283,7 +283,7 @@ Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、�
 | `database.table` | `cache_entries` | database cache 表名（启动/迁移时校验表名与建表） |
 
 - 多实例部署：`session`、`captcha`、JWT refresh/revoke、RBAC 权限缓存、分布式锁、cron leader 租约要求共享后端（`redis` 或 `database`）。
-- `memory`/`ristretto` 仅单实例；production 下某些共享能力会告警/报错（cron 启用锁会直接启动失败）。
+- `memory`/`ristretto` 仅单实例;production 下 `cache.driver=memory/ristretto` 启动直接失败,必须使用共享后端 `redis` 或 `database`(不提供隐式单机生产 opt-in)。
 - `database` cache 非生产自动建表，生产需 `go run . migrate`。
 - 能力细节见 [cache-redis-lock.md](cache-redis-lock.md)。
 
@@ -519,6 +519,7 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | `csrf.enabled` / `csrf.safe_methods` | `enabled` 必须为 `true`;生产拒绝 `safe_methods` 包含非 `GET/HEAD/OPTIONS/TRACE` 的方法（忽略大小写与首尾空白） |
 | `http_client.skip_verify` | 生产必须为 `false`,跳过 TLS 证书校验会拒绝启动 |
 | CORS | `allowed_origins=["*"]` 与 `allow_credentials=true` 不能同时出现 |
+| cache | production 要求 cache 实现 `cache.DistributedLockStore`（`redis` 或 `database`）；`memory`/`ristretto` 直接拒绝启动（不仅告警） |
 | cron 锁 | `cron.enabled=true && lock_ttl>0` 要求 cache 实现 `cache.DistributedLockStore`（`redis` 或 `database`），`memory`/`ristretto` 启动失败 |
 | queue | `driver=sync` 拒绝；`rocketmq` 需 endpoint；`rabbitmq` 需 url；`nsq` 需 nsqd |
 | storage | `oss/cos/obs/kodo/s3` 磁盘必须有 `access_key` + `secret_key`（cos 可用 `secret_id`） |
@@ -536,7 +537,7 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 
 两台及以上机器部署同一应用时：
 
-1. **共享缓存**：`[cache] driver="redis"`（同一 Redis `addr`/`db`）或 `"database"`（同一数据库/表）；`memory`/`ristretto` 每进程独立。
+1. **共享缓存**：`[cache] driver="redis"`（同一 Redis `addr`/`db`）或 `"database"`（同一数据库/表）；`memory`/`ristretto` 每进程独立，production 启动直接拒绝，单机生产也必须使用共享后端（未来如需单机显式 opt-in 另行设计）。
 2. **限流**：`[ratelimit] driver="redis"`（需要全局配额时）。
 3. **队列**：共享 `redis` / `database` / 真实 broker；每个实例 `go run . worker` 竞争消费同一 group；业务 handler 幂等。
 4. **cron**：`enabled=true`、`lock_ttl>0`（默认 60 秒）配合共享 cache，任务按 `cron:lock:<name>` leader 租约只由一个实例执行；`Stop()` 释放、崩溃最多 `lock_ttl` 后接管。
@@ -556,7 +557,7 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 | 配置里写了 `[database.connections.Main]` / `[storage.disks.Images]` / `[jwt.guards.Admin]` 启动报错 | 内置动态 map key 必须小写；框架拒绝静默小写化，改为 `main` / `images` / `admin` |
 | Section 的 `AXON_<SECTION>_...` 覆盖报错 | 环境变量只支持 Go 默认值可发现的标量/struct/slice 路径；map/动态 key 用 TOML 文件或 `Section.Set/SetTemp` |
 | Redis 连不上导致启动失败 | 当前 bootstrap 启动会 Ping Redis；先启动 Redis 或修正 `[redis] addr` |
-| production 启动报 cron distributed lock | `[cache]` 改为 `redis` 或 `database`（共享后端），不要用 `memory` |
+| production 启动报 process-local cache / cron distributed lock | `[cache]` 改为 `redis` 或 `database`（共享后端），不要用 `memory`/`ristretto` |
 | 需要不同环境配置 | 维护环境变量/secret 或 `--config config.prod.toml`；默认值 + TOML + env 三层合并 |
 
 逐键完整契约与所有字段见 [framework-overview.md](../architecture/framework-overview.md) §6 与 [bootstrap-config.md](bootstrap-config.md)；能力使用方式见 [README.md](README.md)。

@@ -82,6 +82,7 @@ func configureProductionBase(cfg *config.Config, logPath string) {
 	cfg.App.Env = "production"
 	cfg.Session.Secure = true
 	cfg.Cookie.Secure = true
+	cfg.Cache.Driver = "redis"
 	cfg.Mail.Driver = "prod-mail"
 	cfg.Sms.Driver = "prod-sms"
 	cfg.APIDocs.Enabled = false
@@ -137,6 +138,16 @@ func TestBootstrapProductionSecurityValidation(t *testing.T) {
 				c.APIDocs.ScalarJSURL = "https://cdn.example.com/scalar.js"
 			},
 			want: "api_docs.enabled must be false in production",
+		},
+		{
+			name:   "production_memory_cache",
+			mutate: func(c *config.Config) { c.Cache.Driver = "memory" },
+			want:   "production requires a multi-instance cache backend",
+		},
+		{
+			name:   "production_ristretto_cache",
+			mutate: func(c *config.Config) { c.Cache.Driver = "ristretto" },
+			want:   "production requires a multi-instance cache backend",
 		},
 		{
 			name: "rocketmq_missing_endpoint",

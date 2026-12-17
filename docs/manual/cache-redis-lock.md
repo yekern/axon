@@ -24,7 +24,7 @@ default_ttl = "5m"
 # 队列若使用 redis 会复用同一个 go-redis 客户端
 ```
 
-- 生产多实例建议 `redis` 或 `database`;`memory`/`ristretto` 是单实例,生产启动会告警,且 cron 分布式锁要求共享 cache。
+- 生产环境强制使用 `redis` 或 `database`(实现 `DistributedLockStore` 的共享后端);`memory`/`ristretto` 是进程内单实例,cache.driver=memory/ristretto 在生产启动直接失败(configcheck/assemble 会提示需要多实例共享 cache)。本地/开发/测试仍可使用 memory/ristretto。
 - `redis` 连接在 bootstrap 启动时 Ping 校验;业务可直接获取 `app.Redis()`(go-redis v9 `*redis.Client`)执行原生命令。
 
 ## 2. Cache API
@@ -104,5 +104,5 @@ if ok, err := l.Renew(ctx); err != nil || !ok { return err } // 长任务手动�
 ## 5. 常见问题
 
 - **redis get 返回 `[]byte` vs `string`**:本地用 `app.Redis()` 原生命令时自行 scan;cache 后端已处理值的序列化。
-- **多实例 session/验证码/限流不共享**:检查 `[cache] driver` 是否仍为 `memory`/`ristretto`(生产环境会有启动告警,且 cron 锁会拒绝)。
+- **多实例 session/验证码/限流不共享**:检查 `[cache] driver` 是否仍为 `memory`/`ristretto`(生产环境启动会直接拒绝;改为 `redis` 或 `database` 共享后端)。
 - **锁的 TTL 太短**:`DoContext` 的心跳会按 TTL/3 续期;仍需保证临界区尊重传入的 `ctx`,否则失权后无法及时停止。

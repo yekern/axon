@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"go.uber.org/zap"
-
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/redis"
@@ -93,8 +91,7 @@ func (a *Assembler) setupDatabaseRedisCache(ctx context.Context) error {
 	app.OnClose(func() { closeCacheBackend(c) })
 	if cfg.App.Env == "production" {
 		if _, ok := c.(cache.DistributedLockStore); !ok {
-			app.Logger().Warn("cache backend is process-local; session/captcha/permissions/rate-limit are not shared across instances",
-				zap.String("cache.driver", cfg.Cache.Driver))
+			return fmt.Errorf("bootstrap: cache backend is process-local (cache.driver=%q); production requires a multi-instance cache backend (redis or database)", cfg.Cache.Driver)
 		}
 	}
 	return nil
