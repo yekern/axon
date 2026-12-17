@@ -34,6 +34,17 @@ type tracedTransport struct {
 	base http.RoundTripper
 }
 
+// CloseIdleConnections forwards to the wrapped transport so http.Client
+// shutdown hooks still release idle connections when tracing is enabled.
+func (t *tracedTransport) CloseIdleConnections() {
+	if t == nil || t.base == nil {
+		return
+	}
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 func (t *tracedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req == nil {
 		return nil, errors.New("tracing: nil http request")

@@ -14,6 +14,7 @@ import (
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/httpclient"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/notification"
@@ -47,6 +48,7 @@ type Application struct {
 	jwt        *auth.GuardRegistry
 	authorizer auth.Authorizer
 	filesystem *filesystem.Filesystem
+	httpclient *httpclient.Client
 	queue      queue.Queue
 	events     *event.Dispatcher
 	cipher     *crypt.Cipher

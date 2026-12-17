@@ -22,6 +22,7 @@ import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap"
 	"github.com/yekern/axon/config"
+	axonhttp "github.com/yekern/axon/http"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/sms"
@@ -478,6 +479,53 @@ func TestBootstrapViteAsset(t *testing.T) {
 	if !strings.Contains(hot, `src="http://localhost:5173/@vite/client"`) ||
 		!strings.Contains(hot, `src="http://localhost:5173/resources/js/app.js"`) {
 		t.Fatalf("hot asset = %q", hot)
+	}
+	bootstrap.RunCloseHooks()
+}
+
+func TestBootstrapHTTPClient(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"from":"external"}`))
+	}))
+	defer ext.Close()
+
+	mr := miniredis.RunT(t)
+	cfgPath := testConfig(t, mr.Addr())
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Configure: func(cfg *config.Config) error {
+			cfg.HttpClient.Timeout = 2
+			cfg.HttpClient.Retry = 0
+			return nil
+		},
+		Providers: []axon.Provider{func(a *axon.Application) error {
+			if a.HTTPClient() == nil {
+				return fmt.Errorf("HTTPClient is nil")
+			}
+			a.Router().GET("/ext", func(c *router.Context) {
+				var out map[string]string
+				if err := a.HTTPClient().Get(c.Request.Context(), ext.URL, &out); err != nil {
+					c.Fail(axonhttp.ErrInternal)
+					return
+				}
+				c.Success(out)
+			})
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	defer bootstrap.RunCloseHooks()
+	w := httptest.NewRecorder()
+	app.Router().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ext", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /ext = %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"from":"external"`) || !strings.Contains(w.Body.String(), `"code":0`) {
+		t.Fatalf("GET /ext body = %s", w.Body.String())
 	}
 	bootstrap.RunCloseHooks()
 }

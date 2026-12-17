@@ -27,6 +27,7 @@ import (
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
+	"github.com/yekern/axon/httpclient"
 	"github.com/yekern/axon/i18n"
 	"github.com/yekern/axon/logger"
 	"github.com/yekern/axon/mail"
@@ -207,6 +208,9 @@ func Bootstrap(opts Options) (*axon.Application, error) {
 				app.SetQueue(wrapped)
 			}
 		}
+		if hc := app.HTTPClient(); hc != nil {
+			tracing.OnHTTPClient(hc.HTTPClient())
+		}
 	}
 
 	// Step 6: finalize the router (auth factories, websocket hub, rate limit,
@@ -378,6 +382,18 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options) error {
 		return fmt.Errorf("bootstrap: filesystem: %w", err)
 	}
 	app.SetFilesystem(fs)
+
+	// outbound HTTP client (timeouts/retries/pool/TLS; tracing transport is
+	// attached after providers via OnHTTPClient).
+	hc := httpclient.New(cfg.HttpClient, app.Logger())
+	app.SetHTTPClient(hc)
+	// Resolve the client at shutdown so a provider overriding it via
+	// SetHTTPClient also gets its idle connections closed.
+	OnClose(func() {
+		if client := app.HTTPClient(); client != nil {
+			client.CloseIdleConnections()
+		}
+	})
 
 	// queue (reuses the redis client; T14 adds rocketmq/rabbitmq/nsq drivers).
 	if err := queue.CheckProduction(cfg.Queue, cfg.App.Env); err != nil {

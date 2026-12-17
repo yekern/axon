@@ -299,6 +299,25 @@ func TestSample(t *testing.T) {
 	})
 }
 
+type closeTrackingTransport struct {
+	closed bool
+}
+
+func (t *closeTrackingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("not used")
+}
+
+func (t *closeTrackingTransport) CloseIdleConnections() { t.closed = true }
+
+func TestTracedTransportCloseIdleConnections(t *testing.T) {
+	base := &closeTrackingTransport{}
+	tr := &tracedTransport{base: base}
+	tr.CloseIdleConnections()
+	if !base.closed {
+		t.Fatal("CloseIdleConnections should forward to the base transport")
+	}
+}
+
 func TestGormHook(t *testing.T) {
 	exp := withMemoryExporter(t)
 	shutdown, err := Init(config.TracingConfig{Enabled: true, SampleRatio: 1, ServiceName: "gorm-svc"})
