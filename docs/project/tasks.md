@@ -650,11 +650,11 @@
 
 - **来源**：F-24、P-8（默认 Origin 接受所有来源；连接不感知 token 过期；硬编码 `"ws:bus"` 与无超时 Publish）
 - **行为**：明确并加固 Origin 默认策略（空 allowlist 不默认接受所有来源，或要求显式配置）；对长连接增加 token 过期/撤销检查或连接寿命上限；Redis bus channel 按应用/配置隔离，Publish/Close 使用有界 context 并避免串行关闭长尾；不引入新协议。
-- **文件**：`websocket/manager.go`、`websocket/connection.go`、`websocket/websocket_test.go`、`bootstrap/bootstrap.go`、`docs/architecture/websocket.md`
+- **文件**：`support/identity.go`、`auth/jwt.go`、`config/web.go`、`config/defaults.go`、`scaffold/templates/config.toml.tmpl`、`websocket/manager.go`、`websocket/connection.go`、`websocket/bus.go`、`websocket/websocket_test.go`、`websocket/review_regression_test.go`、`bootstrap/bootstrap.go`、`bootstrap/regression_test.go`、`docs/architecture/websocket.md`、`docs/manual/websocket.md`
 - **依赖**：T7、T48
 - **验收线**：`go test ./websocket ./bootstrap` 全绿；未配置 Origin 的默认行为有安全测试；过期/撤销 token 连接被关闭或不能继续发送；不同 Application 的 Redis bus 频道隔离；关闭有界且不阻塞。
 - **回归测试**：新增恶意 Origin 握手测试、JWT 过期/撤销连接测试、双 Manager Redis bus 隔离测试、Publish 超时/关闭耗时测试。
-- **状态**：未开始
+- **状态**：已实现
 
 ### T65 CLI 最小启动边界（建议修复 · P1 子项）
 

@@ -787,7 +787,15 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	// websocket hub (redis bus when enabled and available).
 	var bus websocket.Bus
 	if cfg.WS.BusEnabled && app.Redis() != nil {
-		bus = websocket.NewRedisBus(app.Redis(), "ws:bus")
+		channel := strings.TrimSpace(cfg.WS.BusChannel)
+		if channel == "" {
+			appName := strings.TrimSpace(app.Name())
+			if appName == "" {
+				appName = cfg.App.Name
+			}
+			channel = websocket.DefaultBusChannel(appName, cfg.App.Env)
+		}
+		bus = websocket.NewRedisBus(app.Redis(), channel)
 	}
 	wsMgr := websocket.NewManager(cfg.WS, bus)
 	app.SetWebSocket(wsMgr)

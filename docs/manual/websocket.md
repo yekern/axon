@@ -13,11 +13,13 @@ path = "/ws"               # 仅文档/默认路径;实际以 r.Upgrade(path) �
 handshake_timeout = 10     # 秒
 heartbeat = 30             # 秒;服务端 ping 间隔
 bus_enabled = true         # Redis pub/sub 跨实例广播;单实例可关
-allowed_origins = []       # 跨域 Origin 白名单;空=不限制(同源与无 Origin 始终放行),配置后只放行列表/`*`/同源
+# bus_channel = ""        # 可选;默认按 app.name/app.env 派生 axon:ws:bus:<name>:<env>
+allowed_origins = []       # 默认只允许同源与无 Origin;跨域需显式列出(或 `*` 显式放开全部)
 ```
 
 - `bus_enabled=true` 复用 `[redis]` 客户端做跨实例消息总线;单机/测试可设为 false。
 - 多实例部署需共享 Redis 才能跨实例 `SendToUser/SendToRoom/Broadcast`。
+- 不同应用共用 Redis 时频道默认按 `app.name`/`app.env` 隔离;也可在 `[ws] bus_channel` 显式指定。
 
 ## 2. 注册 WS 路由
 
@@ -72,4 +74,6 @@ n := m.ConnCount()
 
 - 浏览器 `new WebSocket(url, ["Bearer", token])`:服务端会回选 `Bearer` 子协议;裸客户端可直接发 `Authorization: Bearer`。
 - `Send` 是非阻塞入队,慢客户端缓冲满会返回 false(应用层可断开或丢弃);`heartbeat` 防止半开连接堆积。
+- **Origin 默认安全**:`allowed_origins=[]` 时只接受同源浏览器握手和无 Origin 的非浏览器客户端;跨域必须显式配置精确起源或 `*`(不推荐生产)。恶意/未列入 Origin 在握手阶段返回 403。
+- **连接过期与撤销**:连接携带 access token 的 `ExpiresAt`,到期由服务端自动关闭并拒绝继续 `Send`;需要提前撤销时可调用 `app.WebSocket().DisconnectUser(userID)` 或 `SetIdentityValidator(fn)` 接入外部黑名单。
 - 生产环境通过 `allowed_origins` 限制跨域 Origin;不要信任 query token(URL 会进日志)。

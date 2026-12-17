@@ -4,10 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 )
+
+const (
+	defaultRedisBusChannel = "axon:ws:bus"
+	defaultBusCloseTimeout = 2 * time.Second
+)
+
+// DefaultBusChannel derives a per-application Redis pub/sub channel so two
+// applications sharing a Redis server do not receive each other's broadcasts.
+func DefaultBusChannel(appName, env string) string {
+	name := strings.TrimSpace(appName)
+	if name == "" {
+		name = "axon"
+	}
+	env = strings.TrimSpace(env)
+	if env == "" {
+		env = "local"
+	}
+	return defaultRedisBusChannel + ":" + name + ":" + env
+}
 
 // Message is a cross-instance targeted payload. A non-empty User targets
 // connections authenticated as that user; a non-empty Room targets connections
@@ -42,10 +63,22 @@ type redisBus struct {
 
 // NewRedisBus builds the redis pub/sub bus.
 func NewRedisBus(client *goredis.Client, channel string) Bus {
+	channel = strings.TrimSpace(channel)
+	if channel == "" {
+		channel = defaultRedisBusChannel
+	}
 	return &redisBus{client: client, channel: channel}
 }
 
 func (b *redisBus) Publish(ctx context.Context, msg Message) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultBusPublishTimeout)
+		defer cancel()
+	}
 	payload, err := json.Marshal(msg)
 	if err != nil {
 		return err
@@ -93,7 +126,11 @@ func (b *redisBus) Close() error {
 			b.closeErr = ps.Close()
 		}
 		if done != nil {
-			<-done
+			select {
+			case <-done:
+			case <-time.After(defaultBusCloseTimeout):
+				b.closeErr = errors.Join(b.closeErr, errors.New("websocket: bus close timed out"))
+			}
 		}
 	})
 	return b.closeErr

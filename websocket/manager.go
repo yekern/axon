@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,10 @@ import (
 	"github.com/yekern/axon/support"
 )
 
-const defaultWSCloseTimeout = 2 * time.Second
+const (
+	defaultWSCloseTimeout    = 2 * time.Second
+	defaultBusPublishTimeout = 2 * time.Second
+)
 
 // Manager is the in-process hub: it tracks connections and rooms and routes
 // broadcasts (locally, or through the bus when one is configured).
@@ -36,8 +40,12 @@ type Manager struct {
 	conns  map[*Connection]struct{}
 	rooms  map[string]map[*Connection]struct{}
 
-	closeOnce    sync.Once
-	closeTimeout time.Duration
+	closeOnce         sync.Once
+	closeTimeout      time.Duration
+	busPublishTimeout time.Duration
+
+	validatorMu       sync.RWMutex
+	identityValidator func(*support.Identity) bool
 }
 
 // NewManager builds the hub from WSConfig. bus may be nil (single-instance,
@@ -52,13 +60,14 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 		handshake = 10 * time.Second
 	}
 	m := &Manager{
-		heartbeat:      heartbeat,
-		bus:            bus,
-		instanceID:     uuid.NewString(),
-		allowedOrigins: cfg.AllowedOrigins,
-		conns:          make(map[*Connection]struct{}),
-		rooms:          make(map[string]map[*Connection]struct{}),
-		closeTimeout:   defaultWSCloseTimeout,
+		heartbeat:         heartbeat,
+		bus:               bus,
+		instanceID:        uuid.NewString(),
+		allowedOrigins:    cfg.AllowedOrigins,
+		conns:             make(map[*Connection]struct{}),
+		rooms:             make(map[string]map[*Connection]struct{}),
+		closeTimeout:      defaultWSCloseTimeout,
+		busPublishTimeout: defaultBusPublishTimeout,
 	}
 	m.upgrader = gorilla.Upgrader{
 		ReadBufferSize:   1024,
@@ -77,24 +86,35 @@ func NewManager(cfg config.WSConfig, bus Bus) *Manager {
 	return m
 }
 
-// checkOrigin accepts same-origin and empty-Origin (non-browser) handshakes,
-// and cross-origin only when it is explicitly allowlisted. With no allowlist
-// configured, all origins are accepted (developer opt-in for browser WS).
+// checkOrigin accepts empty-Origin non-browser clients and same-origin browser
+// handshakes. Cross-origin browser handshakes are rejected unless explicitly
+// allowlisted in ws.allowed_origins ("*" is an explicit opt-in to allow all).
 func (m *Manager) checkOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
 	}
-	if len(m.allowedOrigins) == 0 {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	if r.Host != "" && strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
-	for _, o := range m.allowedOrigins {
-		if o == "*" || o == origin {
+	trimmedOrigin := strings.TrimSuffix(origin, "/")
+	for _, allowed := range m.allowedOrigins {
+		allowed = strings.TrimSpace(allowed)
+		if allowed == "" {
+			continue
+		}
+		if allowed == "*" {
+			return true
+		}
+		if strings.EqualFold(strings.TrimSuffix(allowed, "/"), trimmedOrigin) {
 			return true
 		}
 	}
-	host := r.Host
-	return origin == "http://"+host || origin == "https://"+host
+	return false
 }
 
 // Upgrade upgrades the HTTP request to a WebSocket connection and registers
@@ -105,6 +125,10 @@ func (m *Manager) Upgrade(w http.ResponseWriter, r *http.Request, id *support.Id
 	m.mu.RUnlock()
 	if closed {
 		return nil, errors.New("websocket: manager closed")
+	}
+	if id != nil && !m.identityAllowed(id) {
+		http.Error(w, "websocket: identity expired or revoked", http.StatusUnauthorized)
+		return nil, errors.New("websocket: identity expired or revoked")
 	}
 	var responseHeader http.Header
 	if proto := m.selectAuthSubprotocol(r); proto != "" {
@@ -149,6 +173,53 @@ func (m *Manager) selectAuthSubprotocol(r *http.Request) string {
 
 // Run starts the connection's read/write pumps and blocks until it closes.
 func (m *Manager) Run(c *Connection) { c.run() }
+
+// SetIdentityValidator installs an optional revocation/authorization check
+// evaluated during upgrades, sends and heartbeat ticks. Returning false closes
+// the connection; nil disables the hook. Access tokens remain valid until
+// ExpiresAt, so this hook is the place to enforce an external denylist.
+func (m *Manager) SetIdentityValidator(fn func(*support.Identity) bool) {
+	m.validatorMu.Lock()
+	m.identityValidator = fn
+	m.validatorMu.Unlock()
+}
+
+// DisconnectUser closes every active connection authenticated as userID and
+// returns the number of connections closed. It is an immediate revocation
+// escape hatch for live connections.
+func (m *Manager) DisconnectUser(userID string) int {
+	if userID == "" {
+		return 0
+	}
+	m.mu.RLock()
+	matches := make([]*Connection, 0)
+	for c := range m.conns {
+		if id := c.Identity(); id != nil && id.UserID == userID {
+			matches = append(matches, c)
+		}
+	}
+	m.mu.RUnlock()
+	for _, c := range matches {
+		c.close()
+	}
+	return len(matches)
+}
+
+func (m *Manager) identityAllowed(id *support.Identity) bool {
+	if id == nil {
+		return true
+	}
+	if !id.ExpiresAt.IsZero() && !time.Now().Before(id.ExpiresAt) {
+		return false
+	}
+	m.validatorMu.RLock()
+	fn := m.identityValidator
+	m.validatorMu.RUnlock()
+	if fn != nil && !fn(id) {
+		return false
+	}
+	return true
+}
 
 // Join adds c to room. Empty room names are ignored (an empty Room on a bus
 // message is the broadcast sentinel).
@@ -238,7 +309,14 @@ func (m *Manager) deliver(msg Message) {
 	m.route(msg)
 	if m.bus != nil {
 		msg.Origin = m.instanceID
-		if err := m.bus.Publish(context.Background(), msg); err != nil {
+		timeout := m.busPublishTimeout
+		if timeout <= 0 {
+			timeout = defaultBusPublishTimeout
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		err := m.bus.Publish(ctx, msg)
+		cancel()
+		if err != nil {
 			logger.Error("websocket: bus publish failed", zap.Error(err))
 		}
 	}
@@ -256,22 +334,25 @@ func (m *Manager) handleBusMessage(msg Message) {
 // route delivers msg to local connections (room-aware).
 func (m *Manager) route(msg Message) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
+	var targets []*Connection
 	if msg.User != "" {
 		for c := range m.conns {
 			if id := c.Identity(); id != nil && id.UserID == msg.User {
-				c.Send(msg.Data)
+				targets = append(targets, c)
 			}
 		}
-		return
-	}
-	if msg.Room == "" {
+	} else if msg.Room == "" {
+		targets = make([]*Connection, 0, len(m.conns))
 		for c := range m.conns {
-			c.Send(msg.Data)
+			targets = append(targets, c)
 		}
-		return
+	} else {
+		for c := range m.rooms[msg.Room] {
+			targets = append(targets, c)
+		}
 	}
-	for c := range m.rooms[msg.Room] {
+	m.mu.RUnlock()
+	for _, c := range targets {
 		c.Send(msg.Data)
 	}
 }
@@ -305,6 +386,18 @@ func (m *Manager) CloseWithTimeout(timeout time.Duration) {
 			conns = append(conns, c)
 		}
 		m.mu.Unlock()
+
+		// Close the bus concurrently with the sockets so a slow/blocked bus
+		// implementation cannot add a serial tail to shutdown; both are bounded
+		// by the same deadline below.
+		var busDone chan struct{}
+		if m.bus != nil {
+			busDone = make(chan struct{})
+			go func() {
+				defer close(busDone)
+				_ = m.bus.Close()
+			}()
+		}
 
 		deadline := time.Now().Add(timeout)
 		var closeWG sync.WaitGroup
@@ -341,8 +434,8 @@ func (m *Manager) CloseWithTimeout(timeout time.Duration) {
 		}
 		// Ensure the close goroutines themselves completed if time remains.
 		waitUntil(closeDone)
-		if m.bus != nil {
-			_ = m.bus.Close()
+		if busDone != nil {
+			waitUntil(busDone)
 		}
 	})
 }

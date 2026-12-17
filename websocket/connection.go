@@ -15,9 +15,10 @@ import (
 // Connection is one authenticated WebSocket connection. It owns a buffered
 // send channel drained by the write pump and a set of joined rooms.
 type Connection struct {
-	ws      *gorilla.Conn
-	manager *Manager
-	id      *support.Identity
+	ws        *gorilla.Conn
+	manager   *Manager
+	id        *support.Identity
+	expiresAt time.Time
 
 	send chan []byte
 
@@ -35,15 +36,30 @@ type Connection struct {
 }
 
 func newConnection(ws *gorilla.Conn, m *Manager, id *support.Identity) *Connection {
-	return &Connection{
-		ws:      ws,
-		manager: m,
-		id:      id,
-		send:    make(chan []byte, 256),
-		rooms:   make(map[string]struct{}),
-		done:    make(chan struct{}),
-		runDone: make(chan struct{}),
+	var expiresAt time.Time
+	if id != nil {
+		expiresAt = id.ExpiresAt
 	}
+	return &Connection{
+		ws:        ws,
+		manager:   m,
+		id:        id,
+		expiresAt: expiresAt,
+		send:      make(chan []byte, 256),
+		rooms:     make(map[string]struct{}),
+		done:      make(chan struct{}),
+		runDone:   make(chan struct{}),
+	}
+}
+
+func (c *Connection) identityValid() bool {
+	if !c.expiresAt.IsZero() && !time.Now().Before(c.expiresAt) {
+		return false
+	}
+	if c.id != nil && c.manager != nil {
+		return c.manager.identityAllowed(c.id)
+	}
+	return true
 }
 
 // Identity returns the authenticated identity bound to this connection.
@@ -80,6 +96,14 @@ func (c *Connection) dispatchInbound(data []byte) {
 // is full).
 func (c *Connection) Send(data []byte) bool {
 	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	if !c.identityValid() {
+		return false
+	}
+	select {
 	case c.send <- data:
 		return true
 	default:
@@ -98,6 +122,9 @@ func (c *Connection) run() {
 			close(c.runDone)
 		}
 	}()
+	if !c.expiresAt.IsZero() {
+		go c.watchExpiry()
+	}
 	var writeWG sync.WaitGroup
 	writeWG.Add(1)
 	go func() {
@@ -108,6 +135,23 @@ func (c *Connection) run() {
 	writeWG.Wait()
 }
 
+// watchExpiry closes the connection as soon as the access token expires, even
+// when the client is idle and the heartbeat interval is long.
+func (c *Connection) watchExpiry() {
+	delay := time.Until(c.expiresAt)
+	if delay <= 0 {
+		c.close()
+		return
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		c.close()
+	case <-c.done:
+	}
+}
+
 func (c *Connection) writePump() {
 	ticker := time.NewTicker(c.manager.heartbeat)
 	defer ticker.Stop()
@@ -116,11 +160,17 @@ func (c *Connection) writePump() {
 	for {
 		select {
 		case msg := <-c.send:
+			if !c.identityValid() {
+				return
+			}
 			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.ws.WriteMessage(gorilla.TextMessage, msg); err != nil {
 				return
 			}
 		case <-ticker.C:
+			if !c.identityValid() {
+				return
+			}
 			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.ws.WriteMessage(gorilla.PingMessage, nil); err != nil {
 				return
@@ -135,13 +185,27 @@ func (c *Connection) readPump() {
 	defer c.close()
 	pongWait := c.manager.heartbeat * 2
 	c.ws.SetReadLimit(512 * 1024)
-	_ = c.ws.SetReadDeadline(time.Now().Add(pongWait))
+	deadline := time.Now().Add(pongWait)
+	if !c.expiresAt.IsZero() && c.expiresAt.Before(deadline) {
+		deadline = c.expiresAt
+	}
+	_ = c.ws.SetReadDeadline(deadline)
 	c.ws.SetPongHandler(func(string) error {
-		return c.ws.SetReadDeadline(time.Now().Add(pongWait))
+		if !c.identityValid() {
+			return gorilla.ErrCloseSent
+		}
+		next := time.Now().Add(pongWait)
+		if !c.expiresAt.IsZero() && c.expiresAt.Before(next) {
+			next = c.expiresAt
+		}
+		return c.ws.SetReadDeadline(next)
 	})
 	for {
 		_, data, err := c.ws.ReadMessage()
 		if err != nil {
+			return
+		}
+		if !c.identityValid() {
 			return
 		}
 		c.dispatchInbound(data)

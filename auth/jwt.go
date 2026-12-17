@@ -130,7 +130,11 @@ type claims struct {
 }
 
 func (c claims) identity(guard string) *support.Identity {
-	return &support.Identity{UserID: c.Subject, TenantID: c.TenantID, Roles: c.Roles, Guard: guard}
+	id := &support.Identity{UserID: c.Subject, TenantID: c.TenantID, Roles: c.Roles, Guard: guard}
+	if c.ExpiresAt != nil {
+		id.ExpiresAt = c.ExpiresAt.Time
+	}
+	return id
 }
 
 // Sign issues an access+refresh pair for the identity and stores the refresh

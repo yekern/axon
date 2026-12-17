@@ -6,6 +6,7 @@ type WSConfig struct {
 	HandshakeTimeout int      `mapstructure:"handshake_timeout"`
 	Heartbeat        int      `mapstructure:"heartbeat"`
 	BusEnabled       bool     `mapstructure:"bus_enabled"`
+	BusChannel       string   `mapstructure:"bus_channel"`     // optional Redis pub/sub channel override
 	AllowedOrigins   []string `mapstructure:"allowed_origins"` // cross-origin WS allowlist
 }
 
