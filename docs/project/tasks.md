@@ -54,7 +54,7 @@
 
 ### T3 gorm / redis / gocache Provider
 
-- **行为**：`database` Provider 按 driver 拼 DSN 建 gorm 单例（连接池、zap 桥、迁移骨架）；`redis` Provider 建 go-redis 单例；`cache` Provider 建 gocache 单例（memory/redis/ristretto）；三个能力暴露构造函数，assemble 预热关键单例；连不上在装配时返回错误（不半启动）。
+- **行为**：`database` Provider 按 driver 拼 DSN 建 gorm 单例（连接池、zap 桥、迁移骨架）；`redis` Provider 建 go-redis 单例；`cache` Provider 支持 memory/redis/ristretto/database（database 用 GORM 表 `cache_entries`、gob 值、TTL、原子锁、开发自动建表/生产 `axon migrate` 建表）；三个能力暴露构造函数，assemble 预热关键单例；连不上在装配时返回错误（不半启动）。
 - **文件**：`database/{gorm.go,migrate.go}`、`cache/cache.go`、`redis/redis.go`
 - **依赖**：T1、T2、T12
 - **验收线**：`go test ./database -run 'TestNewGorm|TestMigrate|TestDSNBuild'` 与 `go test ./cache -run 'TestMemory|TestRedis'` 全绿；`database.NewGorm` 传错 DSN 立即返回错误（连接池报错不 panic）
@@ -204,7 +204,7 @@
 
 ### T18 定时任务
 
-- **行为**：`Scheduler` `Add/Start/Stop` + Redis 分布式锁（owner token + `SetNX` 抢锁 + Lua 续期 + compare-and-delete 释放；经 `cache.AtomicLockStore` 能力走 gocache 后端）+ panic 恢复 + 执行耗时日志；`OnClose` 注册 Stop、`RegisterProbe("cron")` 注册；`serve` 启动、assemble 装配（生产启用锁要求 cache driver=redis，非生产告警）。
+- **行为**：`Scheduler` `Add/Start/Stop` + Redis 分布式锁（owner token + `SetNX` 抢锁 + Lua 续期 + compare-and-delete 释放；经 `cache.AtomicLockStore` 能力走 gocache 后端）+ panic 恢复 + 执行耗时日志；`OnClose` 注册 Stop、`RegisterProbe("cron")` 注册；`serve` 启动、assemble 装配（生产启用锁要求 cache driver=redis 或 database，非生产对 memory/ristretto 告警）。
 - **文件**：`cron/{scheduler.go,lock.go}`、`cache/{atomic.go,redis.go,memory.go,ristretto.go}`、`app_cron.go`、`bootstrap/{bootstrap.go,serve.go}`（追加）
 - **依赖**：T3、T12、T8（OnClose/Probe）
 - **验收线**：`go test ./cron -run 'TestAdd|TestLock|TestPanicRecover|TestRenew|TestRelease'` 全绿；双实例并发跑同一任务只执行一份

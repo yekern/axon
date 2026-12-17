@@ -92,7 +92,7 @@ func assemble(app *Application, cfg *config.Config, opts Options) error {
 
     rc := redis.New(cfg.Redis); rc.Ping(ctx); app.SetRedis(rc)
 
-    c, _ := cache.New(cfg.Cache, rc, opts.CacheDrivers...); app.SetCache(c)
+    c, _ := cache.NewWithDeps(cfg.Cache, cache.Deps{Redis: rc, DB: app.DB(), Env: cfg.App.Env}, opts.CacheDrivers...); app.SetCache(c)
 
     j, _ := auth.NewGuardRegistry(cfg.JWT, c); app.SetJWT(j)
     app.SetAuthorizer(auth.NewRBACAuthorizer(c, nil, 0, 5*time.Minute))
@@ -110,7 +110,7 @@ func assemble(app *Application, cfg *config.Config, opts Options) error {
 | 2 | logger | config | T12 |
 | 3 | database | config/logger | T3 |
 | 4 | redis | config | T3 |
-| 5 | cache | redis/config | T3 |
+| 5 | cache | redis/database/config | T3 |
 | 6 | jwt + authorizer | config/cache | T5 |
 | 7 | filesystem | config | T10 |
 | 8 | crypt | config | T16 |

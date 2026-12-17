@@ -26,7 +26,7 @@ func (s *Scheduler) Stop()
 ```
 
 - **注册**：Provider func 里 `Add` 任务（spec + 名称 + 函数），任务本质是代码，不写在配置文件里。
-- **分布式锁**：`lock_ttl > 0` 时启用——用 [lock.md](lock.md) 的 `lock.Lock`（后端跟随 gocache），执行前 `Acquire` 抢锁（owner token），多实例只跑一份；续期/释放/崩溃恢复由 `lock.Lock` 提供。`lock_ttl > 0` 但 `[cache] driver=memory` → 启动期告警（单机才可靠）。
+- **分布式锁**：`lock_ttl > 0` 时启用——用 [lock.md](lock.md) 的 `lock.Lock`（后端跟随 gocache），执行前 `Acquire` 抢锁（owner token），多实例只跑一份；续期/释放/崩溃恢复由 `lock.Lock` 提供。`lock_ttl > 0` 但 `[cache] driver=memory/ristretto` → 启动期告警（单机才可靠）；`redis` 与实现 `AtomicLockStore` 的 `database` 额外实现 `cache.DistributedLockStore` 并支持多实例锁；assemble 按实际装配的缓存后端检查（生产启用锁要求分布式后端，否则报错；非生产告警），不依赖配置字符串。
 - **健壮性**：任务 panic 恢复记日志；执行开始/结束/耗时/错误统一走 [logger.md](logger.md)；`Stop()` 挂 bootstrap defer 优雅退出。
 - **启停**：随 `serve` 命令启动（与 HTTP/队列消费者同进程），`[cron] enabled=false` 关闭；后续可拆独立 `cron:run` 命令。
 
