@@ -234,6 +234,57 @@ func TestMakeEventRequest(t *testing.T) {
 	}
 }
 
+func TestMakeRepositoryAndTest(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "repository", "Post", ""); err != nil {
+		t.Fatalf("Make repository: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/repositories/post.go"))
+	if err != nil {
+		t.Fatalf("repository file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"package repositories",
+		`"example.com/demo/internal/models"`,
+		"type PostRepository struct",
+		"database.Repository[models.Post]",
+		"func NewPostRepository(app *axon.Application) *PostRepository",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("repository file missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "handler", "Backup", ""); err != nil {
+		t.Fatalf("Make handler: %v", err)
+	}
+	if err := Make(dir, "test", "Backup", ""); err != nil {
+		t.Fatalf("Make test: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "internal/handlers/backup_test.go"))
+	if err != nil {
+		t.Fatalf("test file missing: %v", err)
+	}
+	got = string(b)
+	for _, want := range []string{
+		"package handlers",
+		"func TestBackupHandlerIndex(t *testing.T)",
+		"testutil.NewApp(t)",
+		"NewBackupHandler()",
+		`app.GET("/").Do().AssertStatus(http.StatusOK).AssertCode(0)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("handler test missing %q:\n%s", want, got)
+		}
+	}
+	kinds := strings.Join(Kinds(), ",")
+	for _, want := range []string{"repository", "test"} {
+		if !strings.Contains(kinds, want) {
+			t.Errorf("Kinds() missing %q: %s", want, kinds)
+		}
+	}
+}
+
 func TestMakeEventingGenerators(t *testing.T) {
 	dir := projectDir(t)
 	cases := []struct {

@@ -44,9 +44,10 @@ func TestGenerate(t *testing.T) {
 	for _, p := range []string{
 		"go.mod", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
 		"app/providers.go", "app/middleware.go", "app/configure.go",
-		"app/console/hello.go", "app/console/worker.go",
-		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go",
-		"internal/handlers/home.go", "internal/handlers/ping.go",
+		"app/console/hello.go", "app/console/token.go", "app/console/worker.go",
+		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go", "app/routes/ws.go",
+		"internal/handlers/home.go", "internal/handlers/ping.go", "internal/handlers/auth.go",
+		"internal/models/post.go", "internal/repositories/post.go",
 		"internal/services/greeter.go",
 		"internal/events/registry.go", "internal/events/user_registered.go",
 		"internal/listeners/registry.go", "internal/listeners/user_registered.go",
@@ -57,10 +58,11 @@ func TestGenerate(t *testing.T) {
 		"examples/auth.go", "examples/cache.go", "examples/crypto.go",
 		"examples/notification.go", "examples/queue_event.go", "examples/cron.go",
 		"examples/storage_http.go", "examples/captcha_ws.go", "examples/validation.go",
+		"examples/database.go", "examples/mail_sms.go", "examples/i18n.go",
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models", "internal/notifications",
-		"database/factories/factories.go", "database/seeders/seeders.go",
-		"migrations", "views", "views/home.html", "views/prefs.html",
+		"database/factories/factories.go", "database/factories/post.go", "database/seeders/seeders.go", "database/seeders/post.go",
+		"migrations", "migrations/00001_create_posts.sql", "views", "views/home.html", "views/prefs.html",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("missing %s: %v", p, err)
@@ -89,6 +91,7 @@ func TestGenerate(t *testing.T) {
 	for _, want := range []string{
 		`appconsole "example.com/demo/app/console"`,
 		`appconsole.NewHello()`,
+		`appconsole.NewToken()`,
 		`appconsole.NewWorker()`,
 		`approutes "example.com/demo/app/routes"`,
 		`appevents "example.com/demo/internal/events"`,
@@ -96,7 +99,8 @@ func TestGenerate(t *testing.T) {
 		`_ "example.com/demo/internal/policies"`,
 		`apptasks "example.com/demo/internal/tasks"`,
 		`_ "example.com/demo/database/factories"`,
-		`_ "example.com/demo/database/seeders"`,
+		`appseeders "example.com/demo/database/seeders"`,
+		`appseeders.DB = app.DB()`,
 		`approutes.Register(r)`,
 		`appevents.Bind(d)`,
 		`applisteners.Bind(d)`,
@@ -112,12 +116,54 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("old single-file app/routes.go should not be generated: %v", err)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/routes.go"))
-	if !strings.Contains(string(b), "registerWeb(r)") || !strings.Contains(string(b), "registerAPI(r)") {
+	if !strings.Contains(string(b), "registerWeb(r)") || !strings.Contains(string(b), "registerAPI(r)") || !strings.Contains(string(b), "registerWS(r)") {
 		t.Errorf("routes.go missing group registration:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/api.go"))
-	if !strings.Contains(string(b), `api.GET("/ping", ping.Ping)`) || !strings.Contains(string(b), `api.POST("/echo", ping.Echo).NoCSRF()`) {
-		t.Errorf("api.go missing starter routes:\n%s", b)
+	for _, want := range []string{`api.GET("/ping", ping.Ping)`, `api.GET("/me", auth.Me).Auth()`, `api.POST("/echo", ping.Echo).NoCSRF()`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("api.go missing starter route %q:\n%s", want, b)
+		}
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/ws.go"))
+	for _, want := range []string{`r.Upgrade("/ws"`, `}).Auth().Name("ws.connect")`, "conn.Identity()"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("ws.go missing %q:\n%s", want, b)
+		}
+	}
+	// Starter auth handler + token command + protected route example.
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/handlers/auth.go"))
+	if !strings.Contains(string(b), "func (h *AuthHandler) Me") || !strings.Contains(string(b), "c.Identity()") {
+		t.Errorf("auth handler missing identity usage:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "app/console/token.go"))
+	for _, want := range []string{"func NewToken()", "token:issue <user-id>", "app.JWT().Default().Sign", `app.Env() == "production" && !force`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("token command missing %q:\n%s", want, b)
+		}
+	}
+	// Starter DB chain: model + repository + migration + factory + seeder.
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/models/post.go"))
+	if !strings.Contains(string(b), "type Post struct") || !strings.Contains(string(b), "database.Model") {
+		t.Errorf("starter model missing:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/repositories/post.go"))
+	for _, want := range []string{"type PostRepository struct", "database.Repository[models.Post]", "func NewPostRepository(app *axon.Application)"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("starter repository missing %q:\n%s", want, b)
+		}
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "database/factories/post.go"))
+	if !strings.Contains(string(b), `factory.Define("posts"`) || !strings.Contains(string(b), "models.Post") {
+		t.Errorf("starter post factory missing:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "database/seeders/post.go"))
+	if !strings.Contains(string(b), `seed.Register("posts"`) || !strings.Contains(string(b), "factory.Count[models.Post]") {
+		t.Errorf("starter post seeder missing:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "migrations/00001_create_posts.sql"))
+	if !strings.Contains(string(b), "-- +goose Up") || !strings.Contains(string(b), "CREATE TABLE post (") {
+		t.Errorf("starter migration missing:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/web.go"))
 	if !strings.Contains(string(b), `handlers.NewHomeHandler()`) || !strings.Contains(string(b), `r.GET("/", home.Index)`) ||
@@ -176,7 +222,7 @@ func TestGenerate(t *testing.T) {
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "README.md"))
 	readme := string(b)
-	for _, want := range []string{"go run . serve", "go run . worker", "make event", "make job", "make notification", "make middleware"} {
+	for _, want := range []string{"go run . serve", "go run . token:issue", "go run . worker", "make event", "make job", "make notification", "make middleware", "make repository", "make test"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README.md missing %q", want)
 		}
@@ -195,6 +241,9 @@ func TestGenerate(t *testing.T) {
 		"examples/cron.go":         {"Cron().Add"},
 		"examples/storage_http.go": {"Filesystem().Disk", "HTTPClient().Get"},
 		"examples/captcha_ws.go":   {"Captcha().Generate", "WebSocket().Broadcast"},
+		"examples/database.go":     {"repositories.NewPostRepository", "repo.Create"},
+		"examples/mail_sms.go":     {"app.Mailer().Send", "app.SMS().Send"},
+		"examples/i18n.go":         {"app.I18n().TLang"},
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, file))
 		if err != nil {
