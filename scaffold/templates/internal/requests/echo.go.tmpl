@@ -1,0 +1,14 @@
+package requests
+
+import "github.com/yekern/axon/router"
+
+// EchoRequest is the starter request DTO. Bind reports field errors using the
+// framework validator + i18n messages.
+type EchoRequest struct {
+	Message string `json:"message" form:"message" validate:"required,min=1,max=200"`
+}
+
+// Bind binds the current request into r and validates it.
+func (r *EchoRequest) Bind(c *router.Context) bool {
+	return c.BindAndValidate(r)
+}

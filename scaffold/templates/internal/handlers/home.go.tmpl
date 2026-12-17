@@ -1,8 +1,13 @@
 package handlers
 
-import "github.com/yekern/axon/router"
+import (
+	"net/http"
 
-// HomeHandler renders the starter web page.
+	"github.com/yekern/axon/cookie"
+	"github.com/yekern/axon/router"
+)
+
+// HomeHandler renders the starter web pages.
 type HomeHandler struct{}
 
 // NewHomeHandler constructs HomeHandler.
@@ -13,4 +18,39 @@ func NewHomeHandler() *HomeHandler {
 // Index renders the starter view (views/home.html) with the request locale.
 func (h *HomeHandler) Index(c *router.Context) {
 	c.Render("home", nil)
+}
+
+// Prefs demonstrates session + business cookie + CSRF-protected form rendering.
+func (h *HomeHandler) Prefs(c *router.Context) {
+	theme := ""
+	if s := c.Session(); s != nil {
+		if v, ok := s.Get("theme"); ok {
+			theme, _ = v.(string)
+		}
+	}
+	if theme == "" {
+		if mgr := c.Cookies(); mgr != nil {
+			theme, _ = mgr.Get(c.Context, "theme")
+		}
+	}
+	if theme == "" {
+		theme = "light"
+	}
+	c.Render("prefs", map[string]any{"Theme": theme})
+}
+
+// SavePrefs persists the preference in the session and a long-lived cookie.
+// The CSRF middleware validates the hidden _csrf field rendered by views/prefs.html.
+func (h *HomeHandler) SavePrefs(c *router.Context) {
+	theme := c.PostForm("theme")
+	if theme != "light" && theme != "dark" {
+		theme = "light"
+	}
+	if s := c.Session(); s != nil {
+		s.Set("theme", theme)
+	}
+	if mgr := c.Cookies(); mgr != nil {
+		_ = mgr.Set(c.Context, "theme", theme, cookie.WithMaxAge(30*24*3600))
+	}
+	c.Redirect(http.StatusSeeOther, "/prefs")
 }

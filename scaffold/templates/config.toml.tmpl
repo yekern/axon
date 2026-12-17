@@ -1,38 +1,216 @@
-# axon configuration (TOML). All keys shown here are optional: code defaults
-# fill the rest, and AXON_* environment variables override values at runtime.
+# Axon configuration (TOML).
+# Every key is optional: framework defaults fill the rest and AXON_* env vars
+# override values at runtime. Uncomment/adjust the sections you need.
 
 [app]
 name = "{{.AppName}}"
-env = "local"          # local | production
-key = "${AXON_APP_KEY}"   # required; value injected from the gitignored .env
+env = "local"                    # local | dev | production
+url = ""                         # public base URL, used by URL generator / signatures
+key = "${AXON_APP_KEY}"          # required; injected from gitignored .env
+timezone = "UTC"                 # global timezone
+id_strategy = "snowflake"        # snowflake | auto (database.Model primary key)
+snowflake_node = 1               # 0..1023; use a unique value per instance
 
 [server]
 host = "0.0.0.0"
 port = 8080
+read_timeout = 10                # seconds
+write_timeout = 10
+read_header_timeout = 5
+idle_timeout = 60
+shutdown_timeout = 10
+max_body_bytes = 8388608
+trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 [database]
 default = "main"
 
 [database.connections.main]
-driver = "sqlite"      # sqlite | mysql | postgres
+driver = "sqlite"                # sqlite | mysql | postgres
 database = "storage/app.db"
+# MySQL/PostgreSQL example:
+# driver = "mysql"
+# host = "127.0.0.1"
+# port = 3306
+# database = "app"
+# username = "root"
+# password = "secret"
+# max_open_conns = 100
+# max_idle_conns = 10
+# conn_max_lifetime = 3600
+# log_level = "warn"
 
 [redis]
 addr = "127.0.0.1:6379"
+password = ""
+db = 0
+pool_size = 100
 
 [cache]
-driver = "memory"      # memory | redis | ristretto
+driver = "memory"                # memory | redis | ristretto | database
+default_ttl = "5m"
 
 [cookie]
 path = "/"
+domain = ""
+secure = false                   # set true behind HTTPS in production
 http_only = true
-secure = false         # 生产 HTTPS 设 true
-same_site = "lax"      # lax | strict | none
-max_age = 0            # 秒;0 表示会话 cookie
+same_site = "lax"                # lax | strict | none
+max_age = 0                      # seconds; 0 = session cookie
 
 [jwt]
 default = "default"
 
 [jwt.guards.default]
-secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"   # required; value injected from the gitignored .env
+secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"   # required; injected from gitignored .env
 issuer = "{{.AppName}}"
+# algo = "HS256"                 # HS256 | HS384 | HS512
+# audience = ""
+# ttl = "2h"
+# refresh_ttl = "720h"
+
+[log]
+level = "info"                   # debug | info | warn | error
+# format = "console"             # unset to follow env preset: console (local/dev) / json (production)
+# output = "stdout"              # unset to follow env preset: stdout (local/dev) / file (production)
+gorm_level = "warn"              # silent | error | warn | info
+slow_sql = 200                   # ms
+
+[log.file]
+path = "./storage/logs/app.log"
+max_size = 100                   # MB
+max_age = 30                     # days
+max_backups = 30
+daily = true
+local_time = true
+compress = true
+
+[http_client]
+timeout = 10                     # seconds
+connect_timeout = 3
+retry = 2
+retry_wait = "200ms"
+retry_max_wait = "2s"
+max_idle_conns = 100
+max_idle_conns_per_host = 10
+skip_verify = false
+
+[queue]
+driver = "redis"                 # redis | database | sync | rocketmq | rabbitmq | nsq
+concurrency = 10
+retry_max = 3
+
+[queue.redis]
+stream = "events"
+group = "app-consumer"
+
+[queue.database]
+table = "queue_jobs"
+poll_interval = "100ms"
+
+[cron]
+enabled = true
+timezone = ""                    # empty follows app.timezone
+lock_ttl = 60                    # seconds; >0 requires a distributed cache backend in production
+
+[storage]
+default = "local"
+
+[storage.disks.local]
+driver = "local"
+path = "/storage"                # URL prefix; files live under ./storage
+
+# [storage.disks.s3]
+# driver = "s3"
+# endpoint = "s3.amazonaws.com"
+# region = "us-east-1"
+# bucket = "my-bucket"
+# access_key = "..."
+# secret_key = "..."
+# use_ssl = true
+
+[i18n]
+default = "zh"
+languages = ["zh", "en"]
+dir = "./locales"
+
+[view]
+dir = "./views"
+
+[vite]
+enabled = false
+public_dir = "./public"
+build_dir = "build"
+hot_file = "hot"
+
+[ws]
+path = "/ws"
+handshake_timeout = 10
+heartbeat = 30
+bus_enabled = true
+allowed_origins = []
+
+[captcha]
+mode = "image"                   # image | behavior
+type = "digit"                   # digit | char | math | audio
+length = 4
+width = 120
+height = 40
+behavior_type = "slide"          # slide | drag | click | rotate
+tolerance = 5
+ttl = 120                        # seconds
+
+[sms]
+driver = "log"                   # aliyun | tencent | huawei | log
+default_sign = ""
+# [sms.aliyun]
+# access_key_id = ""
+# access_secret = ""
+# sign_name = ""
+
+[mail]
+driver = "log"                   # smtp | aliyun | tencent | sendcloud | log
+from = ""
+# [mail.smtp]
+# host = "smtp.example.com"
+# port = 465
+# username = "noreply@example.com"
+# password = "..."
+# ssl = true
+
+[session]
+cookie_name = "axon_session"
+ttl = 7200                       # seconds
+http_only = true
+secure = false
+same_site = "lax"
+domain = ""
+path = "/"
+
+[csrf]
+enabled = true
+header_name = "X-CSRF-Token"
+field_name = "_csrf"
+safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
+
+[cors]
+allowed_origins = []
+allowed_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+allowed_headers = ["Authorization", "Content-Type"]
+exposed_headers = []
+allow_credentials = false
+max_age = 3600
+
+[ratelimit]
+enabled = true
+driver = "memory"                # memory | redis
+requests = 100
+window = "1m"
+key_by = "ip"                    # ip | user | ip+user
+trust_proxy = false
+
+[tracing]
+enabled = false
+endpoint = "localhost:4317"
+service_name = ""                # empty = app.name
+sample_ratio = 0.1

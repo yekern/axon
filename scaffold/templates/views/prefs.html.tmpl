@@ -1,0 +1,19 @@
+{{"{{"}}define "content"{{"}}"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{"{{"}}t "prefs.title"{{"}}"}}</title>
+</head>
+<body>
+  <h1>{{"{{"}}t "prefs.title"{{"}}"}}</h1>
+  <p>{{"{{"}}t "prefs.current"{{"}}"}}: {{"{{"}}.Theme{{"}}"}}</p>
+  <form method="post" action="/prefs">
+    <input type="hidden" name="_csrf" value="{{"{{"}}csrf{{"}}"}}">
+    <label><input type="radio" name="theme" value="light" {{"{{"}}if eq .Theme "light"{{"}}"}}checked{{"{{"}}end{{"}}"}}> Light</label>
+    <label><input type="radio" name="theme" value="dark" {{"{{"}}if eq .Theme "dark"{{"}}"}}checked{{"{{"}}end{{"}}"}}> Dark</label>
+    <button type="submit">{{"{{"}}t "prefs.save"{{"}}"}}</button>
+  </form>
+  <p><a href="/">{{"{{"}}t "prefs.back"{{"}}"}}</a></p>
+</body>
+</html>{{"{{"}}end{{"}}"}}

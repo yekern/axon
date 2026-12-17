@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"{{.Module}}/internal/requests"
 	"{{.Module}}/internal/services"
 
 	"github.com/yekern/axon/router"
@@ -17,19 +18,15 @@ func NewPingHandler(greeter *services.Greeter) *PingHandler {
 	return &PingHandler{greeter: greeter}
 }
 
-// Ping returns a greeting (GET /api/ping?name=you).
+// Ping returns a greeting from the injected service (GET /api/ping?name=axon).
 func (h *PingHandler) Ping(c *router.Context) {
 	c.Success(map[string]any{"message": h.greeter.Greet(c.Query("name"))})
 }
 
-type echoRequest struct {
-	Message string `json:"message" form:"message" validate:"required,min=1,max=200"`
-}
-
-// Echo validates and echoes JSON/form input (POST /api/echo).
+// Echo validates a JSON body using a request DTO (POST /api/echo).
 func (h *PingHandler) Echo(c *router.Context) {
-	var in echoRequest
-	if !c.BindAndValidate(&in) {
+	var in requests.EchoRequest
+	if !in.Bind(c) {
 		return
 	}
 	c.Success(map[string]any{"echo": in.Message})

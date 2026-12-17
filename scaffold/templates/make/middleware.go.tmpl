@@ -1,11 +1,12 @@
-package middleware
+package {{.Package}}
 
 import (
 	"github.com/yekern/axon/router"
 )
 
-// {{.TypeName}} 是业务中间件。
-func {{.TypeName}}() router.MiddlewareFunc {
+// {{.TypeName}}Middleware is a business middleware. Add it to the slice
+// returned by app/middleware.go (e.g. `{{.TypeName}}Middleware()`).
+func {{.TypeName}}Middleware() router.MiddlewareFunc {
 	return func(c *router.Context) {
 		c.Next()
 	}

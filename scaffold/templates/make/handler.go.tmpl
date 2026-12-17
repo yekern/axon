@@ -4,17 +4,20 @@ import (
 	"github.com/yekern/axon/router"
 )
 
-// {{.TypeName}}Handler 处理 {{.TypeName}} 相关请求。
+// {{.TypeName}}Handler handles {{.TypeName}} requests. Inject services through
+// the constructor (see internal/handlers/ping.go for a starter example).
 type {{.TypeName}}Handler struct {
-	// TODO: 注入 service
+	// TODO: add service fields, e.g. users *services.UserService
 }
 
-// New{{.TypeName}}Handler 构造 {{.TypeName}}Handler。
+// New{{.TypeName}}Handler constructs {{.TypeName}}Handler.
 func New{{.TypeName}}Handler() *{{.TypeName}}Handler {
 	return &{{.TypeName}}Handler{}
 }
 
-// Index 示例处理器。
+// Index is a starter handler. For a validated request body use:
+//   var in requests.{{.TypeName}}Request
+//   if !in.Bind(c) { return }
 func (h *{{.TypeName}}Handler) Index(c *router.Context) {
 	c.Success(nil)
 }

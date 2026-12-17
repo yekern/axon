@@ -1,0 +1,167 @@
+# {{.AppName}}
+
+基于 [Axon](https://github.com/yekern/axon) 生成的业务项目。本文件说明如何启动项目、生成代码和各能力的最小用法。
+
+## 快速开始
+
+```bash
+go mod tidy
+go run . migrate        # 执行 migrations/ 下的版本化迁移（SQLite 默认 storage/app.db）
+go run . serve          # 启动 HTTP 服务（默认 :8080）
+```
+
+常用命令：
+
+| 命令 | 说明 |
+|---|---|
+| `go run . serve` | 启动 HTTP 服务、静态资源、cron 定时任务 |
+| `go run . migrate` / `migrate:status` / `migrate:rollback` / `migrate:fresh` | 数据库迁移（goose 单文件 Up/Down） |
+| `go run . routes:list` | 列出路由/权限/命名路由 |
+| `go run . worker` | 运行异步消费者（事件队列桥、异步通知、注册的 job） |
+| `go run . seed --only <name>` | 运行数据库填充器 |
+| `go run . hello [name]` | 示例业务命令（`CommandProvider` + 惰性 boot） |
+| `go run . key:generate` | 生成 `app.key` 与 `jwt.secret` |
+| `axon make <kind> <Name>` | 生成业务文件，见下方 make 表 |
+
+## 目录结构
+
+- `app/`: 组合与接线（`providers.go` 装配 Provider/Commands/Middleware，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
+- `internal/`: 业务代码（`handlers/`、`services/`、`requests/`、`models/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
+- `database/`: `factories/` 模型工厂、`seeders/` 数据填充（通过 `init` 注册）
+- `migrations/`: goose 迁移文件（`make migration` 生成）
+- `views/`、`locales/`、`public/`: 模板、语言包、静态资源
+- `config.toml`: 全量配置参考（默认值见 Axon 文档），`.env` 保存本机密钥
+
+## 已带示例
+
+- Web: `GET /` 渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + cookie + CSRF 表单（`views/prefs.html` 内的 `_csrf`）。
+- API: `GET /api/ping?name=axon` 演示 service 构造注入；`POST /api/echo` 演示 `requests.EchoRequest` + `c.BindAndValidate`（JSON 校验失败返回 422）。
+- Console: `app/console/hello.go` 演示 `CommandProvider`、惰性 `boot()` 与自动 teardown；`app/console/worker.go` 演示异步消费者。
+- Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
+- Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
+- 测试: `go test ./...`；HTTP/数据库测试可参考 Axon `testutil` 包。
+
+## make 命令
+
+在项目根目录执行（`axon` 为框架 CLI）：
+
+| 命令 | 生成位置 | 用途 |
+|---|---|---|
+| `axon make model User --fields "name:string email:string"` | `internal/models/user.go` | gorm 模型（支持内置类型与 `time.Time`） |
+| `axon make handler User` | `internal/handlers/user.go` | HTTP 处理器骨架 |
+| `axon make service User` | `internal/services/user.go` | 业务服务骨架 |
+| `axon make request CreateUser --fields "name:string"` | `internal/requests/create_user.go` | 带 `json/form/validate` tag 的请求 DTO + `BindAndValidate` |
+| `axon make event OrderPaid --fields "order_id:string amount:int"` | `internal/events/order_paid.go` | 事件结构 + `Name()` + 自动注册（队列桥可反序列化） |
+| `axon make listener OrderPaid` | `internal/listeners/order_paid.go` | `event.Handler` 骨架 + 自动注册到 `Dispatcher.On` |
+| `axon make job SendMail` | `internal/jobs/send_mail.go` | 队列 job 处理器 + 自动注册 topic（`worker` 消费） |
+| `axon make notification Welcome` | `internal/notifications/welcome.go` | `notification.Notification` 多通道通知骨架 |
+| `axon make policy Post` | `internal/policies/post.go` | `auth.Policy` 资源级授权骨架 + `RegisterPolicy` |
+| `axon make task Cleanup` | `internal/tasks/cleanup.go` | cron 定时任务骨架 + 自动注册（`serve` 启动调度） |
+| `axon make provider User` | `app/provider_user.go` | `axon.Provider` 骨架，追加到 `Providers` 切片 |
+| `axon make command Sync` | `app/console/sync.go` | `CommandProvider` 骨架，追加到 `Commands` 切片 |
+| `axon make middleware Auth` | `app/middleware_auth.go` | 中间件骨架，返回 `AuthMiddleware()`，加入 `Middleware()` 切片 |
+| `axon make migration create_users` | `migrations/<ts>_create_users.sql` | goose Up/Down 迁移 |
+| `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（init 自动注册） |
+| `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（init 自动注册） |
+
+注册约定：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 使用 `init` 注册，已在生成项目自动接线；`Providers`/`Commands`/`Middleware` 是显式切片，按模板注释追加即可。
+
+## 能力用法速查
+
+### 数据库（gorm + Repository）
+
+```go
+repo := database.NewRepository[models.User](app.DB())
+user := &models.User{Name: "alice"}
+_ = repo.Create(ctx, user)     // 雪花/自增主键与时间戳自动填充
+found, _ := repo.FirstByID(ctx, user.ID, &models.User{})
+```
+
+生产环境禁止 `AutoMigrate`，使用 `migrations/` + `go run . migrate`。模型字段可用 `database.Encrypted` 加密存储。
+
+### 事件（event）
+
+```go
+_ = app.EventDispatcher().Emit(ctx, &events.UserRegistered{UserID: "u1"}) // 同步
+app.EventDispatcher().EmitAsync(ctx, &events.UserRegistered{UserID: "u1"}) // 异步 worker pool
+_ = app.EventDispatcher().EmitQueue(ctx, &events.OrderPaid{OrderID: "o1"})  // 经 queue 跨进程（需 worker 消费）
+```
+
+### 队列 / Job
+
+`queue` 默认驱动为 `redis`（见 `config.toml` 的 `[queue]`）。生成 job 后：
+
+```go
+_ = app.Queue().Publish(ctx, "demo", &queue.Message{Body: []byte("hello")})
+```
+
+运行 `go run . worker` 消费注册的 job topic；失败重试超过 `retry_max` 进入 `<topic>.dlq`。
+
+### 通知（notification）
+
+```go
+n := notifications.NewWelcome()
+n.ChannelsList = []string{"mail"}
+n.MailMsg = &mail.Message{To: []string{"a@example.com"}, Subject: "Hi", Text: "hello"}
+_ = app.Notifier().Send(ctx, n)       // 同步；单通道失败不影响其它通道
+_ = app.Notifier().SendAsync(ctx, n)  // 走 queue，由 worker 消费
+```
+
+本地默认 `mail.driver = "log"` / `sms.driver = "log"`，生产需替换真实驱动。
+
+### 认证与授权
+
+```go
+access, refresh, err := app.JWT().Default().Sign(&support.Identity{UserID: "1", Roles: []string{"user"}})
+// 路由: r.GET("/api/me", handler).Auth() / .Auth().Perm("user:read")
+// 请求内: c.Identity()、c.Can("update", post)
+```
+
+### 定时任务（cron）
+
+`serve` 会启动调度器；`internal/tasks` 下注册的任务（如 `make task Cleanup`）自动生效：
+
+```go
+// 或手动: app.Cron().Add("@every 1m", "demo", func(ctx context.Context) error { return nil }, cron.WithTimeout(time.Minute))
+```
+
+### Session / Cookie / CSRF
+
+- Web 表单自动受 CSRF 保护；模板中放隐藏字段 `_csrf`（参见 `views/prefs.html`）。
+- `c.Session()` 读写服务端 session；`c.Cookies()` 读写业务 cookie（支持 `SetSigned` / `SetEncrypted`）。
+- Bearer JWT API 自动豁免 CSRF；无 cookie 鉴权的公开写接口可显式 `.NoCSRF()`。
+
+### 文件存储
+
+```go
+fs, _ := app.Filesystem().Disk("local")
+_ = fs.Put(ctx, "avatars/a.txt", strings.NewReader("hi"), 2)
+url := fs.URL(ctx, "avatars/a.txt")
+```
+
+### 邮件 / 短信
+
+```go
+_ = app.Mailer().Send(ctx, mail.Message{To: []string{"a@example.com"}, Subject: "Hi", Text: "Body"})
+_, _ = app.SMS().Send(ctx, sms.SendRequest{Phones: []string{"13800000000"}, TemplateID: "TP1", ParamsMap: map[string]string{"code": "1234"}})
+```
+
+### HTTP 客户端 / 缓存 / 锁 / 加密
+
+```go
+var out map[string]any
+_ = app.HTTPClient().Get(ctx, "https://example.com/api", &out)
+_ = app.Cache().Set(ctx, "key", "value", time.Minute)
+l := lock.New(app.Cache(), "job-lock", 10*time.Second)
+_ = l.Do(ctx, func() error { return nil })
+enc, _ := app.Cipher().Encrypt("secret")
+```
+
+### WebSocket / 验证码 / 国际化 / 追踪
+
+- WebSocket: `r.Upgrade("/ws", func(c *router.Context, conn *websocket.Connection) { ... })`；跨实例广播需 `[ws] bus_enabled=true` 与 Redis。
+- 验证码: `id, payload, err := app.Captcha().Generate(ctx)` / `app.Captcha().Verify(ctx, id, answer)`。
+- 国际化: 文案放 `locales/*.toml`；`c.T("welcome")` / `c.SetLang("en")`；错误可用 `http.Error` 的 `MsgID`。
+- 追踪/日志: `[tracing] enabled=true` 接入 OTLP；日志由 `app.Logger()` 与 `logger.WithContext(ctx)` 统一输出（含 request_id/trace_id）。
+
+更完整的契约与配置说明见框架仓库的 `docs/architecture/`。

@@ -1,5 +1,13 @@
 -- +goose Up
 -- {{.TypeName}} ({{.FileName}}) migration — up
+-- Example (uncomment and adjust):
+-- CREATE TABLE {{.FileName}}s (
+--   id INTEGER PRIMARY KEY,
+--   created_at DATETIME NOT NULL,
+--   updated_at DATETIME NOT NULL
+-- );
 
 -- +goose Down
 -- {{.TypeName}} ({{.FileName}}) migration — down
+-- Example:
+-- DROP TABLE {{.FileName}}s;

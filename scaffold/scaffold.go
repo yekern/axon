@@ -42,6 +42,7 @@ var emptyDirs = []string{
 	"internal/models",
 	"internal/services",
 	"internal/handlers",
+	"internal/notifications",
 	"database/factories",
 	"database/seeders",
 	"views",

@@ -10,4 +10,6 @@ import (
 func registerWeb(r *router.Router) {
 	home := handlers.NewHomeHandler()
 	r.GET("/", home.Index).Name("web.home")
+	r.GET("/prefs", home.Prefs).Name("web.prefs")
+	r.POST("/prefs", home.SavePrefs).Name("web.prefs.save")
 }
