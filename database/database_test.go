@@ -37,7 +37,7 @@ func TestDSNBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("postgres ssl: %v", err)
 	}
-	if pgSSL != "host=h port=5432 user= password= dbname=d sslmode=require" {
+	if pgSSL != "host=h port=5432 user='' password='' dbname=d sslmode=require" {
 		t.Fatalf("postgres ssl DSN = %q", pgSSL)
 	}
 

@@ -137,3 +137,35 @@ func TestUUIDModel(t *testing.T) {
 		t.Fatalf("explicit ID overwritten: %q", y.ID)
 	}
 }
+
+func TestSetNodeID(t *testing.T) {
+	if err := database.SetNodeID(-1); err == nil {
+		t.Fatal("negative node id should fail")
+	}
+	if err := database.SetNodeID(1024); err == nil {
+		t.Fatal("node id > 1023 should fail")
+	}
+	t.Cleanup(func() { _ = database.SetNodeID(1) })
+	if err := database.SetNodeID(7); err != nil {
+		t.Fatalf("SetNodeID(7): %v", err)
+	}
+	database.SetIDStrategy("snowflake")
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&user{}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := &user{Name: "a"}, &user{Name: "b"}
+	if err := db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(b).Error; err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == b.ID {
+		t.Fatalf("snowflake ids collided: %d", a.ID)
+	}
+	// Node 7 encodes into bits 12..21 of the snowflake id.
+	if got := (a.ID >> 12) & 0x3ff; got != 7 {
+		t.Fatalf("node bits = %d, want 7", got)
+	}
+}

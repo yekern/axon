@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,6 +81,43 @@ port = %d
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz = %d", resp.StatusCode)
+	}
+}
+
+func TestStaticHandler(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "robots.txt"), []byte("robots"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "index.html"), []byte("index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("next"))
+	})
+	h := staticHandler(next, dir)
+	do := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		return w
+	}
+	if w := do(http.MethodGet, "/robots.txt"); w.Code != 200 || w.Body.String() != "robots" {
+		t.Fatalf("GET /robots.txt = %d %q", w.Code, w.Body.String())
+	}
+	if w := do(http.MethodPost, "/robots.txt"); w.Code != 200 || w.Body.String() != "next" {
+		t.Fatalf("POST /robots.txt = %d %q, want next handler", w.Code, w.Body.String())
+	}
+	if w := do(http.MethodGet, "/sub/"); w.Code != 200 || w.Body.String() != "index" {
+		t.Fatalf("GET /sub/ = %d %q", w.Code, w.Body.String())
+	}
+	if w := do(http.MethodGet, "/sub"); w.Code != 200 || w.Body.String() != "index" {
+		t.Fatalf("GET /sub = %d %q, want index", w.Code, w.Body.String())
+	}
+	if w := do(http.MethodGet, "/missing"); w.Code != 200 || w.Body.String() != "next" {
+		t.Fatalf("GET /missing = %d %q, want next", w.Code, w.Body.String())
 	}
 }
 

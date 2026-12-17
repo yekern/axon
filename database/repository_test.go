@@ -209,7 +209,25 @@ func TestSoftDelete(t *testing.T) {
 		t.Fatalf("restored = %+v", got)
 	}
 
-	// ForceDelete hard-deletes
+	// ForceDelete binds the id as a parameter: a non-numeric string must not be
+	// interpreted as a raw SQL condition (which would delete every row).
+	other := user{Name: "keep"}
+	if err := repo.Create(ctx, &other); err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	if err := repo.ForceDelete(ctx, "id=id"); err != nil {
+		t.Fatalf("ForceDelete injection probe: %v", err)
+	}
+	var kept []user
+	if err := repo.DB().Unscoped().Find(&kept).Error; err != nil {
+		t.Fatalf("list after injection probe: %v", err)
+	}
+	if len(kept) != 2 {
+		t.Fatalf("ForceDelete(non-numeric) deleted rows: %d remain, want 2", len(kept))
+	}
+	if err := repo.ForceDelete(ctx, other.ID); err != nil {
+		t.Fatalf("ForceDelete other: %v", err)
+	}
 	if err := repo.ForceDelete(ctx, u.ID); err != nil {
 		t.Fatalf("ForceDelete: %v", err)
 	}

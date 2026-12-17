@@ -343,3 +343,28 @@ func TestEnv(t *testing.T) {
 		t.Fatalf("Env default = %q, want def", got)
 	}
 }
+
+func TestExpandEnvPreservesLiteralDollar(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	content := `
+[app]
+key = "p@ss$word"
+[database.connections.main]
+driver = "mysql"
+password = "pa$$word"
+`
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Key != "p@ss$word" {
+		t.Fatalf("app.key = %q, want literal $ preserved", cfg.App.Key)
+	}
+	if got := cfg.Database.Connections["main"].Password; got != "pa$$word" {
+		t.Fatalf("password = %q, want literal $$ preserved", got)
+	}
+}
