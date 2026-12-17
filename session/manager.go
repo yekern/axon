@@ -30,6 +30,9 @@ const (
 	sessionLockWait        = sessionLockTTL / 2
 	sessionLockOpTimeout   = 2 * time.Second
 	sessionLockRetryPeriod = 5 * time.Millisecond
+	// sessionCacheOpTimeout bounds a single cache load/store/delete operation.
+	// Caller contexts with earlier deadlines remain authoritative.
+	sessionCacheOpTimeout = 5 * time.Second
 )
 
 var (
@@ -49,9 +52,10 @@ type Manager struct {
 	path       string
 	sameSite   nethttp.SameSite
 
-	lockTTL       time.Duration
-	lockWait      time.Duration
-	lockOpTimeout time.Duration
+	lockTTL        time.Duration
+	lockWait       time.Duration
+	lockOpTimeout  time.Duration
+	cacheOpTimeout time.Duration
 
 	mu    sync.Mutex
 	locks map[string]*sessionLock
@@ -60,8 +64,8 @@ type Manager struct {
 // sessionLock is a refcounted per-session mutex; the map entry is removed once
 // no goroutine holds or waits on it.
 type sessionLock struct {
-	mu   sync.Mutex
-	refs int
+	token chan struct{}
+	refs  int
 }
 
 // New builds a session manager. Zero-valued cookie fields fall back to
@@ -80,16 +84,17 @@ func New(store cache.CacheInterface, cfg config.SessionConfig) *Manager {
 		path = defaultCookiePath
 	}
 	return &Manager{
-		store:         store,
-		opts:          cfg,
-		ttl:           ttl,
-		cookieName:    cookieName,
-		path:          path,
-		sameSite:      parseSameSite(cfg.SameSite),
-		lockTTL:       sessionLockTTL,
-		lockWait:      sessionLockWait,
-		lockOpTimeout: sessionLockOpTimeout,
-		locks:         make(map[string]*sessionLock),
+		store:          store,
+		opts:           cfg,
+		ttl:            ttl,
+		cookieName:     cookieName,
+		path:           path,
+		sameSite:       parseSameSite(cfg.SameSite),
+		lockTTL:        sessionLockTTL,
+		lockWait:       sessionLockWait,
+		lockOpTimeout:  sessionLockOpTimeout,
+		cacheOpTimeout: sessionCacheOpTimeout,
+		locks:          make(map[string]*sessionLock),
 	}
 }
 
@@ -137,7 +142,7 @@ func (m *Manager) FromWithError(gc *gin.Context) (*Session, error) {
 		fresh  = true
 	)
 	if cookie, err := gc.Cookie(m.cookieName); err == nil && cookie != "" {
-		vals, ok, lerr := m.load(cookie)
+		vals, ok, lerr := m.loadContext(requestContext(gc), cookie)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -174,12 +179,13 @@ func (m *Manager) SyncCookie(gc *gin.Context, s *Session) error {
 	if m == nil || gc == nil || s == nil {
 		return nil
 	}
+	ctx := requestContext(gc)
 	destroyed, invalid, dirty, fresh, id := s.state()
 	if destroyed || invalid || id == "" || !dirty {
 		return nil
 	}
 	if !fresh {
-		_, ok, err := m.load(id)
+		_, ok, err := m.loadContext(ctx, id)
 		if err != nil {
 			m.removeCookieHeader(gc)
 			return err
@@ -189,7 +195,7 @@ func (m *Manager) SyncCookie(gc *gin.Context, s *Session) error {
 			return nil
 		}
 	}
-	if err := s.Save(); err != nil {
+	if err := s.saveContext(ctx); err != nil {
 		m.removeCookieHeader(gc)
 		return err
 	}
@@ -276,7 +282,11 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error {
 	if !dirty {
 		return nil
 	}
-	if err := s.Save(); err != nil {
+	ctx := requestContext(gc)
+	if gc == nil {
+		ctx = s.requestContext()
+	}
+	if err := s.saveContext(ctx); err != nil {
 		return err
 	}
 	if s.isDestroyed() {
@@ -297,11 +307,44 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error {
 	return nil
 }
 
+func requestContext(gc *gin.Context) context.Context {
+	if gc != nil && gc.Request != nil {
+		return gc.Request.Context()
+	}
+	return context.Background()
+}
+
+func (m *Manager) effectiveCacheOpTimeout() time.Duration {
+	if m != nil && m.cacheOpTimeout > 0 {
+		return m.cacheOpTimeout
+	}
+	return sessionCacheOpTimeout
+}
+
+func (m *Manager) cacheContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, m.effectiveCacheOpTimeout())
+}
+
 func (m *Manager) load(id string) (map[string]any, bool, error) {
+	return m.loadContext(context.Background(), id)
+}
+
+func (m *Manager) loadContext(parent context.Context, id string) (map[string]any, bool, error) {
 	if m == nil || m.store == nil || id == "" {
 		return nil, false, nil
 	}
-	res := cache.Fetch(context.Background(), m.store, sessionKeyPrefix+id)
+	ctx, cancel := m.cacheContext(parent)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, false, fmt.Errorf("session: load: %w", err)
+	}
+	res := cache.Fetch(ctx, m.store, sessionKeyPrefix+id)
+	if err := ctx.Err(); err != nil {
+		return nil, false, fmt.Errorf("session: load: %w", err)
+	}
 	switch res.Status {
 	case cache.ReadUnavailable:
 		return nil, false, fmt.Errorf("session: load: %w", res.Err)
@@ -319,6 +362,10 @@ func (m *Manager) load(id string) (map[string]any, bool, error) {
 }
 
 func (m *Manager) storeValues(id string, values map[string]any) error {
+	return m.storeValuesContext(context.Background(), id, values)
+}
+
+func (m *Manager) storeValuesContext(parent context.Context, id string, values map[string]any) error {
 	if m == nil || m.store == nil {
 		return errors.New("session: cache is required")
 	}
@@ -326,20 +373,40 @@ func (m *Manager) storeValues(id string, values map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if err := m.store.Set(context.Background(), sessionKeyPrefix+id, encoded, m.ttl); err != nil {
+	ctx, cancel := m.cacheContext(parent)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("session: store values: %w", err)
+	}
+	if err := m.store.Set(ctx, sessionKeyPrefix+id, encoded, m.ttl); err != nil {
+		return fmt.Errorf("session: store values: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("session: store values: %w", err)
 	}
 	return nil
 }
 
 func (m *Manager) delete(id string) error {
+	return m.deleteContext(context.Background(), id)
+}
+
+func (m *Manager) deleteContext(parent context.Context, id string) error {
 	if m == nil || m.store == nil {
 		return errors.New("session: cache is required")
 	}
 	if id == "" {
 		return nil
 	}
-	if err := m.store.Delete(context.Background(), sessionKeyPrefix+id); err != nil {
+	ctx, cancel := m.cacheContext(parent)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("session: delete: %w", err)
+	}
+	if err := m.store.Delete(ctx, sessionKeyPrefix+id); err != nil {
+		return fmt.Errorf("session: delete: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("session: delete: %w", err)
 	}
 	return nil
@@ -351,8 +418,18 @@ func (m *Manager) delete(id string) error {
 // The returned unlock function reports renewal loss and release failures so
 // callers never silently continue after losing the cross-instance lock.
 func (m *Manager) lockSession(id string) (func() error, error) {
-	unlockLocal := m.lockFor(id)
-	unlockDist, err := m.lockDistributed(id)
+	return m.lockSessionContext(context.Background(), id)
+}
+
+func (m *Manager) lockSessionContext(parent context.Context, id string) (func() error, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	unlockLocal, err := m.lockForContext(parent, id)
+	if err != nil {
+		return nil, err
+	}
+	unlockDist, err := m.lockDistributedContext(parent, id)
 	if err != nil {
 		unlockLocal()
 		return nil, err
@@ -403,9 +480,16 @@ func (m *Manager) lockRenewInterval() time.Duration {
 // capability fall back to the local per-session mutex only. Acquisition,
 // heartbeat renewals and release all use bounded contexts.
 func (m *Manager) lockDistributed(id string) (func() error, error) {
+	return m.lockDistributedContext(context.Background(), id)
+}
+
+func (m *Manager) lockDistributedContext(parent context.Context, id string) (func() error, error) {
 	noop := func() error { return nil }
 	if m == nil || m.store == nil || id == "" {
 		return noop, nil
+	}
+	if parent == nil {
+		parent = context.Background()
 	}
 	ls, ok := m.store.(cache.AtomicLockStore)
 	if !ok {
@@ -415,12 +499,18 @@ func (m *Manager) lockDistributed(id string) (func() error, error) {
 	ttl := m.effectiveLockTTL()
 	wait := m.effectiveLockWait()
 	l := lease.New(ls, key, ttl, lease.WithOpTimeout(m.effectiveLockOpTimeout()))
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(parent, wait)
 	defer cancel()
 	for {
 		acquired, err := l.Acquire(ctx)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				if parent.Err() != nil {
+					return nil, parent.Err()
+				}
 				return nil, errSessionLockTimeout
 			}
 			return nil, fmt.Errorf("session: lock: %w", err)
@@ -429,17 +519,23 @@ func (m *Manager) lockDistributed(id string) (func() error, error) {
 			break
 		}
 		if ctx.Err() != nil {
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
 			return nil, errSessionLockTimeout
 		}
 		timer := time.NewTimer(sessionLockRetryPeriod)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
 			return nil, errSessionLockTimeout
 		case <-timer.C:
 		}
 	}
-	hb := l.StartHeartbeat(context.Background(), lease.HeartbeatHooks{})
+	hb := l.StartHeartbeat(parent, lease.HeartbeatHooks{})
 	var once sync.Once
 	return func() error {
 		var result error
@@ -452,7 +548,7 @@ func (m *Manager) lockDistributed(id string) (func() error, error) {
 				result = fmt.Errorf("%w: %v", errSessionLockLost, lostErr)
 				return
 			}
-			relCtx, relCancel := context.WithTimeout(context.Background(), m.effectiveLockOpTimeout())
+			relCtx, relCancel := context.WithTimeout(parent, m.effectiveLockOpTimeout())
 			ok, err := l.Release(relCtx)
 			relCancel()
 			if err != nil {
@@ -469,28 +565,52 @@ func (m *Manager) lockDistributed(id string) (func() error, error) {
 
 // lockFor acquires the per-session local mutex and returns its unlock function.
 func (m *Manager) lockFor(id string) func() {
+	unlock, _ := m.lockForContext(context.Background(), id)
+	return unlock
+}
+
+func (m *Manager) lockForContext(parent context.Context, id string) (func(), error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	if m.locks == nil {
 		m.locks = make(map[string]*sessionLock)
 	}
 	l := m.locks[id]
 	if l == nil {
-		l = &sessionLock{}
+		l = &sessionLock{token: make(chan struct{}, 1)}
+		l.token <- struct{}{}
 		m.locks[id] = l
 	}
 	l.refs++
 	m.mu.Unlock()
 
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		m.mu.Lock()
-		l.refs--
-		if l.refs == 0 {
-			delete(m.locks, id)
-		}
-		m.mu.Unlock()
+	select {
+	case <-l.token:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				l.token <- struct{}{}
+				m.releaseLock(id, l)
+			})
+		}, nil
+	case <-parent.Done():
+		m.releaseLock(id, l)
+		return nil, parent.Err()
 	}
+}
+
+func (m *Manager) releaseLock(id string, l *sessionLock) {
+	m.mu.Lock()
+	l.refs--
+	if l.refs == 0 {
+		delete(m.locks, id)
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) writeCookie(gc *gin.Context, id string) {

@@ -74,6 +74,15 @@ func (c *failingSessionCache) HasWithError(ctx context.Context, key string) (boo
 	return cache.HasChecked(ctx, c.CacheInterface, key)
 }
 
+type blockingSessionWriteCache struct {
+	cache.CacheInterface
+}
+
+func (c *blockingSessionWriteCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 func newSessionManager(t *testing.T) *session.Manager {
 	t.Helper()
 	c, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
@@ -259,6 +268,48 @@ func TestSessionMiddlewareDoesNotSetCookieBeforePersistSuccess(t *testing.T) {
 	}
 	if got := rec2.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
 		t.Fatalf("successful persistence did not set cookie: %q", got)
+	}
+}
+
+func TestSessionMiddlewareRequestCancellationFailsClosed(t *testing.T) {
+	base, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	mgr := session.New(&blockingSessionWriteCache{CacheInterface: base}, config.SessionConfig{
+		CookieName: "axon_session",
+		TTL:        60,
+		HttpOnly:   true,
+		SameSite:   "lax",
+		Path:       "/",
+	})
+	r := router.NewRouter("")
+	r.Use(middleware.Session(mgr))
+	ctx, cancel := context.WithCancel(context.Background())
+	r.POST("/cancel", func(c *router.Context) {
+		s := c.Session()
+		if s == nil {
+			c.String(http.StatusInternalServerError, "no session")
+			return
+		}
+		s.Set("k", "v")
+		cancel()
+		c.String(http.StatusOK, "ok")
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/cancel", nil).WithContext(ctx)
+	start := time.Now()
+	r.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+	for _, h := range rec.Header().Values("Set-Cookie") {
+		if strings.HasPrefix(h, "axon_session=") {
+			t.Fatalf("canceled session emitted cookie: %q", h)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("canceled session request took %v", elapsed)
 	}
 }
 

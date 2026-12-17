@@ -77,6 +77,8 @@ type hookedSessionCache struct {
 	cache.CacheInterface
 	setDelay   time.Duration
 	setErr     error
+	setHook    func(context.Context, string, any, time.Duration) error
+	deleteHook func(context.Context, string) error
 	getHook    func(context.Context, string) (any, bool, error)
 	lockSetNX  func(context.Context, string, string, time.Duration) (bool, error)
 	lockRenew  func(context.Context, string, string, time.Duration) (bool, error)
@@ -84,6 +86,9 @@ type hookedSessionCache struct {
 }
 
 func (c *hookedSessionCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if c.setHook != nil {
+		return c.setHook(ctx, key, value, ttl)
+	}
 	if c.setErr != nil {
 		return c.setErr
 	}
@@ -91,6 +96,13 @@ func (c *hookedSessionCache) Set(ctx context.Context, key string, value any, ttl
 		time.Sleep(c.setDelay)
 	}
 	return c.CacheInterface.Set(ctx, key, value, ttl)
+}
+
+func (c *hookedSessionCache) Delete(ctx context.Context, key string) error {
+	if c.deleteHook != nil {
+		return c.deleteHook(ctx, key)
+	}
+	return c.CacheInterface.Delete(ctx, key)
 }
 
 func (c *hookedSessionCache) GetWithError(ctx context.Context, key string) (any, bool, error) {
@@ -960,6 +972,191 @@ func TestSyncCookieReadErrorKeepsPendingAndEmitsNoCookie(t *testing.T) {
 	}
 	if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, "axon_session=") {
 		t.Fatalf("SyncCookie retry cookie = %q", got)
+	}
+}
+
+func TestSessionCacheOperationsHonorContext(t *testing.T) {
+	cfg := testConfig(60)
+	base := memoryCache(t)
+	seedMgr := New(base, cfg)
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := seedMgr.From(gc0)
+	s0.Set("user", "alice")
+	if err := seedMgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+
+	t.Run("read_cancel", func(t *testing.T) {
+		store := &hookedSessionCache{
+			CacheInterface: base,
+			getHook: func(ctx context.Context, _ string) (any, bool, error) {
+				<-ctx.Done()
+				return nil, false, ctx.Err()
+			},
+		}
+		mgr := New(store, cfg)
+		mgr.cacheOpTimeout = time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		gc, _ := gin.CreateTestContext(rec)
+		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		req.AddCookie(ck)
+		gc.Request = req
+		start := time.Now()
+		s, err := mgr.FromWithError(gc)
+		if s != nil || err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("FromWithError = %v, %v; want nil + deadline error", s, err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("request cancellation did not stop read wait: %v", elapsed)
+		}
+		if got := rec.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("canceled read emitted cookie: %q", got)
+		}
+	})
+
+	t.Run("store_cancel", func(t *testing.T) {
+		store := &hookedSessionCache{
+			CacheInterface: base,
+			setHook: func(ctx context.Context, _ string, _ any, _ time.Duration) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}
+		mgr := New(store, cfg)
+		mgr.cacheOpTimeout = time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		gc, _ := gin.CreateTestContext(rec)
+		gc.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		s := mgr.From(gc)
+		s.Set("k", "v")
+		start := time.Now()
+		err := mgr.Save(gc, s)
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Save error = %v, want deadline exceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("request cancellation did not stop store wait: %v", elapsed)
+		}
+		_, _, dirty, _, _ := s.state()
+		if !dirty {
+			t.Fatal("failed save dropped pending session state")
+		}
+		if got := rec.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("failed store emitted cookie: %q", got)
+		}
+	})
+
+	t.Run("internal_store_timeout", func(t *testing.T) {
+		store := &hookedSessionCache{
+			CacheInterface: base,
+			setHook: func(ctx context.Context, _ string, _ any, _ time.Duration) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}
+		mgr := New(store, cfg)
+		mgr.cacheOpTimeout = 30 * time.Millisecond
+		rec := httptest.NewRecorder()
+		gc := newGin(rec)
+		s := mgr.From(gc)
+		s.Set("k", "v")
+		start := time.Now()
+		err := mgr.Save(gc, s)
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Save error = %v, want deadline exceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("internal cache timeout not bounded: %v", elapsed)
+		}
+	})
+
+	t.Run("delete_cancel", func(t *testing.T) {
+		store := &hookedSessionCache{
+			CacheInterface: base,
+			deleteHook: func(ctx context.Context, _ string) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}
+		mgr := New(store, cfg)
+		mgr.cacheOpTimeout = time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		gc, _ := gin.CreateTestContext(rec)
+		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		req.AddCookie(ck)
+		gc.Request = req
+		s, err := mgr.FromWithError(gc)
+		if err != nil {
+			t.Fatalf("load for delete test: %v", err)
+		}
+		start := time.Now()
+		if err := s.Destroy(); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Destroy error = %v, want deadline exceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("request cancellation did not stop delete wait: %v", elapsed)
+		}
+		if got := rec.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("failed delete emitted cookie: %q", got)
+		}
+	})
+}
+
+func TestSessionLockAcquireHonorsRequestCancellation(t *testing.T) {
+	base := memoryCache(t)
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		lockSetNX: func(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockWait = 5 * time.Second
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(rec)
+	gc.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	start := time.Now()
+	err := mgr.Save(gc, s)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Save error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("lock wait ignored request cancellation: %v", elapsed)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("failed lock emitted cookie: %q", got)
+	}
+}
+
+func TestSessionLocalLockHonorsContext(t *testing.T) {
+	mgr := New(memoryCache(t), testConfig(60))
+	unlock, err := mgr.lockForContext(context.Background(), "same-id")
+	if err != nil {
+		t.Fatalf("initial local lock: %v", err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := mgr.lockForContext(ctx, "same-id"); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lockForContext error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("local lock wait ignored context: %v", elapsed)
 	}
 }
 

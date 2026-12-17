@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T125 已完成,T126-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T126 已完成,T127-T138 待实施。
 
 ### 任务分类总览
 
@@ -1476,7 +1476,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`session/manager.go`、`session/session.go`、`session/session_test.go`、`middleware/session.go`、`middleware/session_test.go`、`docs/architecture/session.md`
 - **依赖**：T25、T69、T70、T79
 - **验收线**：`go test ./session ./middleware ./bootstrap -count=1` 与 `-race` 全绿；慢 cache 下请求取消/超时在界限内返回；存储失败仍返回 503 且无 Set-Cookie；并发合并/Regenerate/锁失权测试不回归。
-- **回归测试**：现有 Session 全部测试、请求 ctx 取消/慢 store、cache unavailable 路径、分布式锁超时、cookie 失败抑制、并发共享 Redis。**状态**:未开始
+- **回归测试**：现有 Session 全部测试、请求 ctx 取消/慢 store、cache unavailable 路径、分布式锁超时、cookie 失败抑制、并发共享 Redis。**状态**:已实现
 
 ### T127 `queue` Consumer 关闭生命周期（必须修复 · P1）
 - **来源**：第二轮审查 C-08；第一轮 P1-05。

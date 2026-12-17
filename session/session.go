@@ -4,6 +4,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,7 +113,18 @@ func (s *Session) Delete(key string) {
 // and refreshes its TTL. Concurrent saves of the same session are serialized
 // and merged field-by-field, so disjoint writes do not overwrite each other.
 // A lock loss or unlock failure is returned to the caller.
-func (s *Session) Save() (err error) {
+func (s *Session) Save() error {
+	return s.saveContext(s.requestContext())
+}
+
+func (s *Session) requestContext() context.Context {
+	if s != nil && s.gc != nil && s.gc.Request != nil {
+		return s.gc.Request.Context()
+	}
+	return context.Background()
+}
+
+func (s *Session) saveContext(ctx context.Context) (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -130,7 +142,7 @@ func (s *Session) Save() (err error) {
 	if s.id == "" {
 		return errors.New("session: empty id")
 	}
-	unlock, err := s.manager.lockSession(s.id)
+	unlock, err := s.manager.lockSessionContext(ctx, s.id)
 	if err != nil {
 		return err
 	}
@@ -144,7 +156,7 @@ func (s *Session) Save() (err error) {
 		}
 	}()
 
-	latest, ok, lerr := s.manager.load(s.id)
+	latest, ok, lerr := s.manager.loadContext(ctx, s.id)
 	if lerr != nil {
 		// Backend read failure: keep pending changes and keep the session
 		// valid so a transient outage cannot discard writes or rotate state.
@@ -166,7 +178,7 @@ func (s *Session) Save() (err error) {
 		base = make(map[string]any)
 	}
 	merged := applyDelta(base, s.pendingDel, s.pendingSet)
-	if err := s.manager.storeValues(s.id, merged); err != nil {
+	if err := s.manager.storeValuesContext(ctx, s.id, merged); err != nil {
 		return err
 	}
 	s.values = merged
@@ -180,7 +192,11 @@ func (s *Session) Save() (err error) {
 // Destroy deletes the stored session, marks it unusable, and clears the
 // session cookie on the request that loaded it. A lock loss or unlock failure
 // is returned to the caller.
-func (s *Session) Destroy() (err error) {
+func (s *Session) Destroy() error {
+	return s.destroyContext(s.requestContext())
+}
+
+func (s *Session) destroyContext(ctx context.Context) (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -191,7 +207,7 @@ func (s *Session) Destroy() (err error) {
 	}
 	if s.id != "" {
 		var unlock func() error
-		unlock, err = s.manager.lockSession(s.id)
+		unlock, err = s.manager.lockSessionContext(ctx, s.id)
 		if err != nil {
 			return err
 		}
@@ -204,7 +220,7 @@ func (s *Session) Destroy() (err error) {
 				}
 			}
 		}()
-		if err = s.manager.delete(s.id); err != nil {
+		if err = s.manager.deleteContext(ctx, s.id); err != nil {
 			return err
 		}
 	}
@@ -224,7 +240,11 @@ func (s *Session) Destroy() (err error) {
 // is removed, the data is written under the new ID, and the cookie is updated
 // when the session is bound to a request. A lock loss or unlock failure is
 // returned to the caller.
-func (s *Session) Regenerate() (err error) {
+func (s *Session) Regenerate() error {
+	return s.regenerateContext(s.requestContext())
+}
+
+func (s *Session) regenerateContext(ctx context.Context) (err error) {
 	if s.manager == nil {
 		return errors.New("session: missing manager")
 	}
@@ -246,7 +266,7 @@ func (s *Session) Regenerate() (err error) {
 	oldID := s.id
 	if oldID != "" {
 		var unlock func() error
-		unlock, err = s.manager.lockSession(oldID)
+		unlock, err = s.manager.lockSessionContext(ctx, oldID)
 		if err != nil {
 			return err
 		}
@@ -260,7 +280,7 @@ func (s *Session) Regenerate() (err error) {
 			}
 		}()
 	}
-	latest, ok, lerr := s.manager.load(oldID)
+	latest, ok, lerr := s.manager.loadContext(ctx, oldID)
 	if lerr != nil {
 		// Backend read failure: do not mark the session invalid or drop its
 		// pending delta; the caller can retry once storage recovers.
@@ -284,13 +304,14 @@ func (s *Session) Regenerate() (err error) {
 		base = cloneValues(s.values)
 	}
 	merged := applyDelta(base, s.pendingDel, s.pendingSet)
-	if err := s.manager.storeValues(newID, merged); err != nil {
+	if err := s.manager.storeValuesContext(ctx, newID, merged); err != nil {
 		return err
 	}
 	if oldID != "" {
-		if err := s.manager.delete(oldID); err != nil {
+		if err := s.manager.deleteContext(ctx, oldID); err != nil {
 			// Roll back the new entry so the old session stays usable.
-			_ = s.manager.delete(newID)
+			cleanupCtx := context.WithoutCancel(ctx)
+			_ = s.manager.deleteContext(cleanupCtx, newID)
 			return err
 		}
 	}

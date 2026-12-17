@@ -37,7 +37,8 @@ func (m *Manager) Save(gc *gin.Context, s *Session) error
 ```
 
 - **Context 接入**：`c.Session() *Session` 是 `router/context_session.go`（T25）方法，读 KV 的 `session.Manager` 再 `From(c.Context)`；会话中间件 `middleware.Session(mgr)` 只在请求内懒加载内存 session：无 cookie 时 `From` 返回临时 Session 对象但不写 cookie/缓存，只有 `Set/Delete/Touch`（或 CSRF token 生成）标记 dirty 后才持久化并在成功后写 `Set-Cookie`。未修改的 API/404 请求不产生 `Set-Cookie`、不写 session 存储。
-- **存储不可用 fail-closed**：session 读取改用 cache 错误感知路径（`cache.GetChecked`）。`Manager.FromWithError`/`From`、`Session.Save`/`Regenerate` 与 `Manager.SyncCookie` 能区分真 miss 与后端错误：已有 session cookie 遇到存储故障时不伪造新匿名 session、不丢弃 pending delta、不误标 invalid；中间件在初始读取失败时直接返回 503 且不进入业务 handler、不写 session cookie。响应写出前的 hook 先持久化成功才写 `Set-Cookie`；持久化/锁/校验失败时以 503 替换 handler 响应且不发送未持久化 cookie（`Manager.Save`/`SyncCookie` 返回错误，不再静默）。`Session.Save` 的后端读错误会保留 dirty/pending 状态供重试。
+- **存储不可用 fail-closed**：session 读取使用 cache 错误感知路径（`cache.Fetch`/ErrorAware 契约）。`Manager.FromWithError`/`From`、`Session.Save`/`Regenerate` 与 `Manager.SyncCookie` 能区分真 miss 与后端错误：已有 session cookie 遇到存储故障时不伪造新匿名 session、不丢弃 pending delta、不误标 invalid；中间件在初始读取失败时直接返回 503 且不进入业务 handler、不写 session cookie。响应写出前的 hook 先持久化成功才写 `Set-Cookie`；持久化/锁/校验失败时以 503 替换 handler 响应且不发送未持久化 cookie（`Manager.Save`/`SyncCookie` 返回错误，不再静默）。`Session.Save` 的后端读错误会保留 dirty/pending 状态供重试。
+- **Context 与超时传播（T126）**：`load`/`storeValues`/`delete` 与本地/分布式锁 acquire/release 均从请求 `c.Request.Context()`（或调用方 context）派生有界 context；单个缓存操作默认 5s、锁操作沿用 `sessionLockOpTimeout`，调用方更短 deadline 优先。请求取消时停止等待并返回错误，失败仍保留 pending delta、不提前写 cookie，中间件保持 503 fail-closed。
 - **后端跟随框架 cache**：`[cache] driver=redis` 则 session 存 redis（多实例共享），`memory` 则单机，无独立驱动配置。
 - **防固定攻击**：登录/提权成功后调用 `Session.Regenerate()` 换新 ID（数据保留）；`SameSite=None` 必须配 `Secure=true`（启动期校验）。
 - **安全**：`HttpOnly` 默认开、`SameSite=lax`；`app.env=production` 启动校验强制 `session.secure=true` 与 `cookie.secure=true`（HTTPS），否则拒绝启动；ID 用 `crypto/rand`，序列化用框架 JSON 编码。
