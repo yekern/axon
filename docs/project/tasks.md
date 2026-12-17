@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T111 已完成,T112-T122 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T112 已完成,T113-T122 待实施。
 
 ### 任务分类总览
 
@@ -1333,7 +1333,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **候选文件**：`scaffold/{scaffold.go,*_test.go}`、`scaffold/{plan.go,render.go,metadata.go}`、`docs/architecture/scaffold.md`
 - **依赖**：T108
 - **验收线**：`go test ./scaffold -count=1` 与 `-race` 全绿；默认/最小模板生成、构建、CLI `axon new --minimal`、拒绝覆盖/回滚行为不回归；`generateWithTemplate` 达到规模门禁。
-- **回归测试**：默认/最小模板文件与 metadata、非空目录拒绝、生成失败清理、`make` 生成回归、生成项目 build/test；**状态**:未开始
+- **回归测试**：默认/最小模板文件与 metadata、非空目录拒绝、生成失败清理、`make` 生成回归、生成项目 build/test；**状态**:已实现
 
 ### T113 `bootstrap/internal/reencrypt` engine/rollback 阶段化（P3）
 - **来源**：`runReencrypt` 约 201 行仍混合扫描、pending 计算、事务 journal 写、DB 更新与汇总；`runReencryptRollback` 虽已抽出 reader 但仍较长。

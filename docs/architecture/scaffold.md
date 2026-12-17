@@ -1,7 +1,7 @@
 # 脚手架生成器（`axon new` + `axon make`）
 
 > 状态：已确认｜日期：2026-12-17
-> 关联代码：`scaffold/`、`cmd/new.go`、`cmd/make.go`
+> 关联代码：`scaffold/{scaffold.go,plan.go,render.go,metadata.go,make.go,names.go}`、`cmd/new.go`、`cmd/make.go`
 > 契约：[framework-overview.md](framework-overview.md)
 > 取代：无｜被取代：无
 
@@ -15,7 +15,7 @@
 
 **框架版本解析**：`FrameworkVersion` 为可构建期注入变量（`-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z`）；发布构建从 build info 读取真实版本，不写 replace。本地源码/带 VCS 伪版本的开发构建自动在生成项目 `go.mod` 写入 `replace github.com/yekern/axon => <框架源码目录>` 与 `v0.0.0` 占位依赖，保证 `go mod tidy && go build ./...` 开箱可编译；本地多机迁移时需移除 replace 或使用发布版本。
 
-**生成事务与升级元数据**：`Generate` 先校验目标目录不存在或为空（非空直接拒绝，保留用户文件），再解析框架版本与随机密钥；实际写入在目标父目录的 `.axon-scaffold-*` 临时目录中进行。全部模板渲染/gofmt、空目录创建和 `.axon.json` 写入成功后，若目标是已存在的空目录则先删除空目录，再用 `os.Rename` 原子落位到目标；任意模板 parse/render、gofmt、文件写入或元数据写入失败都会删除临时目录，目标保持不存在或原有空目录，且不留下临时残留。生成目录权限 `0755`，普通文件 `0644`，`.env` 保持 `0600`。项目根写入 `scaffold.MetadataFile`（`.axon.json`，`schema_version=1`、`framework_version`、`template`、`template_version`、`module`、`app_name`），可通过 `scaffold.ReadMetadata(dir)` 读取；该元数据仅作为未来 `axon upgrade` 的版本基础，本版本**不新增升级命令**，`TemplateName="default"`、`TemplateVersion="1"` 由 scaffold 常量维护。
+**生成事务与升级元数据**：T112 将实现拆为 `scaffold/plan.go`（模板选择、`templatePlan`、框架版本解析、随机密钥/模板数据、目标目录校验）、`scaffold/render.go`（模板树遍历/输出重命名、内存渲染+gofmt、原子文件写入）、`scaffold/metadata.go`（`ProjectMetadata`/`ReadMetadata`/`.axon.json` 写入）与 `scaffold/scaffold.go`（`generateWithTemplate` 事务编排/临时目录/原子 commit/失败清理）。`Generate` 先校验目标目录不存在或为空（非空直接拒绝，保留用户文件），再解析框架版本与随机密钥；实际写入在目标父目录的 `.axon-scaffold-*` 临时目录中进行。全部模板渲染/gofmt、空目录创建和 `.axon.json` 写入成功后，若目标是已存在的空目录则先删除空目录，再用 `os.Rename` 原子落位到目标；任意模板 parse/render、gofmt、文件写入或元数据写入失败都会删除临时目录，目标保持不存在或原有空目录，且不留下临时残留。生成目录权限 `0755`，普通文件 `0644`，`.env` 保持 `0600`。项目根写入 `scaffold.MetadataFile`（`.axon.json`，`schema_version=1`、`framework_version`、`template`、`template_version`、`module`、`app_name`），可通过 `scaffold.ReadMetadata(dir)` 读取；该元数据仅作为未来 `axon upgrade` 的版本基础，本版本**不新增升级命令**，`TemplateName="default"`、`TemplateVersion="1"` 由 scaffold 常量维护。
 
 生成的业务项目结构（约定，随模板版本演进）：
 
@@ -149,6 +149,7 @@
 - T42 能力使用手册与模板示例：新增按能力拆分的 `docs/manual/*.md` 与索引;生成项目增加 `examples/` 能力示例包与 `internal/notifications/welcome.go`,README 增加示例文件对照表
 - T43 模板缺口补齐：auth(`/api/me` + `token:issue`)、数据库 starter 链路(Post/仓储/迁移/工厂/填充/provider)、受保护 `/ws`、database/mail_sms/i18n 示例;`make repository`/`make test`
 - T67 生成事务与升级元数据：临时目录渲染 + 原子落位 + 失败清理;`.axon.json` 记录框架/模板版本与 `ReadMetadata`
+- T112 生成流程阶段化：`plan.go`（模板计划/框架版本/密钥数据）、`render.go`（模板树渲染/重命名/gofmt/atomicWrite）、`metadata.go`（升级元数据）、`scaffold.go`（事务编排/commit/回滚）；`Generate`/`GenerateMinimal` 与生成物/metadata 语义保持不变。
 
 ## 5. 验收（路由包 + starter 示例 + make + worker）
 
