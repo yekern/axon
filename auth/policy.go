@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"sync"
@@ -45,20 +46,30 @@ func RegisterPolicy(resource string, p Policy) {
 //
 // If a Policy is registered for the resource's type, it makes the decision
 // (resource-level authorization); otherwise authorization falls back to RBAC
-// permission codes via authorizer.Check(id, []string{action}). A nil identity
-// always returns false; a nil authorizer with no matching policy returns false.
+// permission codes via CheckContext (or legacy Check for custom authorizers).
+// A nil identity always returns false; a nil authorizer with no matching policy
+// returns false. Errors are collapsed to false for this legacy bool API; use
+// CanContext to observe provider/cache unavailability.
 // The auth package does not import router.
 func Can(id *support.Identity, authorizer Authorizer, action string, resource any) bool {
+	ok, _ := CanContext(context.Background(), id, authorizer, action, resource)
+	return ok
+}
+
+// CanContext is the context-aware form of Can. Policy decisions have no
+// availability error; RBAC fallback propagates ErrAuthorizerUnavailable from
+// context-aware authorizers.
+func CanContext(ctx context.Context, id *support.Identity, authorizer Authorizer, action string, resource any) (bool, error) {
 	if id == nil {
-		return false
+		return false, nil
 	}
 	if p, ok := policyFor(resource); ok {
-		return p.Authorize(id, action, resource)
+		return p.Authorize(id, action, resource), nil
 	}
 	if isNilValue(authorizer) {
-		return false
+		return false, nil
 	}
-	return authorizer.Check(id, []string{action})
+	return CheckContext(ctx, authorizer, id, []string{action})
 }
 
 func policyFor(resource any) (Policy, bool) {

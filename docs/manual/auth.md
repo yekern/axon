@@ -113,7 +113,9 @@ func authProvider(app *axon.Application) error {
 }
 ```
 
-- 权限结果按 `(tenant, version, user, guard)` 缓存;`version` 变化或 `InvalidateUser(tenantID, userID)` 可失效缓存。
+- 权限结果按 `(tenant, version, user, guard)` 缓存;`InvalidateUser(tenantID, userID)` 按用户失效全部 guard 缓存;`BumpVersion()` 或 `InvalidateAll()` 提供全量失效(`InvalidateAll` 递增 version 并删除权限前缀,缓存删除错误会返回)。`Version()` 可读取当前版本。
+- 权限检查默认单次 provider 调用超时 2s,可用 `authz.SetProviderTimeout(d)`(非正值恢复默认)调整,并尊重请求 context 的取消/更短 deadline。`Check(id, perms)` 为兼容入口;需要错误语义时使用 `CheckContext(ctx, id, perms) (bool, error)`。
+- `.Perm(...)` 中间件区分:权限不足返回 **403**;provider 超时/取消/错误/panic 返回 **503**(`permission check unavailable`,不泄漏底层错误)且不进入 handler;旧自定义 `Authorizer`(仅实现 `Check`)仍可用。
 - 规则:all-of;单个权限码内 `a|b` 为 any-of;`*` 超级管理员短路。
 
 ## 5. 资源级 Policy
@@ -141,7 +143,7 @@ func init() {
 }
 ```
 
-Handler 内:`c.Can("update", post)`,或直接 `auth.Can(id, app.Authorizer(), "update", post)`。`internal/policies` 在生成项目 `app/providers.go` 已 blank import,新增 policy 文件无需改接线。
+Handler 内:`c.Can("update", post)`(provider 不可用时 fail-closed 返回 false),需要观察错误时用 `c.CanContext(ctx, "update", post) (bool, error)`;或直接 `auth.Can` / `auth.CanContext`。`internal/policies` 在生成项目 `app/providers.go` 已 blank import,新增 policy 文件无需改接线。
 
 ## 6. 示例与验证
 

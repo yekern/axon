@@ -1,6 +1,9 @@
 package router
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -134,6 +137,69 @@ func TestContextCan(t *testing.T) {
 	}
 	if w = doRequest(t, r3, "GET", "/can-other"); w.Body.String() != "false" {
 		t.Fatalf("wrong-typed authorizer + no policy = %q, want false", w.Body.String())
+	}
+}
+
+type ctxErrorAuthorizer struct {
+	allow bool
+	err   error
+	saw   any
+}
+
+func (a *ctxErrorAuthorizer) Check(*support.Identity, []string) bool { return a.allow }
+
+func (a *ctxErrorAuthorizer) CheckContext(ctx context.Context, _ *support.Identity, _ []string) (bool, error) {
+	a.saw = ctx.Value(ctxAuthTestKey{})
+	return a.allow, a.err
+}
+
+type ctxAuthTestKey struct{}
+
+func TestContextCanContext(t *testing.T) {
+	az := &ctxErrorAuthorizer{allow: true}
+	r := newTestRouter(t)
+	r.SetServices(func(c *Context) {
+		c.Set(string(support.AuthorizerKey), az)
+	})
+	r.GET("/allow", func(c *Context) {
+		c.Set(string(support.IdentityKey), &support.Identity{UserID: "u1"})
+		c.String(http.StatusOK, boolText(c.Can("read", &ctxOther{})))
+	})
+	r.GET("/deny", func(c *Context) {
+		c.Set(string(support.IdentityKey), &support.Identity{UserID: "u1"})
+		ok, err := c.CanContext(nil, "read", &ctxOther{})
+		c.String(http.StatusOK, fmt.Sprintf("%v:%v", ok, err))
+	})
+	r.GET("/unavailable", func(c *Context) {
+		c.Set(string(support.IdentityKey), &support.Identity{UserID: "u1"})
+		ok, err := c.CanContext(nil, "read", &ctxOther{})
+		c.String(http.StatusOK, fmt.Sprintf("%v:%v:%v", ok, errors.Is(err, auth.ErrAuthorizerUnavailable), c.Can("read", &ctxOther{})))
+	})
+	r.GET("/ctx", func(c *Context) {
+		c.Set(string(support.IdentityKey), &support.Identity{UserID: "u1"})
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxAuthTestKey{}, "request-ctx-value"))
+		ok, err := c.CanContext(nil, "read", &ctxOther{})
+		c.String(http.StatusOK, fmt.Sprintf("%v:%v", ok, err))
+	})
+
+	if w := doRequest(t, r, "GET", "/allow"); w.Body.String() != "true" {
+		t.Fatalf("Can allow = %q, want true", w.Body.String())
+	}
+	az.allow = false
+	if w := doRequest(t, r, "GET", "/deny"); w.Body.String() != "false:<nil>" {
+		t.Fatalf("CanContext deny = %q, want false:<nil>", w.Body.String())
+	}
+	az.err = auth.ErrAuthorizerUnavailable
+	if w := doRequest(t, r, "GET", "/unavailable"); w.Body.String() != "false:true:false" {
+		t.Fatalf("CanContext unavailable = %q, want false:true:false", w.Body.String())
+	}
+	az.err = nil
+	az.allow = true
+	if w := doRequest(t, r, "GET", "/ctx"); w.Body.String() != "true:<nil>" {
+		t.Fatalf("CanContext request ctx = %q", w.Body.String())
+	}
+	if az.saw != "request-ctx-value" {
+		t.Fatalf("authorizer saw request ctx value = %v, want request-ctx-value", az.saw)
 	}
 }
 

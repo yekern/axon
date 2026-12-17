@@ -63,14 +63,21 @@ func (m *JWTManager) RevokeAll(userID string) error           // 撤销该用户
 ```go
 // auth/authorizer.go
 type Authorizer interface {
-    Check(id *support.Identity, required []string) bool   // 语义：required 全满足（all-of）；id 为 nil 返回 false
+    Check(id *support.Identity, required []string) bool   // 兼容接口：required 全满足（all-of）；id 为 nil 返回 false
 }
+type ContextAuthorizer interface {
+    Authorizer
+    CheckContext(ctx context.Context, id *support.Identity, required []string) (bool, error)
+}
+var ErrAuthorizerUnavailable = errors.New("auth: permission check unavailable")
 ```
 
 - **多权限码语义固定为 all-of**：`Route.Permissions` 多个码须全部满足；单码内部的 `any-of` 用 `|` 分隔（如 `user:read|user:write`）。
-- 内置 `RBACAuthorizer`：角色 → 权限码，查 DB（或缓存），支持超级管理员短路。
-- **多租户范围**：`Authorizer.Check` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
-- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误。
+- 内置 `RBACAuthorizer`：角色 → 权限码，查 DB（或缓存），支持超级管理员短路。`CheckContext` 为上下文感知入口，`Check` 保留为兼容包装（内部调用 `CheckContext(context.Background(), ...)`）；`auth.CheckContext`/`auth.CanContext` 会优先使用 `ContextAuthorizer`，旧自定义 `Authorizer` 自动回退 `Check`。
+- **可用性错误语义**：provider 返回 error、超时、调用方取消或 panic 时 `CheckContext` 返回 `(false, ErrAuthorizerUnavailable)`（panic 被恢复且 fail-closed）；权限不足仍是 `(false, nil)`。缓存读取错误按 T70 策略回退 provider，provider 结果仍权威。
+- **provider 超时边界**：默认单次 provider 调用 2s，可通过 `(*RBACAuthorizer).SetProviderTimeout(d)` 配置（非正值恢复默认）；同时尊重调用方 ctx 的更短 deadline/取消。即使 provider 忽略 ctx 阻塞，超时 goroutine 边界仍返回不可用。
+- **多租户范围**：`Authorizer.Check`/`CheckContext` 以 `id.TenantID` 为范围，角色/权限码查询限定租户；权限缓存 key 含 `(tenant, version, user, guard)`，不同 guard 的同名用户互不串权限。权限码表由各项目自维护（DB 种子数据，框架不内置业务权限码）。
+- **缓存失效**：角色/权限变更时递增版本或按用户删 key；TTL 可配。`InvalidateUser` 按用户前缀删除全部 guard 缓存并返回删除错误；`BumpVersion()`/`InvalidateAll()` 提供全量失效（后者递增 version 并删除 `perm:` 前缀，删除错误上抛）。
 - **refresh 并发**：`Sign`、`Refresh`（消费旧 token + 同族签发）与 `RevokeAll`（`Revoke` 同样加锁）按用户串行化（`AtomicLockStore` 跨实例锁，缺失时进程内锁），避免强制下线/登出与刷新竞争留下有效 refresh token 或产生跨实例复用窗口。
 - **单请求去重**：`Check` 结果经 `Context.HasScope/AddScope`（[core-architecture.md](core-architecture.md) §4.1）缓存，同一请求重复校验直接命中（由 `middleware.Require` 维护）。
 
@@ -87,6 +94,7 @@ func Require(authz auth.Authorizer, perms []string) router.MiddlewareFunc
 
 - `AuthRequired` 用 `guards.Get(guard)` 解析 token；失败调用可选 `onFailure`(返回 false 时仍强制 `c.Abort()` 停止后续 handler)；成功 `c.Set(support.IdentityKey, id)` 并 `c.Next()`。
 - `Require` 逐个权限码查询 `Context.HasScope(perm)`，校验通过后对**每个** perm 调用 `AddScope`，使后续更小子集权限检查直接命中请求级缓存。`c.Set(support.IdentityKey, id)`/`c.Get` 直接使用常量（`support.ContextKey` 为 string 别名）。
+- `Require` 调用 `auth.CheckContext(c.Request.Context(), authz, id, perms)`：权限不足返回 403 `ErrForbidden`；provider/cache 超时、取消或错误返回 503 信封(`permission check unavailable`，底层错误仅记日志不泄漏)，并 abort；两者都不会进入 handler。旧的只实现 `Check` 的自定义 Authorizer 继续按 403/allow 工作。
 
 ## 7. 授权策略 Policy（资源级授权）
 
@@ -99,12 +107,13 @@ type Policy interface {
 }
 
 func RegisterPolicy(resource string, p Policy)          // canonical key:"UserProfile"/"user_profile"→"userprofile"
-func Can(id *support.Identity, authorizer Authorizer, action string, resource any) bool  // 不 import router
+func Can(id *support.Identity, authorizer Authorizer, action string, resource any) bool
+func CanContext(ctx context.Context, id *support.Identity, authorizer Authorizer, action string, resource any) (bool, error)
 ```
 
 - **判定流程**（`Can`）：`id := c.Identity()`，nil → false；有 `Policy(resource 类型)` → `policy.Authorize(id, action, resource)`；无 Policy → 回退 `Authorizer.Check(id, []string{action})`。Policy 一旦命中即完全接管(返回 false 也**不会**静默回退 RBAC)。
 - **规范化键**：`RegisterPolicy(resource)` 与 `policyFor(resource)` 共用同一 canonical 规则——转小写并去除下划线/连字符/空格等非字母数字字符(`UserProfile`、`user_profile`、`user-profile` → `userprofile`)；`make policy UserProfile` 生成 `auth.RegisterPolicy("userprofile", &UserProfilePolicy{})`，可与 `auth.Can(id, az, "update", &models.UserProfile{})` 命中。相同 canonical 键重复注册替换旧策略，传 nil 移除；生成器仍拒绝覆盖已存在文件。
-- **Context 接入**：`c.Can(action, resource)`（`router/context_auth.go`，从 KV 取 `support.Identity` + `authorizer`，调 `auth.Can(id, authorizer, ...)`）——`auth` 不 import `router`，`router` 单向 import `auth`。
+- **Context 接入**：`c.Can(action, resource)` 与 `c.CanContext(ctx, action, resource)`（`router/context_auth.go`，从 KV 取 `support.Identity` + `authorizer`，分别委托 `auth.Can`/`auth.CanContext`，默认使用请求 ctx）——`auth` 不 import `router`，`router` 单向 import `auth`。`Can` 在 provider 不可用时 fail-closed 返回 false；需要区分错误用 `CanContext`。
 - **示例**：`PostPolicy.Authorize` = 管理员短路 || 作者本人；业务 handler 里 `if !c.Can("update", post) { c.Fail(http.ErrForbidden) }`。
 - **定位**：Policy 是**叠加层**，不替代 RBAC——权限码管「类」，Policy 管「实例」。
 
@@ -119,3 +128,4 @@ func Can(id *support.Identity, authorizer Authorizer, action string, resource an
 
 - T5 鉴权（JWT）+ 权限中间件：JWTManager 签发/解析/校验（算法白名单、issuer/audience）；refresh 签发/刷新/撤销/登出；Authorizer/RBAC（all-of + 缓存失效）；Auth/Require 自动插入。
 - T36 Policy：`Policy` 接口 + `RegisterPolicy` + `Can`/`c.Can`（先 Policy 后 RBAC）。
+- T77 Authorizer CheckContext：上下文感知检查、provider 超时/panic fail-closed、middleware 403/503 映射、`InvalidateAll`/`BumpVersion` 与 `CanContext`。

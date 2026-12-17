@@ -226,7 +226,7 @@ func (r *Router) mountContext() gin.HandlerFunc {
 | `Session` | `router/context_session.go` | T25 | session（读 KV `support.SessionKey`，`Get` nil 安全） |
 | `Cookies` | `router/context_cookie.go` | T25 | cookie（读 KV `support.CookieKey`） |
 | `Render` | `router/context_view.go` | T33 | view（读 KV `support.ViewKey`） |
-| `Can` | `router/context_auth.go` | T36 | auth（读 KV `support.AuthorizerKey` + `support.IdentityKey`） |
+| `Can` / `CanContext` | `router/context_auth.go` | T36/T77 | auth（读 KV `support.AuthorizerKey` + `support.IdentityKey`；CanContext 透传请求/调用方 ctx 与 `ErrAuthorizerUnavailable`） |
 
 `Session`/`Cookies`/`Render`/`Can` 从 KV 取运行时单例，未注入返回 nil/空；`T`/`BindAndValidate` 使用 Router 持有的 i18n/validator 字段（不再存在未使用的 `I18nKey`/`ValidateKey`/`ScopesKey` KV 常量）。`router` 单向 import 对应叶子包（http/i18n/validate/session 均不 import router，无环）。各任务的「文件」清单**必须包含对应的 `router/context_*.go`**，验收覆盖集成方法。
 

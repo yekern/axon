@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T76 已完成;阶段 6 后续演进任务 T77-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T77 已完成;阶段 6 后续演进任务 T78-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -813,7 +813,7 @@
 - **候选文件**：`auth/{authorizer.go,authorizer_test.go,regression_test.go}`、`middleware/{auth.go,auth_test.go}`、`router/{context_auth.go,context_auth_test.go}`、`app_auth.go`、`bootstrap/bootstrap.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`、`docs/architecture/core-architecture.md`
 - **依赖**：T5、T70
 - **验收线**：`go test ./auth ./middleware ./router ./bootstrap -count=1` 与 `go test -race ./auth ./middleware -count=1` 全绿；provider 阻塞/取消/超时返回明确不可用而非放行或误导 403；provider error/panic 仍 deny；旧 `Check` 行为兼容；版本 bump/全量失效生效。
-- **回归测试**：慢/阻塞 provider 超时取消、缓存读错误回退与 provider 错误、middleware 403/503 映射、panic 恢复、版本 bump/失效；**状态**：未开始
+- **回归测试**：慢/阻塞 provider 超时取消、缓存读错误回退与 provider 错误、middleware 403/503 映射、panic 恢复、版本 bump/失效；**状态**：已实现
 
 ### T78 Cache 错误感知接口正式化（P1）
 

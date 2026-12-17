@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,6 +118,98 @@ func TestRequire(t *testing.T) {
 	if w := req(access); w.Code != http.StatusOK {
 		t.Fatalf("admin status = %d, body=%s", w.Code, w.Body.String())
 	}
+}
+
+type ctxAwareAuthorizer struct {
+	check func(context.Context, *support.Identity, []string) (bool, error)
+}
+
+func (a *ctxAwareAuthorizer) Check(id *support.Identity, required []string) bool {
+	ok, _ := a.check(context.Background(), id, required)
+	return ok
+}
+
+func (a *ctxAwareAuthorizer) CheckContext(ctx context.Context, id *support.Identity, required []string) (bool, error) {
+	return a.check(ctx, id, required)
+}
+
+func TestRequireMapsDeniedAndUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	id := &support.Identity{UserID: "u1"}
+	run := func(authz auth.Authorizer, reqCtx context.Context, handlerRan *bool) *httptest.ResponseRecorder {
+		r := router.NewRouter("")
+		r.Use(func(c *router.Context) {
+			c.Set(string(support.IdentityKey), id)
+			c.Next()
+		})
+		r.Use(middleware.Require(authz, []string{"admin:read"}))
+		r.GET("/admin", func(c *router.Context) {
+			*handlerRan = true
+			c.Success("ok")
+		})
+		req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+		if reqCtx != nil {
+			req = req.WithContext(reqCtx)
+		}
+		w := httptest.NewRecorder()
+		r.Handler().ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("pure denial is 403", func(t *testing.T) {
+		ran := false
+		w := run(&ctxAwareAuthorizer{check: func(context.Context, *support.Identity, []string) (bool, error) {
+			return false, nil
+		}}, nil, &ran)
+		if w.Code != http.StatusForbidden || ran {
+			t.Fatalf("denial = %d handlerRan=%v body=%s", w.Code, ran, w.Body.String())
+		}
+	})
+
+	t.Run("provider unavailable is 503 and does not leak cause", func(t *testing.T) {
+		ran := false
+		w := run(&ctxAwareAuthorizer{check: func(context.Context, *support.Identity, []string) (bool, error) {
+			return false, fmt.Errorf("%w: provider-secret-cache-down", auth.ErrAuthorizerUnavailable)
+		}}, nil, &ran)
+		if w.Code != http.StatusServiceUnavailable || ran {
+			t.Fatalf("unavailable = %d handlerRan=%v body=%s", w.Code, ran, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "permission check unavailable") {
+			t.Fatalf("503 body = %s, want unavailable message", w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "provider-secret-cache-down") {
+			t.Fatalf("503 body leaked underlying cause: %s", w.Body.String())
+		}
+	})
+
+	t.Run("request context is passed through", func(t *testing.T) {
+		type ctxKey struct{}
+		var saw any
+		reqCtx := context.WithValue(context.Background(), ctxKey{}, "request-value")
+		ran := false
+		w := run(&ctxAwareAuthorizer{check: func(ctx context.Context, _ *support.Identity, _ []string) (bool, error) {
+			saw = ctx.Value(ctxKey{})
+			return true, nil
+		}}, reqCtx, &ran)
+		if w.Code != http.StatusOK || !ran {
+			t.Fatalf("allow = %d handlerRan=%v body=%s", w.Code, ran, w.Body.String())
+		}
+		if saw != "request-value" {
+			t.Fatalf("authorizer ctx value = %v, want request-value", saw)
+		}
+	})
+
+	t.Run("provider panic fails closed with 503", func(t *testing.T) {
+		ran := false
+		authz := auth.NewRBACAuthorizer(nil, func(context.Context, *support.Identity) ([]string, error) {
+			panic("provider exploded")
+		}, 0, time.Minute)
+		authz.SetProviderTimeout(50 * time.Millisecond)
+		w := run(authz, nil, &ran)
+		if w.Code != http.StatusServiceUnavailable || ran {
+			t.Fatalf("panic unavailable = %d handlerRan=%v body=%s", w.Code, ran, w.Body.String())
+		}
+	})
 }
 
 func TestMultiGuard(t *testing.T) {

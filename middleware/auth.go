@@ -71,7 +71,21 @@ func Require(authz auth.Authorizer, perms []string, onFailure ...func(*router.Co
 			return
 		}
 		id := c.Identity()
-		if id == nil || !authz.Check(id, perms) {
+		allowed, err := auth.CheckContext(c.Request.Context(), authz, id, perms)
+		if err != nil {
+			if len(onFailure) > 0 && onFailure[0] != nil && !onFailure[0](c) {
+				c.Abort()
+				return
+			}
+			e := *http.ErrInternal
+			e.HTTP = nethttp.StatusServiceUnavailable
+			e.Message = "permission check unavailable"
+			e.Err = err
+			c.Fail(&e)
+			c.Abort()
+			return
+		}
+		if !allowed {
 			if len(onFailure) > 0 && onFailure[0] != nil && !onFailure[0](c) {
 				c.Abort()
 				return
