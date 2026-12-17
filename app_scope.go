@@ -24,7 +24,7 @@ func (a *Application) SetLocation(loc *time.Location) error {
 	if loc == nil {
 		loc = time.Local
 	}
-	return a.setDependency("location", func() { a.location = loc })
+	return a.setCoreDependency("location", func() { a.location = loc })
 }
 
 // IDStrategy returns the Application-scoped Model primary-key strategy.
@@ -40,7 +40,7 @@ func (a *Application) SetIDStrategy(s string) error {
 	if s == "" {
 		s = "snowflake"
 	}
-	return a.setDependency("id_strategy", func() { a.idStrategy = s })
+	return a.setCoreDependency("id_strategy", func() { a.idStrategy = s })
 }
 
 // SnowflakeNode returns the Application-scoped snowflake node ID.
@@ -56,7 +56,7 @@ func (a *Application) SetSnowflakeNode(node int64) error {
 	if node < 0 || node > 1023 {
 		return fmt.Errorf("axon: invalid app.snowflake_node %d (want 0..1023)", node)
 	}
-	return a.setDependency("snowflake_node", func() { a.snowflakeNode = node })
+	return a.setCoreDependency("snowflake_node", func() { a.snowflakeNode = node })
 }
 
 // PolicyRegistry returns the Application-scoped authorization policy registry.

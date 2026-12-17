@@ -91,6 +91,7 @@ type appPhase uint32
 
 const (
 	phaseBoot appPhase = iota
+	phaseComponents
 	phaseSealed
 )
 
@@ -108,6 +109,21 @@ func (a *Application) Seal() {
 	a.phaseMu.Unlock()
 }
 
+// SealCore marks framework assembly complete before business Providers run.
+// Core dependencies (config/env/logger/router/database/redis/cache/jwt/
+// authorizer/cipher and Application scope) can no longer be replaced by
+// Providers; callers must inject them via bootstrap.Options at construction.
+func (a *Application) SealCore() {
+	if a == nil {
+		return
+	}
+	a.phaseMu.Lock()
+	if a.phase == phaseBoot {
+		a.phase = phaseComponents
+	}
+	a.phaseMu.Unlock()
+}
+
 // setDependency runs apply while checking the sealed phase under one lock so a
 // concurrent Seal either wins (setter rejected without mutating) or loses
 // (mutation completes before serving reads begin). Rejections are logged as
@@ -120,6 +136,27 @@ func (a *Application) setDependency(component string, apply func()) error {
 	if a.phase == phaseSealed {
 		a.phaseMu.Unlock()
 		err := fmt.Errorf("axon: cannot replace %s after providers completed (serving phase is sealed)", component)
+		a.logRejectedSetter(err)
+		return err
+	}
+	apply()
+	a.phaseMu.Unlock()
+	return nil
+}
+
+func (a *Application) setCoreDependency(component string, apply func()) error {
+	if a == nil {
+		return fmt.Errorf("axon: cannot set %s on nil application", component)
+	}
+	a.phaseMu.Lock()
+	phase := a.phase
+	if phase != phaseBoot {
+		a.phaseMu.Unlock()
+		where := "during provider phase"
+		if phase == phaseSealed {
+			where = "after providers completed (serving phase is sealed)"
+		}
+		err := fmt.Errorf("axon: cannot replace core dependency %s %s; inject it via bootstrap.Options at construction time", component, where)
 		a.logRejectedSetter(err)
 		return err
 	}
@@ -167,7 +204,7 @@ func (a *Application) Env() string { return a.env }
 
 // SetEnv stores the run mode (bootstrap derives it from app.env).
 func (a *Application) SetEnv(env string) error {
-	return a.setDependency("env", func() { a.env = env })
+	return a.setCoreDependency("env", func() { a.env = env })
 }
 
 // Config returns the strongly typed configuration, or nil before it is loaded.
@@ -175,7 +212,7 @@ func (a *Application) Config() *config.Config { return a.cfg }
 
 // SetConfig stores the loaded configuration (bootstrap step 2).
 func (a *Application) SetConfig(cfg *config.Config) error {
-	return a.setDependency("config", func() { a.cfg = cfg })
+	return a.setCoreDependency("config", func() { a.cfg = cfg })
 }
 
 // Logger returns the global logger, or nil before Init.
@@ -185,7 +222,7 @@ func (a *Application) Logger() *zap.Logger { return a.logger }
 // logger after providers complete is rejected; startup logger selection belongs
 // in config/Options.
 func (a *Application) SetLogger(l *zap.Logger) error {
-	return a.setDependency("logger", func() { a.logger = l })
+	return a.setCoreDependency("logger", func() { a.logger = l })
 }
 
 // Router returns the assembled router, or nil before bootstrap step 6.
@@ -193,7 +230,7 @@ func (a *Application) Router() *router.Router { return a.router }
 
 // SetRouter stores the assembled router (bootstrap step 6).
 func (a *Application) SetRouter(r *router.Router) error {
-	return a.setDependency("router", func() { a.router = r })
+	return a.setCoreDependency("router", func() { a.router = r })
 }
 
 // Provider assembles one piece of the application during bootstrap. Business

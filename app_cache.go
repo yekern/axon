@@ -13,7 +13,7 @@ func (a *Application) Cache() cache.CacheInterface { return a.cache }
 // Notifier.SetDedupStore explicitly; components installed by a Provider that
 // hold their own cache are that Provider's responsibility.
 func (a *Application) SetCache(c cache.CacheInterface) error {
-	return a.setDependency("cache", func() {
+	return a.setCoreDependency("cache", func() {
 		a.cache = c
 		if a.jwt != nil {
 			a.jwt.SetCache(c)

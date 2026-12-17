@@ -63,8 +63,13 @@ if err := bootstrap.Run(opts); err != nil { ... }
 | `Providers []axon.Provider` | 业务装配函数,在内置单例构造后依次运行;用于挂路由/注册事件任务/覆盖默认能力 |
 | `Commands []axon.CommandProvider` | 业务 cobra 命令;命令内 `boot()` 惰性启动应用 |
 | `Configure func(*config.Config) error` | 代码级配置(TOML 无法表达的动态 disks/connections、程序化密钥等) |
-| `Authorizer auth.Authorizer` | 覆盖默认 RBACAuthorizer |
-| `Cache cache.CacheInterface` / `CacheDrivers` | 覆盖/扩展缓存后端 |
+| `Authorizer auth.Authorizer` | 构造期覆盖默认 RBACAuthorizer |
+| `Cache cache.CacheInterface` / `CacheDrivers` | 构造期覆盖/扩展缓存后端 |
+| `Database *database.Manager` | 构造期注入数据库 Manager;bootstrap 会绑定 Application scope 并执行 Validate |
+| `Redis *goredis.Client` | 构造期注入 Redis 客户端(仍执行 Ping 校验) |
+| `Cipher *crypt.Cipher` | 构造期注入 cipher(可省略 app.key) |
+| `Logger *zap.Logger` | 构造期注入 Application logger(全局 logger 兼容桥仍初始化) |
+| `JWT *auth.GuardRegistry` | 构造期注入 JWT guard registry |
 | `FilesystemDrivers`/`QueueDrivers`/`MailDrivers`/`SmsDrivers` | 注入自定义驱动 |
 | `EventDispatcher *event.Dispatcher` | 覆盖事件调度器 |
 
@@ -108,7 +113,12 @@ Configure: func(cfg *config.Config) error {
 - `app/providers.go`:Providers/Commands 列表及事件/任务接线
 - `config.toml`:完整注释配置;`.env`/`.env.example`:密钥
 
-## 6. 注意
+## 6. Application 作用域与构造期注入(T80)
+- `Application` 提供 `Location()/IDStrategy()/SnowflakeNode()/PolicyRegistry()/Factories()/Seeders()/CryptScope()` 等实例作用域入口;`app.DB()` 的 Manager/GORM 连接绑定 DB scope,按该 Application 的时区/ID 策略/雪花 node 生成 `database.Model` ID 和时间。
+- 命名空间化 registry:`auth.NewScopedPolicyRegistry`/`factory.NewScopedRegistry`/`seed.NewScopedRegistry` 返回带默认全局回退的 scoped registry;`app.RegisterPolicy`、`factory.DefineIn(app.Factories(),...)`、`app.Seeders().Register(...)` 互相隔离;兼容入口 `auth.RegisterPolicy`/`factory.Define`/`seed.Register`/`crypt.Default`/`database.Set*` 仍作用于进程级默认值,供 init 与旧代码使用。
+- 核心依赖 setter(`SetConfig/SetEnv/SetLogger/SetRouter/SetDatabase/SetRedis/SetCache/SetJWT/SetAuthorizer/SetCipher/SetLocation/SetIDStrategy/SetSnowflakeNode`)在框架装配完成后拒绝 Provider 阶段替换(错误包含 `core dependency` 与 `bootstrap.Options` 指导);构造期通过 `Options.Database/Redis/Cipher/Logger/JWT/Cache/Authorizer` 注入。`Seal()` 后所有 setter 拒绝;Mailer/SMS/Queue/EventDispatcher/Filesystem/HTTPClient/Captcha/Cookie/Cron/Session/View/WebSocket/Validator/Notifier 等非核心 setter 仅作为 provider 阶段兼容 shim,新代码优先构造期注入/配置。
+- `time.Local` 不再由 bootstrap 修改;需要按 Application 取时区请使用 `app.Location()` 或 DB scope(MySQL DSN Loc/NowFunc)。`crypt.Default`/package logger/tracing/database env 等仍保留兼容全局入口,但失败回滚与生命周期按 T73 所有权校验。
+## 7. 注意
 
 - 内置配置(`config.toml`/`AXON_*` 的 `Config` 字段)修改需重启生效;业务类型化 `config.Section[T]` 支持运行时 `Set/SetTemp/Watch` 热覆盖(见 [configuration.md](configuration.md))。
 - 多实例部署需共享 cache(redis/database)并为每个实例配置不同 `snowflake_node`;同进程切换雪花 node(A→B→A)会按节点保留各自最后 ID 高水位,不会因重切回旧节点重复生成 ID。

@@ -187,7 +187,7 @@ func TestBootstrapSetCachePreservesExplicitNotifierDedup(t *testing.T) {
 	rec := &recordingMailer{}
 	cq := &captureQueue{}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
-		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath, Cache: replacement,
 		Providers: []axon.Provider{func(a *axon.Application) error {
 			if err := a.SetMailer(rec); err != nil {
 				return fmt.Errorf("provider SetMailer: %w", err)
@@ -196,9 +196,6 @@ func TestBootstrapSetCachePreservesExplicitNotifierDedup(t *testing.T) {
 				return fmt.Errorf("provider SetQueue: %w", err)
 			}
 			a.Notifier().SetDedupStore(custom, time.Hour)
-			if err := a.SetCache(replacement); err != nil {
-				return fmt.Errorf("provider SetCache: %w", err)
-			}
 			return nil
 		}},
 	})
@@ -239,15 +236,12 @@ func TestBootstrapSetCacheAppliesDefaultNotifierDedup(t *testing.T) {
 	rec := &recordingMailer{}
 	cq := &captureQueue{}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
-		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath, Cache: recCache,
 		Providers: []axon.Provider{func(a *axon.Application) error {
 			if err := a.SetMailer(rec); err != nil {
 				return err
 			}
-			if err := a.SetQueue(cq); err != nil {
-				return err
-			}
-			return a.SetCache(recCache)
+			return a.SetQueue(cq)
 		}},
 	})
 	if err != nil {
@@ -281,9 +275,8 @@ func TestBootstrapSetCachePropagatesToBuiltComponents(t *testing.T) {
 	}
 	rec := &countingCache{CacheInterface: wrapped}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
-		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Name: "test", Version: "0.0.0", ConfigPath: cfgPath, Cache: rec,
 		Providers: []axon.Provider{func(a *axon.Application) error {
-			a.SetCache(rec)
 			a.Router().GET("/sess", func(c *router.Context) {
 				c.Session().Set("k", "v")
 				c.Success("ok")
@@ -463,6 +456,10 @@ func TestBootstrapUserRateLimitCoversPermissionFailures(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
+	azCache, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
 		Configure: func(cfg *config.Config) error {
@@ -471,10 +468,10 @@ func TestBootstrapUserRateLimitCoversPermissionFailures(t *testing.T) {
 			}
 			return nil
 		},
+		Authorizer: auth.NewRBACAuthorizer(azCache, func(context.Context, *support.Identity) ([]string, error) {
+			return nil, nil
+		}, 0, time.Minute),
 		Providers: []axon.Provider{func(a *axon.Application) error {
-			a.SetAuthorizer(auth.NewRBACAuthorizer(a.Cache(), func(context.Context, *support.Identity) ([]string, error) {
-				return nil, nil
-			}, 0, time.Minute))
 			a.Router().GET("/admin", func(c *router.Context) { c.Success("admin") }).Auth().Perm("admin")
 			return nil
 		}},

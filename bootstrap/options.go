@@ -1,10 +1,15 @@
 package bootstrap
 
 import (
+	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/crypt"
+	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/event"
 	"github.com/yekern/axon/filesystem"
 	"github.com/yekern/axon/mail"
@@ -36,6 +41,13 @@ type Options struct {
 	FilesystemDrivers []filesystem.Driver
 	// CacheDrivers extend or override the built-in cache backends.
 	CacheDrivers []cache.Driver
+	// Core construction-time dependency injection (T80b). Providers cannot
+	// replace these after framework assembly; supply them here instead.
+	Database *database.Manager
+	Redis    *goredis.Client
+	Cipher   *crypt.Cipher
+	Logger   *zap.Logger
+	JWT      *auth.GuardRegistry
 	// Cache overrides the assembled cache backend entirely (constructed at
 	// assembly, so dependents — JWT/authorizer — use this one, not the default).
 	Cache cache.CacheInterface

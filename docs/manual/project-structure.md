@@ -85,7 +85,7 @@ main.go
      -> serve：启动 cron、HTTP server、静态文件 wrapper
 ```
 
-`bootstrap` 是框架 **kernel**：内置能力的装配顺序、覆盖和关闭顺序由它保证。业务只通过 Provider 在“内置能力已就绪”之后接线或覆盖（`SetXxx`）；详见 [core-architecture.md](../architecture/core-architecture.md) 与 [bootstrap-config.md](bootstrap-config.md)。
+`bootstrap` 是框架 **kernel**：内置能力的装配顺序、覆盖和关闭顺序由它保证。业务通过 Provider 在“内置能力已就绪”之后挂路由/接线；T80b 后核心依赖（database/redis/cache/jwt/authorizer/cipher/logger/config/env/router 与 Application scope）只能通过 `bootstrap.Options` 构造期注入，Provider 阶段核心 setter 会返回错误；非核心 setter 仅为 provider 阶段兼容 shim，`Seal()` 后全部冻结。多 Application 使用 `app.PolicyRegistry()/Factories()/Seeders()/CryptScope()/Location()` 避免全局默认串扰。详见 [core-architecture.md](../architecture/core-architecture.md) 与 [bootstrap-config.md](bootstrap-config.md)。
 
 ### 2.2 请求处理链（自上而下）
 

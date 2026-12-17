@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T79 已完成;阶段 6 后续演进任务 T80-T87 已按优先级规划(待排期实施)。
+> 当前进度:T44-T80 已完成;阶段 6 后续演进任务 T81-T87 已按优先级规划(待排期实施)。
 
 ### 任务分类总览
 
@@ -840,7 +840,7 @@
 - **候选文件**：`bootstrap/{bootstrap.go,options.go,bootstrap_test.go,regression_test.go}`、`app.go`、`app_*.go`、`auth/policy.go`、`factory/factory.go`、`seed/seeder.go`、`crypt/cipher.go`、`logger/logger.go`、`tracing/tracing.go`、`database/{model.go,env.go}`、`config/config.go`、`docs/manual/{project-structure.md,bootstrap-config.md}`、`docs/architecture/core-architecture.md`
 - **依赖**：T46–T49、T68、T73
 - **验收线**：两片分别全绿并独立提交；并发/交替启停两个 Application 的时区/env/node/logger/tracing/policy/factory/seeder/crypt 互不影响；失败启动不覆盖已运行实例；Provider 阶段后/移除 setter 后无运行期替换入口；既有 `TestBootstrapProviderOverridesBeforeSeal*`/`TestConcurrentDependencySetters*` 等按迁移约定更新而非静默削弱。
-- **回归测试**：多 Application 并发隔离（配置/时区/env/node/ID/logger/tracing/注册表）、失败回滚不覆盖、Provider 无法替换核心依赖、构造期 Options 注入、兼容 shim 边界；**状态**：未开始
+- **回归测试**：多 Application 并发隔离（配置/时区/env/node/ID/logger/tracing/注册表）、失败回滚不覆盖、Provider 无法替换核心依赖、构造期 Options 注入、兼容 shim 边界；**状态**：已实现
 
 ### T81 真实 Broker 集成测试套件（P1/P2）
 

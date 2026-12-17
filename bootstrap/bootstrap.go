@@ -358,6 +358,11 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 	logger.RedirectGin() // gin DefaultWriter/ErrorWriter share the zap sink (logger.md §2)
 	ginRedirected = true
 	app.SetLogger(logger.L())
+	if opts.Logger != nil {
+		if err := app.SetLogger(opts.Logger); err != nil {
+			return nil, err
+		}
+	}
 	dbChanged = true
 	database.SetIDStrategy(cfg.App.IDStrategy)
 	database.SetEnv(cfg.App.Env)
@@ -373,6 +378,7 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 		if err := assembleMinimal(app, cfg); err != nil {
 			return nil, err
 		}
+		app.SealCore()
 		for i, p := range opts.Providers {
 			if err := p(app); err != nil {
 				return nil, fmt.Errorf("bootstrap: provider %d: %w", i, err)
@@ -416,6 +422,9 @@ func bootstrapWithProfile(opts Options, profile bootProfile) (*axon.Application,
 
 	// Readiness probes (close hooks are registered inside assemble).
 	registerProbes(app)
+	// Core dependencies are now fixed; Providers may mount routes and adjust
+	// non-core compatibility shims, but must not replace core dependencies.
+	app.SealCore()
 
 	// Step 5: business providers mount routes and override defaults.
 	for i, p := range opts.Providers {
@@ -676,13 +685,19 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 	defer cancel()
 
 	// cipher (app.key): the one required key. Missing → fail startup, no
-	// half-boot (crypt.md §2).
-	if cfg.App.Key == "" {
-		return errors.New("bootstrap: app.key is required (run key:generate, or set AXON_APP_KEY)")
-	}
-	cipher, err := crypt.NewCipher(cfg.App.Key)
-	if err != nil {
-		return fmt.Errorf("bootstrap: crypt: %w", err)
+	// half-boot (crypt.md §2); Options.Cipher may inject one at construction.
+	var cipher *crypt.Cipher
+	if opts.Cipher != nil {
+		cipher = opts.Cipher
+	} else {
+		if cfg.App.Key == "" {
+			return errors.New("bootstrap: app.key is required (run key:generate, or set AXON_APP_KEY)")
+		}
+		var err error
+		cipher, err = crypt.NewCipher(cfg.App.Key)
+		if err != nil {
+			return fmt.Errorf("bootstrap: crypt: %w", err)
+		}
 	}
 	prevCipher := crypt.Default()
 	crypt.SetDefault(cipher)
@@ -703,9 +718,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 			}
 		}
 	}
-	db, err := database.NewManager(cfg.Database, cfg.Log.SlowSQL)
-	if err != nil {
-		return fmt.Errorf("bootstrap: database: %w", err)
+	db := opts.Database
+	if db == nil {
+		var err error
+		db, err = database.NewManager(cfg.Database, cfg.Log.SlowSQL)
+		if err != nil {
+			return fmt.Errorf("bootstrap: database: %w", err)
+		}
 	}
 	db.SetScope(database.Scope{
 		Env:           cfg.App.Env,
@@ -727,7 +746,10 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		return err
 	}
 
-	rc := redis.New(cfg.Redis)
+	rc := opts.Redis
+	if rc == nil {
+		rc = redis.New(cfg.Redis)
+	}
 	// Store the client before Ping so a ping failure still closes its pools.
 	app.SetRedis(rc)
 	app.OnClose(func() {
@@ -766,9 +788,13 @@ func assemble(app *axon.Application, cfg *config.Config, opts Options, defaults 
 		}
 	}
 
-	j, err := auth.NewGuardRegistry(cfg.JWT, c)
-	if err != nil {
-		return fmt.Errorf("bootstrap: jwt: %w", err)
+	j := opts.JWT
+	if j == nil {
+		var err error
+		j, err = auth.NewGuardRegistry(cfg.JWT, c)
+		if err != nil {
+			return fmt.Errorf("bootstrap: jwt: %w", err)
+		}
 	}
 	app.SetJWT(j)
 

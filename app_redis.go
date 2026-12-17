@@ -9,5 +9,5 @@ func (a *Application) Redis() *goredis.Client { return a.redis }
 // allowed, but already-constructed cache/queue/rate-limit/bus instances keep
 // their original client; runtime replacement after Seal is rejected.
 func (a *Application) SetRedis(c *goredis.Client) error {
-	return a.setDependency("redis", func() { a.redis = c })
+	return a.setCoreDependency("redis", func() { a.redis = c })
 }

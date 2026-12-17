@@ -13,7 +13,7 @@ func (a *Application) Database() *database.Manager { return a.db }
 // are allowed, but already-constructed cache/queue components keep their
 // original connection; runtime replacement after Seal is rejected.
 func (a *Application) SetDatabase(m *database.Manager) error {
-	return a.setDependency("database", func() { a.db = m })
+	return a.setCoreDependency("database", func() { a.db = m })
 }
 
 // DB returns the default gorm connection, or the named one when given.

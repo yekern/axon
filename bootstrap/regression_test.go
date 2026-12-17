@@ -18,8 +18,11 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon"
+	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/bootstrap"
+	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	"github.com/yekern/axon/crypt"
 	"github.com/yekern/axon/database"
 	"github.com/yekern/axon/mail"
 	"github.com/yekern/axon/router"
@@ -33,7 +36,7 @@ func (m *recordingMailer) Send(context.Context, mail.Message) error {
 	return nil
 }
 
-func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing.T) {
+func TestBootstrapOptionsInjectCoreDependenciesAndRejectProviderSetters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)
 	cfgPath := testConfig(t, mr.Addr())
@@ -47,23 +50,58 @@ func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing
 		t.Fatalf("custom database: %v", err)
 	}
 	customRedis := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	customCipher, err := crypt.NewCipher("base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	if err != nil {
+		t.Fatalf("custom cipher: %v", err)
+	}
+	customLogger := zap.NewNop()
+	customCache, err := cache.New(config.CacheConfig{Driver: "memory", DefaultTTL: time.Minute}, nil)
+	if err != nil {
+		t.Fatalf("custom cache: %v", err)
+	}
+	customJWT, err := auth.NewGuardRegistry(config.JWTConfig{
+		Default: "default",
+		Guards: map[string]config.JWTGuardConfig{
+			"default": {Secret: "0123456789abcdef0123456789abcdef", Algo: "HS256", Issuer: "axon", Audience: "app", TTL: "2h", RefreshTTL: "720h"},
+		},
+	}, customCache)
+	if err != nil {
+		t.Fatalf("custom jwt: %v", err)
+	}
+	var providerErrs []string
 	app, err := bootstrap.Bootstrap(bootstrap.Options{
 		Name: "test", Version: "0.0.0", ConfigPath: cfgPath,
+		Database: customDB,
+		Redis:    customRedis,
+		Cipher:   customCipher,
+		Logger:   customLogger,
+		Cache:    customCache,
+		JWT:      customJWT,
 		Providers: []axon.Provider{func(a *axon.Application) error {
-			if err := a.SetDatabase(customDB); err != nil {
-				return fmt.Errorf("provider SetDatabase: %w", err)
+			checks := []struct {
+				name string
+				err  error
+			}{
+				{"database", a.SetDatabase(nil)},
+				{"redis", a.SetRedis(nil)},
+				{"cipher", a.SetCipher(nil)},
+				{"logger", a.SetLogger(zap.NewNop())},
+				{"cache", a.SetCache(nil)},
+				{"jwt", a.SetJWT(nil)},
+				{"authorizer", a.SetAuthorizer(nil)},
+				{"env", a.SetEnv("production")},
+				{"config", a.SetConfig(nil)},
+				{"router", a.SetRouter(nil)},
+				{"location", a.SetLocation(time.UTC)},
+				{"id_strategy", a.SetIDStrategy("auto")},
+				{"snowflake_node", a.SetSnowflakeNode(2)},
 			}
-			if err := a.SetRedis(customRedis); err != nil {
-				return fmt.Errorf("provider SetRedis: %w", err)
-			}
-			if err := a.SetCipher(a.Cipher()); err != nil {
-				return fmt.Errorf("provider SetCipher: %w", err)
-			}
-			if err := a.SetLogger(a.Logger()); err != nil {
-				return fmt.Errorf("provider SetLogger: %w", err)
-			}
-			if err := a.SetCache(a.Cache()); err != nil {
-				return fmt.Errorf("provider SetCache: %w", err)
+			for _, c := range checks {
+				if c.err == nil || !strings.Contains(c.err.Error(), c.name) ||
+					!strings.Contains(c.err.Error(), "core dependency") ||
+					!strings.Contains(c.err.Error(), "bootstrap.Options") {
+					providerErrs = append(providerErrs, fmt.Sprintf("%s setter err = %v", c.name, c.err))
+				}
 			}
 			return nil
 		}},
@@ -76,11 +114,16 @@ func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing
 		_ = customDB.Close()
 		_ = customRedis.Close()
 	})
-	if app.Database() != customDB || app.Redis() != customRedis {
-		t.Fatal("provider Database/Redis overrides were not applied")
+	if len(providerErrs) != 0 {
+		t.Fatalf("provider-phase core setter errors: %v", providerErrs)
+	}
+	if app.Database() != customDB || app.Redis() != customRedis || app.Cipher() != customCipher ||
+		app.Logger() != customLogger || app.Cache() != customCache || app.JWT() != customJWT {
+		t.Fatal("Options construction-time injections were not applied")
 	}
 	origDB, origRedis := app.Database(), app.Redis()
 	origCipher, origLogger, origCache := app.Cipher(), app.Logger(), app.Cache()
+	origJWT := app.JWT()
 
 	cases := []struct {
 		name string
@@ -91,6 +134,8 @@ func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing
 		{"cipher", func() error { return app.SetCipher(nil) }},
 		{"logger", func() error { return app.SetLogger(zap.NewNop()) }},
 		{"cache", func() error { return app.SetCache(nil) }},
+		{"jwt", func() error { return app.SetJWT(nil) }},
+		{"authorizer", func() error { return app.SetAuthorizer(nil) }},
 		{"mailer", func() error { return app.SetMailer(&recordingMailer{}) }},
 	}
 	for _, tc := range cases {
@@ -100,7 +145,7 @@ func TestBootstrapProviderOverridesBeforeSealAndRejectsRuntimeSetters(t *testing
 		}
 	}
 	if app.Database() != origDB || app.Redis() != origRedis || app.Cipher() != origCipher ||
-		app.Logger() != origLogger || app.Cache() != origCache {
+		app.Logger() != origLogger || app.Cache() != origCache || app.JWT() != origJWT {
 		t.Fatal("rejected runtime setter mutated a core dependency")
 	}
 }
