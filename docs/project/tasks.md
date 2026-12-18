@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T154）
+## 阶段 13 · 增量功能（T149–T155）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1906,4 +1906,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go test ./router ./apidoc ./scaffold -short -count=1`、`go test ./middleware ./bootstrap -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；组级 Auth/Guard 应用于组内所有方法、嵌套子组继承、路由级覆盖、外部公开路由保持匿名；生成项目 `/api/me` 无 token 返回 401。
 - **回归测试**：`router/group_test.go` 覆盖组级 Auth/AuthOptional/Guard、嵌套继承、路由覆盖、外部匿名与运行时 authFactory 参数；脚手架模板测试与生成项目集成测试覆盖受保护子组 `api.Group("").Auth()` 及运行时 401。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./router ./apidoc ./scaffold -short -count=1`、`go test ./middleware ./bootstrap -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目 `/api/me` 无 token 返回 401。
+- **状态**：已实现
+
+### T155 生成项目 starter Provider 迁入 `app/providers` 子包（P2）
+
+- **来源**：2026-12-18 使用反馈「样板生成项目时 provider_* 与 middleware_* 放到各自子包，app 根包只保留组装，避免根包混乱」。
+- **行为**：starter 的 `app/provider_app.go`/`provider_routes.go`/`provider_events.go`/`provider_cron.go` 迁移为 `app/providers/{app,routes,events,cron}.go`（`package providers`）；根 `app/providers.go` 仅保留 `ServiceProvider` 接口、`providerList(...)`、`Providers` 与 `Commands` 组装，通过 `appproviders` 引用各 Provider；`RouteServiceProvider` 的 `Middleware func() []router.MiddlewareFunc` 由根 `app/middleware.go` 在 `app/providers.go` 注入，避免 `app/providers` 反向依赖根 `app` 包形成循环。`app/middleware.go` 继续作为中间件列表组装（`make middleware` 生成到 `app/middleware/`）；`make provider` 默认 `app/providers/<name>.go` 与 starter 布局统一。同步模板 README/AGENTS、脚手架测试与集成测试（providers/app.go scoped 装配）、架构与手册文档。
+- **文件**：`scaffold/templates/app/providers.go.tmpl`、`scaffold/templates/app/middleware.go.tmpl`、`scaffold/templates/app/providers/{app,routes,events,cron}.go.tmpl`、`scaffold/{scaffold_test.go,integration_test.go}`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/AGENTS.md.tmpl`、`README.md`、`docs/architecture/scaffold.md`、`docs/manual/{project-structure.md,cli-scaffold.md,cron.md,database.md,factory-seed.md,README.md}`
+- **验收线**：生成项目不再包含 app 根 `provider_*.go`，包含 `app/providers/{app,routes,events,cron}.go`（`package providers`）且 `providers.go` 正确引用 `providers.{...}ServiceProvider{...}`；`Middleware` 注入 RouteServiceProvider 后启动/路由/中间件正常；`go test ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过。
+- **回归测试**：脚手架单测检查新 providers 子包路径、旧根 provider 文件不存在、provider 内容包含 `package providers` 与 scoped Bind；生成项目集成测试 tidy/build/test、serve /api/ping、/openapi.json、/api/me 401 与 SIGTERM。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过。
 - **状态**：已实现

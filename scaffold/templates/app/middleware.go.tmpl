@@ -8,7 +8,8 @@ import (
 // fixed middleware chain (middleware.md §1). `axon make middleware <Name>`
 // generates app/middleware/<name>.go (package middleware, or the subdirectory
 // package for `<dir>/<Name>`); import that package here and append
-// <Name>Middleware() to activate.
+// <Name>Middleware() to activate. The root app package keeps only this
+// assembly; RouteServiceProvider receives this function from app/providers.go.
 func Middleware() []router.MiddlewareFunc {
 	return []router.MiddlewareFunc{}
 }

@@ -109,8 +109,8 @@ func TestGenerate(t *testing.T) {
 	for _, p := range []string{
 		"go.mod", ".axon.json", "main.go", "config.toml", ".env.example", ".gitignore", "README.md", "AGENTS.md",
 		"config/config.go", "config/payment.go",
-		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
-		"app/provider_events.go", "app/provider_cron.go",
+		"app/providers.go", "app/providers/app.go", "app/providers/routes.go",
+		"app/providers/events.go", "app/providers/cron.go",
 		"app/middleware.go", "app/configure.go",
 		"app/console/hello.go", "app/console/token.go", "app/console/worker.go",
 		"app/routes/routes.go", "app/routes/web.go", "app/routes/api.go", "app/routes/ws.go",
@@ -160,11 +160,17 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), `"example.com/demo/app"`) || !strings.Contains(string(b), `appconfig "example.com/demo/config"`) || !strings.Contains(string(b), "ConfigSections: appconfig.Sections()") {
 		t.Errorf("main.go missing module/config sections import: %s", b)
 	}
-	// Service providers are split by concern and aggregated in app/providers.go.
+	// Service providers are split by concern under app/providers and aggregated
+	// in app/providers.go.
+	for _, old := range []string{"app/provider_app.go", "app/provider_routes.go", "app/provider_events.go", "app/provider_cron.go"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(old))); !os.IsNotExist(err) {
+			t.Errorf("old root provider file %s should not be generated: %v", old, err)
+		}
+	}
 	var providers strings.Builder
 	for _, p := range []string{
-		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
-		"app/provider_events.go", "app/provider_cron.go",
+		"app/providers.go", "app/providers/app.go", "app/providers/routes.go",
+		"app/providers/events.go", "app/providers/cron.go",
 	} {
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
 		if err != nil {
@@ -175,12 +181,14 @@ func TestGenerate(t *testing.T) {
 	providerSrc := providers.String()
 	for _, want := range []string{
 		`type ServiceProvider interface`,
-		`AppServiceProvider{}`,
-		`RouteServiceProvider{}`,
-		`EventServiceProvider{}`,
-		`CronServiceProvider{}`,
+		`appproviders "example.com/demo/app/providers"`,
+		`appproviders.AppServiceProvider{}`,
+		`appproviders.RouteServiceProvider{Middleware: Middleware}`,
+		`appproviders.EventServiceProvider{}`,
+		`appproviders.CronServiceProvider{}`,
 		`providerList(`,
 		`appconsole "example.com/demo/app/console"`,
+		`package providers`,
 		`appconsole.NewHello()`,
 		`appconsole.NewToken()`,
 		`appconsole.NewWorker()`,
@@ -215,12 +223,12 @@ func TestGenerate(t *testing.T) {
 			t.Errorf("app/providers.go still uses blank import %q:\n%s", forbidden, providersFile)
 		}
 	}
-	providerAppFile, err := os.ReadFile(filepath.Join(dir, "app/provider_app.go"))
+	providerAppFile, err := os.ReadFile(filepath.Join(dir, "app/providers/app.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(providerAppFile), "appseeders.DB") || strings.Contains(string(providerAppFile), "app.DB()") {
-		t.Errorf("provider_app.go should inject app scope through seeders.Bind:\n%s", providerAppFile)
+		t.Errorf("providers/app.go should inject app scope through seeders.Bind:\n%s", providerAppFile)
 	}
 
 	// Routes are split into a package with web/api files; the old single file is gone.

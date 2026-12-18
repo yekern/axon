@@ -63,7 +63,7 @@ list := factory.Count[models.Post]("posts", 10, app.DB())
 
 ## 4. 定义与执行 Seeder
 
-生成项目已提供可运行的 starter:`database/seeders/post.go` 注册 `"posts"` seeder,`app/provider_app.go` 的 `AppServiceProvider` 在启动时注入 `appseeders.DB = app.DB()`;执行 `go run . seed` 会通过 `"posts"` 工厂写入 2 条 `models.Post`(需先 `go run . migrate`)。
+生成项目已提供可运行的 starter:`database/seeders/post.go` 注册 `"posts"` seeder,`app/providers/app.go` 的 `AppServiceProvider` 在启动时调用 `seeders.Bind(app)` 显式装配 seeder registry;执行 `go run . seed` 会通过 `"posts"` 工厂写入 2 条 `models.Post`(需先 `go run . migrate`)。
 
 `seed.Seeder` 接口只有 `Run(ctx context.Context) error`;新增 seeder 遵循同样的包级 `DB` 约定:
 
@@ -98,11 +98,13 @@ func init() {
 }
 ```
 
-生成项目已在 `app/provider_app.go` 提供 `AppServiceProvider` 完成同样的注入:
+生成项目已在 `app/providers/app.go` 提供 `AppServiceProvider` 完成同样的装配:
 
 ```go
 func (AppServiceProvider) Register(app *axon.Application) error {
-    appseeders.DB = app.DB()
+    appfactories.Bind(app)
+    appseeders.Bind(app)
+    apppolicies.Bind(app)
     return nil
 }
 ```

@@ -112,7 +112,7 @@ go run .
 ```
 本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@latest`（或指定版本 tag）或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
-目录:`app/`(providers.go/middleware.go/routes/console/configure；`make provider`/`middleware` 生成子包 `app/providers/`/`app/middleware/`)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders,migrations}`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
+目录:`app/`(根包仅组装: `providers.go`/`middleware.go`/`configure.go`/`routes/`/`console/`；`providers/` 子包放 starter App/Route/Event/Cron Provider 与 `make provider` 产物；`make middleware` 生成到 `app/middleware/`)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders,migrations}`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
 下表命令均在生成项目根目录通过 `axon` CLI 执行(`make ...` 即 `axon make ...`;`<Name>` 为占位符):
 

@@ -2,6 +2,7 @@ package app
 
 import (
 	appconsole "{{.Module}}/app/console"
+	appproviders "{{.Module}}/app/providers"
 
 	"github.com/yekern/axon"
 )
@@ -18,10 +19,10 @@ type ServiceProvider interface {
 
 // Providers is the ordered list of business service providers.
 var Providers = providerList(
-	AppServiceProvider{},
-	RouteServiceProvider{},
-	EventServiceProvider{},
-	CronServiceProvider{},
+	appproviders.AppServiceProvider{},
+	appproviders.RouteServiceProvider{Middleware: Middleware},
+	appproviders.EventServiceProvider{},
+	appproviders.CronServiceProvider{},
 )
 
 func providerList(providers ...ServiceProvider) []axon.Provider {

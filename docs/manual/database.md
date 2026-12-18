@@ -161,7 +161,7 @@ go run . migrate:fresh           # 清库重建(production 需 --force,开发慎
 - `internal/repositories/post.go`:`PostRepository` 包装 `database.Repository[models.Post]`,构造器接收 `*axon.Application`
 - `database/migrations/00001_create_posts.sql`:goose Up/Down 建表
 - `database/factories/post.go`:注册 `"posts"` 工厂 + `draft` state
-- `database/seeders/post.go`:注册 `"posts"` seeder;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
+- `database/seeders/post.go`:注册 `"posts"` seeder;`app/providers/app.go` 的 `AppServiceProvider` 调用 `seeders.Bind(app)` 装配到 Application-scoped 注册表
 - `examples/database.go`:`CreatePostDemo` 演示经 Repository 写入
 
 ```bash

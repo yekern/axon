@@ -43,7 +43,7 @@ func init() {
 }
 ```
 
-- 生成项目 `app/provider_cron.go` 的 `CronServiceProvider` 会在 bootstrap 时调用 `tasks.Apply(app.Cron())`;`serve` 启动调度器后自动运行。
+- 生成项目 `app/providers/cron.go` 的 `CronServiceProvider` 会在 bootstrap 时调用 `tasks.Apply(app.Cron())`;`serve` 启动调度器后自动运行。
 - 新增任务:`axon make task SendDigest` -> `internal/tasks/send_digest.go`,通过 `init` 注册。
 - 同名任务重复添加会报错;任务 panic 会被 recover 记录日志并返回错误,不击穿调度器。
 

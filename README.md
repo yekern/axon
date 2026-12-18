@@ -105,13 +105,14 @@ demo/
 ├── config/                    # 业务类型化配置段（config.go 注册表 + payment.go 示例）
 ├── .env / .env.example        # 本地密钥（.env 已 gitignore，启动自动加载）
 ├── README.md                  # 生成项目自己的命令/make/能力速查
-├── app/
+├── app/                       # 根包只保留组装
 │   ├── providers.go           # ServiceProvider 接口 + providerList(...) 聚合 + Commands
-│   ├── provider_app.go        # AppServiceProvider（starter seeder DB 注入）
-│   ├── provider_routes.go     # RouteServiceProvider（业务中间件 + 路由注册）
-│   ├── provider_events.go     # EventServiceProvider（事件/监听器绑定）
-│   ├── provider_cron.go       # CronServiceProvider（内部任务注册）
-│   ├── middleware.go          # 业务中间件列表
+│   ├── providers/             # 业务 Provider 子包（package providers）
+│   │   ├── app.go             # AppServiceProvider（Bind factories/seeders/policies）
+│   │   ├── routes.go          # RouteServiceProvider（业务中间件 + 路由注册）
+│   │   ├── events.go          # EventServiceProvider（事件/监听器绑定）
+│   │   └── cron.go            # CronServiceProvider（内部任务注册）
+│   ├── middleware.go          # 业务中间件列表组装（make middleware 生成到 app/middleware/）
 │   ├── configure.go           # 代码级配置（动态 disks/connections 等）
 │   ├── routes/                # routes.go + web.go / api.go / ws.go
 │   └── console/               # hello / token:issue / worker 业务命令

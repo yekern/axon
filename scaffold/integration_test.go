@@ -79,6 +79,8 @@ import (
 	"github.com/yekern/axon/seed"
 	"github.com/yekern/axon/support"
 
+	appproviders "example.com/demo/app/providers"
+
 	_ "example.com/demo/database/factories/billing"
 	_ "example.com/demo/database/seeders/billing"
 	"example.com/demo/examples"
@@ -98,7 +100,7 @@ func (allowProfilePolicy) Authorize(*support.Identity, string, any) bool { retur
 
 func TestScopedRegistrations(t *testing.T) {
 	a := axon.NewApplication("scope-check", "0.0.0")
-	if err := (AppServiceProvider{}).Register(a); err != nil {
+	if err := (appproviders.AppServiceProvider{}).Register(a); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"posts", "user", "invoice"} {

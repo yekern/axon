@@ -1,0 +1,28 @@
+package providers
+
+import (
+	approutes "{{.Module}}/app/routes"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/router"
+)
+
+// RouteServiceProvider mounts business middleware and HTTP/WebSocket routes.
+// Middleware is supplied by the root app.Middleware() assembly from
+// app/providers.go, so this package does not need to import the root app
+// package.
+type RouteServiceProvider struct {
+	Middleware func() []router.MiddlewareFunc
+}
+
+// Register installs middleware then registers the route groups.
+func (p RouteServiceProvider) Register(app *axon.Application) error {
+	r := app.Router()
+	if p.Middleware != nil {
+		for _, mw := range p.Middleware() {
+			r.Use(mw)
+		}
+	}
+	approutes.Register(r)
+	return nil
+}

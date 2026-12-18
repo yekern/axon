@@ -22,13 +22,14 @@ demo/
 ├── README.md                       # 生成项目的命令/能力速查
 ├── AGENTS.md                       # AI 编码助手项目指南（`axon agent:init --force` 可更新）
 │
-├── app/                            # 业务组合与接线
+├── app/                            # 业务组合与接线（根包只保留组装）
 │   ├── providers.go                # ServiceProvider 接口 + providerList(...) 聚合 + Commands
-│   ├── provider_app.go             # AppServiceProvider：starter seeder DB 注入
-│   ├── provider_routes.go          # RouteServiceProvider：业务中间件 + routes.Register
-│   ├── provider_events.go          # EventServiceProvider：事件构造器 + 监听器绑定
-│   ├── provider_cron.go            # CronServiceProvider：internal/tasks 应用到 app.Cron()
-│   ├── middleware.go               # 业务中间件列表 Middleware()
+│   ├── providers/                  # 业务 Provider 子包（package providers）
+│   │   ├── app.go                  # AppServiceProvider：Bind factories/seeders/policies 到 Application-scoped 注册表
+│   │   ├── routes.go               # RouteServiceProvider：业务中间件 + routes.Register
+│   │   ├── events.go               # EventServiceProvider：事件构造器 + 监听器绑定
+│   │   └── cron.go                 # CronServiceProvider：internal/tasks 应用到 app.Cron()
+│   ├── middleware.go               # 业务中间件列表组装 Middleware()（make middleware 生成到 app/middleware/）
 │   ├── configure.go                # 代码级配置（动态 disks/connections 等）
 │   ├── routes/
 │   │   ├── routes.go               # Register(r)：调用 web/api/ws 分组注册
@@ -64,7 +65,7 @@ demo/
 └── storage/                        # 运行时数据（sqlite/上传/日志；.gitignore 忽略）
 ```
 
-> `app/console/token.go` 与 `worker.go` 通过 `bootstrap.Options.Commands`（`[]axon.CommandProvider`）注册；`hello.go` 同样在其中。`internal/{events,listeners,policies,tasks}` 与 `database/{factories,seeders}` 通过 `init` 注册到各自 registry，再由 `app/provider_*.go` 或 blank import 接线；`Providers`/`Commands`/`Middleware` 本身是显式列表，不做 `init` 自动注入。
+> `app/console/token.go` 与 `worker.go` 通过 `bootstrap.Options.Commands`（`[]axon.CommandProvider`）注册；`hello.go` 同样在其中。`internal/{events,listeners,tasks}` 使用包内注册表并通过 `app/providers` 的 `EventServiceProvider`/`CronServiceProvider` 绑定；`internal/policies` 与 `database/{factories,seeders}` 通过包内收集器登记后由 `AppServiceProvider.Register` 显式 `Bind(app)` 到 Application-scoped 注册表（不依赖 blank import）；`Providers`/`Commands`/`Middleware` 本身是显式列表，不做 `init` 自动注入。
 
 ## 2. 启动与请求链路
 
@@ -119,10 +120,10 @@ type ServiceProvider interface {
 }
 
 var Providers = providerList(
-	AppServiceProvider{},
-	RouteServiceProvider{},
-	EventServiceProvider{},
-	CronServiceProvider{},
+	appproviders.AppServiceProvider{},
+	appproviders.RouteServiceProvider{Middleware: Middleware},
+	appproviders.EventServiceProvider{},
+	appproviders.CronServiceProvider{},
 )
 ```
 
@@ -138,8 +139,8 @@ var Providers = providerList(
 
 | 要新增/修改 | 放置位置 | 接线方式 |
 |---|---|---|
-| 页面/API/WS 路由 | `app/routes/*.go`（`web.go`/`api.go`/`ws.go` 或新建 `admin.go` 等） | 在 `routes.Register(r)` 中调用各分组；`RouteServiceProvider` 已自动调用；`.Auth()`/`.Perm()`/`.Name()` 链式声明 |
-| 业务中间件 | `app/middleware.go` 或 `axon make middleware Auth` 生成 `app/middleware/auth.go` | 在 `app/middleware.go` import 生成包并把中间件加入 `Middleware()` 返回值；`RouteServiceProvider` 注册到 `r.Use` |
+| 页面/API/WS 路由 | `app/routes/*.go`（`web.go`/`api.go`/`ws.go` 或新建 `admin.go` 等） | 在 `routes.Register(r)` 中调用各分组；`app/providers` 的 `RouteServiceProvider` 已自动调用；`.Auth()`/`.Perm()`/`.Name()` 链式声明 |
+| 业务中间件 | `app/middleware.go`（根组装）或 `axon make middleware Auth` 生成 `app/middleware/auth.go` | 在 `app/middleware.go` import 生成包并加入 `Middleware()` 返回值；`app/providers.go` 将 `Middleware` 注入 `RouteServiceProvider`，后者注册到 `r.Use` |
 | 服务/业务逻辑 | `internal/services/`（`axon make service Post`） | 在 handler 构造函数注入；或 Provider 内构造 |
 | Handler | `internal/handlers/`（`axon make handler Post`） | 在路由文件中绑定方法 |
 | 请求 DTO/校验 | `internal/requests/`（`axon make request CreatePost --fields ...`） | handler 内 `in.Bind(c)`（内部 `BindAndValidate`，失败 422 本地化字段错误） |
