@@ -26,7 +26,19 @@ SQLite 是生成项目的默认数据库（`storage/app.db`），不需要额外
 
 ## 2. 安装或构建 `axon` CLI
 
-### 2.1 从源码构建（推荐，尤其是本地开发/未发布 module 时）
+### 2.1 安装 `axon` CLI（推荐）
+
+已发布版本（需要 Go >= 1.27.3）直接安装：
+
+```bash
+go install github.com/yekern/axon/cmd/axon@v0.1.0
+axon --help
+axon new          # 无参数列出可用模板
+```
+
+`go install` 会把 `axon` 安装到 `$(go env GOPATH)/bin`（或 `GOBIN`）；请确保该目录在 `PATH` 中。源码构建与环境变量方式相同。
+
+本地开发或需要修改框架源码时，从源码构建：
 
 ```bash
 git clone https://github.com/yekern/axon.git axon-framework
@@ -35,26 +47,20 @@ go build -o axon ./cmd
 # 确认可执行
 ./axon --help
 ./axon new          # 无参数列出可用模板
-```
-
-把 `axon` 放到 `PATH` 或直接使用绝对路径：
-
-```bash
 export PATH="/path/to/axon-framework:$PATH"
 ```
 
-> 说明：`go install github.com/yekern/axon/cmd@...` 会安装名为 `cmd` 的二进制（目录名决定二进制名）。需要 `axon` 命令名时请使用 `go build -o axon ./cmd`。
+> 说明：兼容旧入口 `go install github.com/yekern/axon/cmd@...` 会安装名为 `cmd` 的二进制（目录名决定二进制名）；正式安装请使用 `github.com/yekern/axon/cmd/axon@vX.Y.Z` 以获得 `axon` 命令名。
 
 ### 2.2 作为依赖加入已有 Go 项目
 
 ```bash
-# 仅在框架已发布到 Go module proxy 后执行（vX.Y.Z 替换为实际发布标签）：
-go get github.com/yekern/axon@vX.Y.Z
+go get github.com/yekern/axon@v0.1.0
 ```
 
-> 该命令需要框架已发布到 Go module proxy；未发布时使用本地 `replace`（见下）。
+> 该命令需要 Go module proxy 可访问；使用本地框架源码开发时在 `go.mod` 使用 `replace`（见下）。
 
-如果框架尚未发布到 Go module proxy，或你要使用本地框架源码，在业务项目 `go.mod` 增加：
+如果要使用本地框架源码，在业务项目 `go.mod` 增加：
 
 ```bash
 go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
@@ -97,7 +103,7 @@ cd demo
 # 从已发布版本构建的 CLI 写入真实版本，无需 replace。可直接执行：
 go mod tidy
 ```
-> 手工添加框架依赖且尚未发布到 Go module proxy 时，先执行
+> 手工添加框架依赖且使用本地源码开发时，先执行
 > `go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`。
 
 生成结果包括：
@@ -217,7 +223,7 @@ go run . key:generate
 | `bootstrap: redis ... connection refused` | `serve`/`worker`/业务命令会校验 Redis 连通性，请启动本地 Redis 或把 `[redis] addr` 指向可用实例；`migrate`/`migrate:*`/`seed`/`routes:list` 使用最小 boot profile，不受 Redis 不可达影响。 |
 | `cron: distributed lock requires a multi-instance cache backend...` | `app.env=production` 且 `[cron] enabled=true`、`lock_ttl>0` 时，`[cache] driver` 必须是共享的 `redis` 或 `database`；`memory`/`ristretto` 只支持单实例。 |
 | 双机部署定时任务重复执行 | 检查两台是否共享 `[cache] driver=redis`（同一 Redis addr/db）或 `database`、`lock_ttl>0`、`app.env` 是否为 production；默认模板 `cache=memory` 不适合多实例。详见 [cron.md](cron.md)。 |
-| `go mod tidy` 下载 `github.com/yekern/axon` 失败 | 框架尚未发布到 Go module proxy，或 CLI 不是本地源码构建。使用本地 replace：`go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`；或从框架源码重新构建 `axon` 后执行 `axon new`（会自动写入 replace）。 |
+| `go mod tidy` 下载 `github.com/yekern/axon` 失败 | 检查 `GOPROXY`、Go 版本(>=1.27.3)和版本标签是否正确；若使用本地源码开发，添加 `go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`；或从本地源码构建 `axon` 后执行 `axon new`（会自动写入 replace）。 |
 | `database ... table cache_entries/queue_jobs does not exist` | 使用了 database 驱动但未迁移；执行 `go run . migrate`（production 不自动建表）。 |
 | `sms: driver "log" is not allowed in production` / `mail: ...` | production 禁止 `log` 驱动；在 `config.toml` 配置真实厂商配置。 |
 | 端口被占用 | 改 `config.toml` 的 `[server] port`，或临时 `AXON_SERVER_PORT=18080 go run . serve`。 |

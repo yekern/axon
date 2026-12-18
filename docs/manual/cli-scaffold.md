@@ -7,7 +7,7 @@
 
 ## 1. 框架 CLI(axon)与项目命令的归属
 
-构建框架命令:`go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
+安装框架命令:`go install github.com/yekern/axon/cmd/axon@v0.1.0`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
 
 | 框架 CLI 命令 | 说明 |
 |---|---|
@@ -93,7 +93,7 @@ func main() {
 
 ## 3. 生成项目模板与注册约定
 
-以下命令假设 `axon` CLI 已构建并在 `PATH` 中（见上文 `go build -o axon ./cmd`）。生成项目内 `routes:list`/`migrate`/`seed` 走最小 boot profile，不要求 Redis 可达；`serve`/`worker`/`token:issue`/`hello` 等完整启动命令仍会校验 `[redis]` 连通性。
+以下命令假设 `axon` CLI 已安装或构建并在 `PATH` 中（见上文安装方式）。生成项目内 `routes:list`/`migrate`/`seed` 走最小 boot profile，不要求 Redis 可达；`serve`/`worker`/`token:issue`/`hello` 等完整启动命令仍会校验 `[redis]` 连通性。
 
 ```bash
 axon new example.com/demo
@@ -108,7 +108,7 @@ go mod tidy
 go test ./...
 go run .
 ```
-本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install ...@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
+本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
 目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
@@ -144,17 +144,12 @@ go run .
 
 ## 4. 示例与验证
 
-以下示例假设在**框架仓库**构建 CLI（或将构建出的 `axon` 加入 `PATH`；已安装 CLI 可跳过前两行）;`migrate`/`seed`/`routes:list` 使用最小 boot profile 不依赖 Redis,`serve`/`worker`/`token:issue` 等完整命令仍需要 Redis 可达：
+以下示例假设 `axon` CLI 已安装并加入 `PATH`(安装或本地源码构建见上文);`migrate`/`seed`/`routes:list` 使用最小 boot profile 不依赖 Redis,`serve`/`worker`/`token:issue` 等完整命令仍需要 Redis 可达：
 
 ```bash
-go build -o axon ./cmd
-export PATH="$PWD:$PATH"
-
 axon new example.com/demo
 cd demo
-# 本地源码构建的 CLI 已在 go.mod 自动写入 replace；无需手工执行 go mod edit。
-# 若使用其它位置生成的 go.mod 且框架未发布，再手动：
-# go mod edit -replace github.com/yekern/axon=/path/to/axon-framework
+# 发布版 CLI 已写入真实框架版本；若使用本地源码构建的 CLI，已自动写入 replace，无需手工 go mod edit。
 go mod tidy && go build ./...
 go run . routes:list
 go run . hello World
@@ -182,5 +177,5 @@ go build ./...
 ## 5. 注意
 
 - `make` 是一次性文件生成,不自动修改路由/Provider 切片(除 init 注册表约定的类别外),生成后按上表接线。
-- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖：本地源码构建的 CLI 自动写入 `replace github.com/yekern/axon => <框架目录>`；发布构建写入真实版本（或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）。若手工创建项目且框架未发布，才需手动加 replace 后 `go mod tidy`。
+- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖：本地源码构建的 CLI 自动写入 `replace github.com/yekern/axon => <框架目录>`；发布构建（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）写入真实版本。若手工创建项目并使用本地框架源码，才需手动加 replace 后 `go mod tidy`。
 - `axon make factory` 生成依赖 gofakeit 的代码;若此前 tidy 移除了 gofakeit,需再次 `go mod tidy`。

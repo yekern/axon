@@ -92,7 +92,7 @@
 
 ### make 命令（文件生成）
 
-> 本文中的 `make <kind>` 均指在生成项目根目录执行 `axon make <kind>`；`axon` CLI 需已构建并在 PATH 中（`go build -o axon ./cmd`）。
+> 本文中的 `make <kind>` 均指在生成项目根目录执行 `axon make <kind>`；`axon` CLI 需已安装或构建并在 PATH 中（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或本地 `go build -o axon ./cmd`）。
 
 在生成的项目目录内运行（`axon new` 之后），按约定生成单个文件，复用 `new` 的模板引擎与命名转换（`util.ToSnakeCase`/`util.ToPascalCase`）：
 
