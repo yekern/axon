@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,8 @@ type Notifier struct {
 	dedup           cache.CacheInterface
 	dedupTTL        time.Duration
 	dedupConfigured bool
+
+	headerMu sync.Mutex // serializes msg.Headers updates for concurrent Handle calls
 }
 
 // defaultDedupTTL bounds how long per-channel delivery markers are kept when
@@ -82,7 +85,10 @@ func NewWithWS(mailer mail.Mailer, smsSender sms.Sender, ws WSSender, q queue.Qu
 // SetDedupStore enables cache-backed per-channel delivery dedup for async
 // notifications. Drivers that do not persist updated msg.Headers on broker
 // redelivery (NSQ/RocketMQ) then still skip channels already delivered on an
-// earlier attempt. ttl <= 0 uses 24h. Call during bootstrap before serving.
+// earlier attempt. When the store implements cache.AtomicLockStore, Handle
+// atomically claims each (notification, channel) before sending; legacy stores
+// fall back to best-effort read-then-write markers. ttl <= 0 uses 24h. Call
+// during bootstrap before serving.
 func (n *Notifier) SetDedupStore(store cache.CacheInterface, ttl time.Duration) {
 	if n == nil {
 		return
@@ -345,6 +351,13 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 // the notification body ID. The cache marker makes retries safe even for
 // drivers that redeliver the original broker message without mutated headers
 // (NSQ/RocketMQ): only failed channels are resent.
+//
+// With an AtomicLockStore dedup cache, each (notification, channel) is claimed
+// atomically before sendOne so concurrent Handle calls send at most once. A
+// failed send releases the claim (best effort) so the channel can be retried;
+// if the release itself fails, the claim remains until dedupTTL expires and
+// retries skip that channel during that window. Cache outages degrade to
+// best-effort at-least-once delivery with a warning, never dropping the send.
 func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 	if n == nil {
 		return errors.New("notification: nil notifier")
@@ -360,6 +373,7 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 		return fmt.Errorf("notification: decode queue message: %w", err)
 	}
 	notified := map[string]bool{}
+	n.headerMu.Lock()
 	if msg.Headers != nil {
 		for _, ch := range strings.Split(msg.Headers[notifiedHeader], ",") {
 			if ch = normalizeChannel(ch); ch != "" {
@@ -367,8 +381,10 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 			}
 		}
 	}
+	n.headerMu.Unlock()
 	dedupKey := func(ch string) string { return cache.KeyPrefixNotification + "delivered:" + env.ID + ":" + ch }
-	if n.dedup != nil && env.ID != "" {
+	atomicStore, hasAtomic := n.dedup.(cache.AtomicLockStore)
+	if n.dedup != nil && env.ID != "" && !hasAtomic {
 		for _, raw := range uniqueChannels(env.ChannelList) {
 			ch := normalizeChannel(raw)
 			if notified[ch] {
@@ -396,29 +412,74 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 		if notified[ch] {
 			continue
 		}
+		key := ""
+		claimToken := ""
+		claimed := false
+		if n.dedup != nil && env.ID != "" {
+			key = dedupKey(ch)
+			if hasAtomic {
+				token := uuid.NewString()
+				ok, err := atomicStore.SetNX(ctx, key, token, n.dedupTTL)
+				if err != nil {
+					// Cache unavailable: warn and deliver without dedup protection.
+					logger.WithContext(ctx).Warn("notification: dedup claim failed; delivering without dedup",
+						zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(err))
+				} else if !ok {
+					// Already delivered or currently being delivered concurrently;
+					// do not add it to this message's notified header because an
+					// in-flight send owned by another Handle may still fail.
+					continue
+				} else {
+					claimed = true
+					claimToken = token
+				}
+			}
+		}
 		if err := n.sendOne(ctx, raw, &env); err != nil {
 			errs = append(errs, err)
+			if claimed {
+				released, rerr := atomicStore.CompareAndDelete(ctx, key, claimToken)
+				if rerr != nil {
+					logger.WithContext(ctx).Warn("notification: dedup claim release failed; channel skipped until TTL expiry",
+						zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(rerr))
+				} else if !released {
+					logger.WithContext(ctx).Warn("notification: dedup claim release skipped (claim expired or replaced)",
+						zap.String("channel", ch), zap.String("notification_id", env.ID))
+				}
+			}
 			continue
 		}
 		notified[ch] = true
 		done = append(done, ch)
-		if n.dedup != nil && env.ID != "" {
-			if err := n.dedup.Set(ctx, dedupKey(ch), "1", n.dedupTTL); err != nil {
+		if n.dedup != nil && env.ID != "" && !hasAtomic {
+			if err := n.dedup.Set(ctx, key, "1", n.dedupTTL); err != nil {
 				logger.WithContext(ctx).Warn("notification: dedup marker write failed",
 					zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(err))
 			}
 		}
 	}
 	if len(done) > 0 {
-		if msg.Headers == nil {
-			msg.Headers = map[string]string{}
-		}
 		all := make([]string, 0, len(notified))
 		for ch := range notified {
 			all = append(all, ch)
 		}
+		n.headerMu.Lock()
+		if msg.Headers == nil {
+			msg.Headers = map[string]string{}
+		}
+		// Merge any header written by a concurrent Handle of the same message
+		// so neither update is lost.
+		for _, ch := range strings.Split(msg.Headers[notifiedHeader], ",") {
+			if ch = normalizeChannel(ch); ch != "" {
+				if !notified[ch] {
+					notified[ch] = true
+					all = append(all, ch)
+				}
+			}
+		}
 		sort.Strings(all)
 		msg.Headers[notifiedHeader] = strings.Join(all, ",")
+		n.headerMu.Unlock()
 	}
 	return errors.Join(errs...)
 }

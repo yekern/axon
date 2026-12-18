@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T132 已完成,T130、T133-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T133 已完成,T130、T134-T138 待实施。
 
 ### 任务分类总览
 
@@ -1532,7 +1532,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`notification/notification.go`、`notification/notification_test.go`、新增 `notification/dedup_test.go`、`docs/architecture/notification.md`、`docs/manual/notification.md`
 - **依赖**：T23、T78、T79
 - **验收线**：`go test ./notification ./bootstrap -count=1` 与 `-race` 全绿；两 goroutine 并发 `Handle` 同 ID 时外部 sender 至多发送一次/符合明确重试策略；失败通道可重试；无 dedup 配置和 cache outage 行为不回归。
-- **回归测试**：并发重复投递、部分通道失败重试、marker 写失败、cache unavailable、header 幂等、现有通知多通道测试。**状态**:未开始
+- **回归测试**：并发重复投递、部分通道失败重试、marker 写失败、cache unavailable、header 幂等、现有通知多通道测试。**状态**:已实现
 
 ### T134 `cron` Stop 对不合作 job 的有界关闭（建议修复 · P2）
 - **来源**：第二轮审查 C-09；第一轮 P2-08。

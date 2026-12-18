@@ -65,6 +65,7 @@ if err := app.Notifier().SendAsync(ctx, n); err != nil {
 
 - 异步消息由 `app.Notifier().Consume(ctx, opts...)` 消费;生成项目 `worker` 已包含该消费者(见 [worker.md](worker.md))。
 - 异步重试会跳过已成功的通道(消息头 `axon:notified` + cache 按通知 ID/通道记录,默认 24h),避免单通道失败导致成功通道重复投递;驱动头部持久化差异见 architecture/notification.md。`Notifier.SetDedupStore(cache, ttl)` 可调整去重缓存/TTL(传 nil 关闭);Provider 中一旦显式调用,启动后 bootstrap 不会再用 `app.Cache()` 默认值覆盖它。
+- 并发/重复投递去重:dedup cache 支持 `cache.AtomicLockStore` 时,`Handle` 发送前按 `(通知 ID, channel)` 原子 claim(`SetNX`),并发 Handle 同一通知时外部 sender 至多发送一次;发送失败会释放 claim 以便重试(释放失败时 claim 保留到 TTL,期间该通道跳过);仅旧 `CacheInterface` 时降级为发送前读取 + 成功后写入标记,不保证并发原子。cache 不可用/标记读写失败会记录 warning 并继续发送(best-effort,不丢通知)。
 - `ws` 通道通过 `websocket.Manager.SendToUser(userID, data)` 发送 JSON payload。
 
 ## 4. 示例与验证
