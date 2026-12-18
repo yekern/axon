@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T155）
+## 阶段 13 · 增量功能（T149–T157）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1916,4 +1916,24 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：生成项目不再包含 app 根 `provider_*.go`，包含 `app/providers/{app,routes,events,cron}.go`（`package providers`）且 `providers.go` 正确引用 `providers.{...}ServiceProvider{...}`；`Middleware` 注入 RouteServiceProvider 后启动/路由/中间件正常；`go test ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过。
 - **回归测试**：脚手架单测检查新 providers 子包路径、旧根 provider 文件不存在、provider 内容包含 `package providers` 与 scoped Bind；生成项目集成测试 tidy/build/test、serve /api/ping、/openapi.json、/api/me 401 与 SIGTERM。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过。
+- **状态**：已实现
+
+### T156 SQLite 驱动改为 CGO 可选编译（P2）
+
+- **来源**：2026-12-18 使用反馈「默认不编译 SQLite，改成可选的；用户需要就自己开启 CGO」。
+- **行为**：`database/gorm.go` 不再无条件导入 `gorm.io/driver/sqlite`；SQLite dialector 拆为 `database/sqlite_cgo.go`（`//go:build cgo`）与 `database/sqlite_nocgo.go`（`//go:build !cgo`，返回 `database: sqlite driver requires cgo...`）。默认 `CGO_ENABLED=0` 构建不包含 `gorm.io/driver/sqlite`/`mattn/go-sqlite3`/`runtime/cgo`，框架与生成项目可纯 Go 交叉编译到 Linux；需要 SQLite 时用户自行开启 `CGO_ENABLED=1`（本机需 C 编译器）或使用 `axon build --cgo`。生成项目默认 `config.toml` 仍保留 SQLite 零配置示例，`go run .` 在本机默认 CGO 下工作；`docs/manual/database.md`、`docs/architecture/database.md`、模板 README/AGENTS 与配置注释同步说明。
+- **文件**：`database/gorm.go`、`database/sqlite_cgo.go`、`database/sqlite_nocgo.go`、`database/sqlite_nocgo_test.go`、`scaffold/integration_test.go`、`docs/manual/{database.md,getting-started.md,configuration.md}`、`docs/architecture/database.md`、`README.md`、`scaffold/templates/config.toml.tmpl`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/{AGENTS.md,SKILL.md}.tmpl`
+- **验收线**：`CGO_ENABLED=0 go build ./...` 通过且 `go list -deps` 不含 `gorm.io/driver/sqlite`/`mattn/go-sqlite3`/`runtime/cgo`；`CGO_ENABLED=0 go test ./database -run '^TestSQLiteRequiresCGO$'` 通过并返回明确错误；`go test ./database ./bootstrap` 在 CGO 开启时通过；生成项目 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build .` 通过且不依赖 SQLite。
+- **回归测试**：`database/sqlite_nocgo_test.go` 验证无 CGO 时返回明确错误；生成项目集成测试检查 `CGO_ENABLED=0` 依赖图排除 sqlite、交叉构建 ELF 成功，并保留本机 CGO 下 sqlite migrate/seed/serve smoke。
+- **验收结果**：2026-12-18 执行 `CGO_ENABLED=0 go build ./...`、`CGO_ENABLED=0 go test ./database -run '^TestSQLiteRequiresCGO$' -count=1`、`go test ./database ./bootstrap -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；`CGO_ENABLED=0 go list -deps ./...` 无 sqlite/cgo 依赖。
+- **状态**：已实现
+
+### T157 新增 `axon build` 构建命令（P2）
+
+- **来源**：2026-12-18 使用反馈「加一个构建应用命令，最好支持跨平台；默认不编译 SQLite，需要时自行开启 CGO」。
+- **行为**：新增框架 CLI `axon build`：在项目根目录（存在 `go.mod` 与 `main.go`）构建可执行文件到 `dist/`；支持当前平台、`--os`/`--arch` 单目标、`--targets os/arch,...` 多目标、`--output` 输出目录、`--tags`、`--ldflags`、`--version`（注入 `-X main.version`）、`--cgo`；默认 `CGO_ENABLED=0`，若环境显式设置 `CGO_ENABLED` 则沿用，`--cgo` 强制 `CGO_ENABLED=1`。当前平台单目标输出 `<app>[.exe]`，交叉或多目标附加 `-<os>-<arch>`（Windows 加 `.exe`）。生成项目 `main.go`（默认与 minimal）增加 `var version = "0.1.0"` 供版本注入；同步 `scripts/verify-release.sh`（框架 CGO=0 build + 生成项目 `axon build --os linux --arch amd64`）与 CLI/模板/架构文档。
+- **文件**：`cmd/internal/axoncli/{build.go,build_test.go,cli.go}`、`scaffold/templates/main.go.tmpl`、`scaffold/templates_minimal/main.go.tmpl`、`scaffold/{scaffold_test.go,minimal_test.go,integration_test.go}`、`scripts/verify-release.sh`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/{AGENTS.md,SKILL.md}.tmpl`、`README.md`、`docs/manual/{cli-scaffold.md,getting-started.md,configuration.md}`、`docs/architecture/scaffold.md`
+- **验收线**：`go test ./cmd/internal/axoncli -count=1` 覆盖当前平台构建与 `--version` 注入、Linux/Windows 交叉构建与 ELF/MZ 头、`--cgo` 切换、参数校验；`go test ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；生成项目 `CGO_ENABLED=0` 交叉编译到 linux/amd64 可产出 ELF。
+- **回归测试**：`cmd/internal/axoncli/build_test.go` 覆盖 `axon build` 各参数与 build info 中 GOOS/GOARCH/CGO_ENABLED；`scaffold` 模板测试断言默认/minimal main 的版本变量；生成项目集成测试验证无 CGO 交叉构建与 sqlite 排除。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./cmd/internal/axoncli ./database ./bootstrap ./scaffold -short -count=1`、`CGO_ENABLED=0 go build ./...`、`CGO_ENABLED=0 go test ./database -run '^TestSQLiteRequiresCGO$' -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go test ./scaffold -run '^TestGeneratedMinimalProjectBuilds$' -count=1 -v` 全部通过；`CGO_ENABLED=0 go list -deps ./...` 无 sqlite/cgo 依赖；生成项目 CGO_ENABLED=0 linux/amd64 交叉构建产出 ELF。
 - **状态**：已实现

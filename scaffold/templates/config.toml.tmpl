@@ -28,7 +28,7 @@ trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 default = "main"
 
 [database.connections.main]
-driver = "sqlite"                # sqlite | mysql | postgres
+driver = "sqlite"                # sqlite (requires CGO; use `axon build --cgo` or CGO_ENABLED=1) | mysql | postgres
 database = "storage/app.db"
 # MySQL/PostgreSQL example:
 # driver = "mysql"

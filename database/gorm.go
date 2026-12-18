@@ -16,7 +16,6 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 
@@ -166,10 +165,13 @@ func NewGormWithScope(conn config.DatabaseConnection, slowSQL int, scope *Scope)
 	case "postgres", "postgresql":
 		dialector = postgres.Open(dsn)
 	case "sqlite", "sqlite3":
-		if err := ensureSQLiteDir(dsn); err != nil {
+		dialector, err = newSQLiteDialector(dsn)
+		if err != nil {
 			return nil, err
 		}
-		dialector = sqlite.Open(dsn)
+		if err = ensureSQLiteDir(dsn); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("database: unsupported driver %q", conn.Driver)
 	}

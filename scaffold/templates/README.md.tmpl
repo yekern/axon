@@ -16,6 +16,8 @@ go run . seed           # 运行 starter PostSeeder（写入 2 条 post 记录�
 go run . serve          # 启动 HTTP 服务（默认 :8080）
 ```
 
+> **SQLite 与 CGO**：SQLite 驱动依赖 CGO，仅在 `CGO_ENABLED=1` 时编译（本机开发默认开启 CGO，因此 `go run .` / SQLite starter 可直接使用）。`axon build` 默认 `CGO_ENABLED=0`，适合 MySQL/PostgreSQL 项目交叉编译；需要 SQLite 时使用 `axon build --cgo` 或显式 `CGO_ENABLED=1 go build .`。默认 `axon build --os linux --arch amd64` 会排除 SQLite 驱动。
+
 > 纯 API 最小运行时：使用 `github.com/yekern/axon/minimal`（仅 config/logger/gin，不引入 Redis/JWT/i18n/云 SDK）；核心-only 构建设置 `go mod tidy -tags axon_core && go build -tags axon_core ./...`。完整 bootstrap 也支持 `[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false` 关闭未用能力。
 >
 > **可选驱动按需编译与显式注册**：默认构建包含全部内置驱动；可使用细粒度标签 `axon_core`（仅核心）、`axon_s3/axon_oss/axon_cos/axon_obs/axon_kodo`、`axon_sms_aliyun/axon_sms_tencent/axon_sms_huawei`、`axon_mail_aliyun/axon_mail_tencent/axon_mail_sendcloud`、`axon_rocketmq/axon_rabbitmq/axon_nsq`，或使用 `axon_no_<driver>` 从完整构建中剔除指定驱动（示例：`go mod tidy -tags axon_core && go build -tags axon_core ./...` 或 `go build -tags 'axon_core,axon_s3' ./...`）。也可在 `main.go` 的 `bootstrap.Options` 通过 `FilesystemDrivers/SmsDrivers/MailDrivers/QueueDrivers` 显式注册 `filesystem.S3Driver()`、`sms.AliyunDriver()`、`mail.AliyunDriver()`、`queue.NSQDriver()` 等内置构造器（见 `app/drivers.go`）。
@@ -33,6 +35,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `go run . token:issue <user-id> [--tenant t1] [--roles admin,user]` | 签发默认 guard 的演示 JWT（production 需 `--force`） |
 | `go run . hello [name]` | 示例业务命令（`CommandProvider` + 惰性 boot） |
 | `go run . key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`（只打印，不自动写文件） |
+| `axon build [--os linux --arch amd64] [--targets os/arch,...] [--cgo]` | 在项目根目录构建到 `dist/`；默认 `CGO_ENABLED=0`，可加 `--version`/`--tags`/`--ldflags`；SQLite 需 `--cgo` |
 | `axon make <kind> <Name>` | 生成业务文件，见下方 make 表 |
 
 ## 目录结构

@@ -8,6 +8,7 @@
 ## 1. gorm 装配与多数据源
 
 - **DSN 由框架按 driver 生成**：每个连接只配 `host/port/database/username/password`（sqlite 只填 `database`=文件路径），**不手写 DSN**；`params` 提供驱动专属参数覆盖（mysql 默认 `charset=utf8mb4&parseTime=True&loc=Local`，postgres 默认 `sslmode=disable`）。`parseTime=True` + `loc=Local` 尊重 [framework-overview.md](framework-overview.md) §6 的 `app.timezone`。
+- **SQLite 驱动按 CGO 可选编译**：`database/sqlite_cgo.go`（`//go:build cgo`）导入 `gorm.io/driver/sqlite`（`mattn/go-sqlite3`），`database/sqlite_nocgo.go`（`//go:build !cgo`）返回明确错误；因此 `CGO_ENABLED=0` 构建不含 SQLite/CGO 且可交叉编译，MySQL/PostgreSQL 驱动保持纯 Go。
 - **命名策略**：`NamingStrategy{SingularTable: true, TablePrefix: ""}`——表名单数（`User` → `user`）；表前缀默认空，确需前缀在装配期代码设置 `TablePrefix`（不进配置文件）。
 - **多数据源 Manager**：`[database]` 支持多个命名连接（`default` + `connections.*`），`database.Manager` 持有全部连接、懒实例化、`Validate` 校验并预热全部连接：
 

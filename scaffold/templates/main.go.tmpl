@@ -10,10 +10,13 @@ import (
 	appconfig "{{.Module}}/config"
 )
 
+// version is set via -ldflags "-X main.version=..." by `axon build --version`.
+var version = "0.1.0"
+
 func main() {
 	opts := bootstrap.Options{
 		Name:           "{{.AppName}}",
-		Version:        "0.1.0",
+		Version:        version,
 		Providers:      app.Providers,
 		Commands:       app.Commands,
 		Configure:      app.Configure,

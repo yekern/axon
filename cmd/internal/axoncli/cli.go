@@ -34,7 +34,7 @@ func NewRootCommand() (*cobra.Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	root.AddCommand(newNewCmd(), newMakeCmd(), newAgentInitCmd())
+	root.AddCommand(newNewCmd(), newMakeCmd(), newBuildCmd(), newAgentInitCmd())
 	return root, nil
 }
 

@@ -35,7 +35,7 @@ func TestGenerateMinimalTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"github.com/yekern/axon/minimal"`, "minimal.Run", "/api/ping"} {
+	for _, want := range []string{`"github.com/yekern/axon/minimal"`, "minimal.Run", "/api/ping", `var version = "0.1.0"`, "Version: version"} {
 		if !strings.Contains(string(mainSrc), want) {
 			t.Fatalf("minimal main.go missing %q:\n%s", want, mainSrc)
 		}

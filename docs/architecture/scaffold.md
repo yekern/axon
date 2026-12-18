@@ -142,7 +142,9 @@
 | Q-39 | 异步 worker | 生成 `worker` 命令消费 event bridge / notifications / 注册 job topics；支持 SIGINT/SIGTERM 优雅退出，starter 带 demo job 与 event/listener 示例 |
 | Q-40 | 能力文档与模板示例 | 新增按能力拆分的 `docs/manual/*.md`(配置/用法/示例代码);生成项目新增可编译的 `examples/` 示例包与 `internal/notifications/welcome.go` starter |
 | Q-41 | 模板缺口补齐 | 生成项目增加 auth(`/api/me` + `token:issue`)、数据库(starter Post/仓储/迁移/工厂/填充/DB provider)、受保护 `/ws` 路由与 database/mail_sms/i18n 示例;`make` 扩充 repository/test 至 18 类 |
-| Q-42 | 生成事务与升级元数据 | 生成过程写 `.axon-scaffold-*` 临时目录并原子 rename,失败清理不留半成品;写 `.axon.json` 保存框架/模板版本,不新增 upgrade 命令(留未来版本) |
+ | Q-42 | 生成事务与升级元数据 | 生成过程写 `.axon-scaffold-*` 临时目录并原子 rename,失败清理不留半成品;写 `.axon.json` 保存框架/模板版本,不新增 upgrade 命令(留未来版本) |
+| Q-43 | 构建命令 | 新增 `axon build`：在项目根目录构建 `dist/<app>[.exe]`，支持 `--os`/`--arch`、`--targets`、`--output`、`--tags`、`--ldflags`、`--version`（注入 `main.version`）、`--cgo`；默认 `CGO_ENABLED=0`，显式 `--cgo` 或环境 `CGO_ENABLED` 可覆盖 |
+| Q-44 | SQLite 可选 | SQLite 驱动仅在 `cgo` 构建标签启用时编译；默认 `CGO_ENABLED=0` 构建不含 SQLite 也不含 CGO，用户需要 SQLite 时自行开启 CGO；`axon build` 默认纯 Go 交叉编译，模板 `main.go` 提供 `var version` 供 `-X main.version` 注入 |
 
 ## 4. 任务
 

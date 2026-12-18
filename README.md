@@ -11,6 +11,7 @@ Go 单体应用框架（Laravel-for-Go 风格）：**扁平装配、开箱即用
 
 - Go **1.27.3+**（见 `go.mod`）
 - Redis（**当前 bootstrap 启动时会校验 `[redis]` 连通性**，默认 `127.0.0.1:6379`；SQLite 默认库不需要数据库服务）
+- SQLite 驱动依赖 CGO（本机开发默认可用）；`axon build` 默认 `CGO_ENABLED=0`，不编译 SQLite，便于交叉编译到 Linux；需要 SQLite 时使用 `axon build --cgo` 或 `CGO_ENABLED=1 go build .`
 - 可选：Git、Docker（用于本地快速启动 Redis）
 
 本地启动 Redis 示例：
@@ -74,6 +75,10 @@ go run . seed
 
 # 3) 启动 HTTP + 静态资源 + cron（Ctrl+C / SIGTERM 优雅退出）
 go run . serve
+
+# 4) 构建可执行文件（默认 CGO_ENABLED=0；交叉编译到 Linux；需要 SQLite 时加 --cgo）
+axon build
+axon build --os linux --arch amd64
 ```
 
 另开终端验证：

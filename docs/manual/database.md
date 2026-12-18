@@ -31,6 +31,7 @@ log_level = "warn"             # 覆盖 [log] gorm_level
 # sslmode = "disable"          # postgres 默认
 ```
 
+- SQLite 驱动可选:仅当构建启用 CGO(`CGO_ENABLED=1`)时编译;默认 `axon build` 使用 `CGO_ENABLED=0`,不会链接 SQLite(适合 MySQL/PostgreSQL 与交叉编译),运行时使用 sqlite 配置会返回 `sqlite driver requires cgo`。需要 SQLite 时使用 `axon build --cgo` 或 `CGO_ENABLED=1 go build .`(本机需 C 编译器)。
 - 多数据源:定义 `[database.connections.reporting]` 等额外连接;`app.DB("reporting")` 获取。
 - `app.env=production` 时禁止启动时 `AutoMigrate`,只允许版本化 `migrate` 命令。`database.AutoMigrate(db, ...)` 优先使用该连接绑定的 `database.Scope.Env`(由 `bootstrap`/`Manager.SetScope`/`ApplyScope` 应用),无 scope 时回退进程级 `database.CurrentEnv` 兼容值;不同 Application scope 的 env 互不覆盖。
 - `database.Scope` 同时携带所属 Application 的 `Cipher`(T89);bootstrap 将 `app.Cipher()` 绑定到连接,`crypt.Encrypted` 字段的 GORM 写入优先使用该 scope cipher,多 Application 不同 `app.key` 并发读写互不串扰;未绑定 scope 的连接保留 `crypt.Default()` 兼容回退。
@@ -175,7 +176,7 @@ go run . seed       # 运行 PostSeeder,写入 2 条
 ## 7. 示例与验证
 
 - 生成项目:`examples/crypto.go` 的 `SecretRecord` 演示 `crypt.Encrypted`;`examples/database.go` 演示 Repository;`axon make model`/`axon make migration`/`axon make repository` 生成模型、迁移与仓储。
-- 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.TestDB`(sqlite 内存,见 [testing.md](testing.md))。
+- 测试:`go test ./database`(adapter、repository、迁移、DSN、软删、雪花 node);业务集成测试用 `testutil.TestDB`(sqlite 内存,见 [testing.md](testing.md))。SQLite 测试需要本机开启 CGO(默认 `go test` 可用);`CGO_ENABLED=0` 下仅验证 sqlite 返回 `requires cgo` 且可用于纯 Go 交叉构建校验。
 
 ## 8. 注意
 

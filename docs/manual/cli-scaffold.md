@@ -7,18 +7,36 @@
 
 ## 1. 框架 CLI(axon)与项目命令的归属
 
-安装框架命令:`go install github.com/yekern/axon/cmd/axon@latest`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
+安装框架命令:`go install github.com/yekern/axon/cmd/axon@latest`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`/`build`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
 
 | 框架 CLI 命令 | 说明 |
 |---|---|
-| `axon new <module> [--minimal]` | 生成业务项目骨架(同时生成 `AGENTS.md`);无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
-| `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
+ | `axon new <module> [--minimal]` | 生成业务项目骨架(同时生成 `AGENTS.md`);无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
+ | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
+ | `axon build [--os os] [--arch arch] [--targets os/arch,...] [--output dir] [--tags tags] [--ldflags flags] [--version version] [--cgo]` | 在生成项目根目录构建可执行文件（默认当前平台，输出 `dist/<app>[.exe]`；交叉目标自动附加 `-<os>-<arch>`）；默认 `CGO_ENABLED=0`，`--cgo` 或环境 `CGO_ENABLED=1` 开启 CGO（SQLite 必需）；`--version` 注入 `main.version` |
 | `axon agent:init [--skill] [--force] [--skill-dir dir]` | 在当前 Axon 项目根目录生成/更新 `AGENTS.md`;`--skill` 额外生成 `SKILL.md`(默认 `.claude/skills/axon/SKILL.md`);目标已存在默认拒绝,`--force` 覆盖 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
 | `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--force`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
 | `axon --version` / `axon -v` / `axon version` | 输出版本号；`go install ...@latest` 安装的二进制从 build info 读取对应 tag，本地源码构建读取本地 VCS 版本，缺少版本信息时输出 `dev` |
 
 - `--config <path>` 全局 flag 指定配置文件(默认 `./config.toml`);命令惰性 boot,`key:generate`/`help` 不需要加载配置/DB。
+
+### 1.1 `axon build`
+
+在生成项目根目录（存在 `go.mod` 与 `main.go`）执行：
+
+```bash
+axon build                              # 当前平台 -> dist/<app>（Windows 加 .exe）
+axon build --os linux --arch amd64      # 生成 dist/<app>-linux-amd64
+axon build --targets linux/amd64,darwin/arm64,windows/amd64 --output build
+axon build --tags axon_core --version 1.2.3
+axon build --cgo                        # 需要 SQLite 时开启 CGO（CGO_ENABLED=1）
+```
+
+- 默认设置 `CGO_ENABLED=0`，不编译 SQLite，适合 macOS/Windows 交叉编译到 Linux 部署；若环境变量已显式设置 `CGO_ENABLED` 会保留该值（也可用 `--cgo` 强制 `1`）。
+- SQLite 驱动由 `cgo` 构建标签控制：只有开启 CGO 才编译 `mattn/go-sqlite3`。未开启 CGO 时仍可用 MySQL/PostgreSQL；运行 sqlite 配置会报 `sqlite driver requires cgo`。
+- 输出目录默认 `dist/`；单目标且为当前平台输出 `<app>[.exe]`，其余情况自动附加 `-<os>-<arch>`，多目标统一带后缀避免覆盖。
+- `--version` 通过 `-ldflags -X main.version=<version>` 注入生成项目 `main.go` 的 `var version`。
 
 ## 2. 生成项目命令
 
@@ -85,6 +103,7 @@ func main() {
 - `minimal.New(minimal.Options{ConfigPath, ConfigSections, Configure, Register, Middlewares})` 用于测试/嵌入；`App.Handler()`、`App.Run(ctx)` 提供 HTTP 与优雅关闭；内置 `/healthz`、`/readyz`。
 - 该包依赖图不含 Redis/JWT/i18n/数据库驱动/Storage/Queue/云 SDK；`scripts/measure-minimal.sh` 可复现度量（当前环境：minimal 382 个依赖包、完整 CLI 993 个；二进制约 22 MiB vs 104 MiB；T99 细粒度驱动标签度量见下）。
 - 完整 `bootstrap` 运行时支持按配置关闭未用能力：`[redis] enabled=false`、`[jwt] enabled=false`、`[i18n] enabled=false`、`[ws] enabled=false`、`[queue] enabled=false`（默认均 true，`*bool` nil 视为 true；关闭后对应组件/探针不创建）。例如关闭 Redis+queue+ws 后完整服务不再需要 Redis 运行；但依赖 JWT/I18n/WS/Queue 的路由应同时移除或保持开启。
+- **SQLite 与 CGO**：SQLite 驱动按 Go `cgo` 构建标签可选编译（`database/sqlite_cgo.go` / `database/sqlite_nocgo.go`）；默认 `CGO_ENABLED=0` 构建不包含 SQLite，框架与生成项目可纯 Go 交叉编译。需要 SQLite 时自行设置 `CGO_ENABLED=1`（本机需 C 编译器）或使用 `axon build --cgo`；生成项目默认 `config.toml` 仍以 SQLite 作为本机零配置示例（`go run .` 默认开启 CGO），部署 MySQL/PostgreSQL 时无需 CGO。
 - **核心-only 与细粒度驱动构建标签(T99)**：`go build -tags axon_core ./...` / 生成项目 `go mod tidy -tags axon_core && go build -tags axon_core ./...` 排除全部可选云存储/云短信/云邮件与 RocketMQ/RabbitMQ/NSQ SDK（保留 local storage、log/smtp mail、log sms、redis/database/sync queue）。细粒度可选标签：
   - filesystem：`axon_s3`、`axon_oss`、`axon_cos`、`axon_obs`、`axon_kodo`
   - sms：`axon_sms_aliyun`、`axon_sms_tencent`、`axon_sms_huawei`
@@ -154,6 +173,7 @@ axon new example.com/demo
 cd demo
 # 发布版 CLI 已写入真实框架版本；若使用本地源码构建的 CLI，已自动写入 replace，无需手工 go mod edit。
 go mod tidy && go build ./...
+axon build --os linux --arch amd64
 go run . routes:list
 go run . hello World
 go run . token:issue u1 --roles admin

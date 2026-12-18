@@ -251,7 +251,7 @@ secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
 | 键 | 默认/取值 | 说明 |
 |---|---|---|
 | `database.default` | `main` | 默认连接名；必须存在于 `connections` |
-| `driver` | `sqlite` / `mysql` / `postgres` | 每连接驱动 |
+| `driver` | `sqlite` / `mysql` / `postgres` | 每连接驱动；SQLite 需 CGO 构建（`axon build --cgo` 或 `CGO_ENABLED=1`），默认 `axon build` 为纯 Go |
 | `database` | — | sqlite 为文件路径（自动建父目录）；MySQL/PG 为库名 |
 | `host` / `port` | 驱动默认端口 | MySQL/PG 连接地址（框架拼接 DSN，不手写 DSN） |
 | `username` / `password` | `""` | 数据库凭据 |

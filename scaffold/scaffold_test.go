@@ -160,6 +160,9 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), `"example.com/demo/app"`) || !strings.Contains(string(b), `appconfig "example.com/demo/config"`) || !strings.Contains(string(b), "ConfigSections: appconfig.Sections()") {
 		t.Errorf("main.go missing module/config sections import: %s", b)
 	}
+	if !strings.Contains(string(b), `var version = "0.1.0"`) || !strings.Contains(string(b), "Version:        version") {
+		t.Errorf("main.go missing injectable version variable: %s", b)
+	}
 	// Service providers are split by concern under app/providers and aggregated
 	// in app/providers.go.
 	for _, old := range []string{"app/provider_app.go", "app/provider_routes.go", "app/provider_events.go", "app/provider_cron.go"} {

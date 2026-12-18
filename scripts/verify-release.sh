@@ -44,6 +44,9 @@ cd "$REPO_ROOT"
 log "framework: go build ./..."
 go build ./...
 
+log "framework: CGO_ENABLED=0 go build ./..."
+CGO_ENABLED=0 go build ./...
+
 log "framework: go vet ./..."
 go vet ./...
 
@@ -67,6 +70,9 @@ PROJECT="$TMP_DIR/work/verify"
 log "generated project: go mod tidy / go build ./... / go test ./..."
 (cd "$PROJECT" && go mod tidy && go build ./... && go test ./...)
 (cd "$PROJECT" && go build -o "$TMP_DIR/verify-app" .)
+log "generated project: axon build cross linux/amd64 (CGO_ENABLED=0)"
+(cd "$PROJECT" && "$TMP_DIR/axon" build --os linux --arch amd64 --output "$TMP_DIR/cross-dist")
+test -s "$TMP_DIR/cross-dist/verify-linux-amd64"
 
 if [[ -n "${AXON_TEST_REDIS_ADDR:-}" ]]; then
   REDIS_ADDR="$AXON_TEST_REDIS_ADDR"

@@ -170,6 +170,38 @@ func containsName(names []string, want string) bool {
 	if _, err := os.Stat(filepath.Join(dir, "go.sum")); err != nil {
 		t.Fatalf("generated project has no go.sum after tidy: %v", err)
 	}
+	// Default cgo-free cross builds must exclude the optional SQLite driver.
+	crossEnv := withEnv(os.Environ(),
+		"GOWORK", "off",
+		"GOFLAGS", "",
+		"CGO_ENABLED", "0",
+		"GOOS", "linux",
+		"GOARCH", "amd64",
+	)
+	depsCmd := exec.CommandContext(ctx, "go", "list", "-deps", ".")
+	depsCmd.Dir = dir
+	depsCmd.Env = crossEnv
+	depsOut, err := depsCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps cross target failed: %v\n%s", err, depsOut)
+	}
+	if strings.Contains(string(depsOut), "mattn/go-sqlite3") || strings.Contains(string(depsOut), "gorm.io/driver/sqlite") {
+		t.Fatalf("CGO_ENABLED=0 still depends on sqlite:\n%s", depsOut)
+	}
+	crossBin := filepath.Join(t.TempDir(), "demo-linux-amd64")
+	crossCmd := exec.CommandContext(ctx, "go", "build", "-o", crossBin, ".")
+	crossCmd.Dir = dir
+	crossCmd.Env = crossEnv
+	if out, err := crossCmd.CombinedOutput(); err != nil {
+		t.Fatalf("CGO_ENABLED=0 linux/amd64 build failed: %v\n%s", err, out)
+	}
+	crossHead, err := os.ReadFile(crossBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(crossHead) < 4 || string(crossHead[:4]) != "\x7fELF" {
+		t.Fatalf("cross-compiled linux binary does not have ELF header")
+	}
 
 	// migrate/seed/serve smoke uses a local Redis-compatible server when no
 	// external Redis is supplied, so the verification gate works offline.
@@ -255,6 +287,26 @@ func containsName(names []string, want string) bool {
 		t.Fatalf("serve did not exit within 10s after SIGTERM\n%s", logs)
 	}
 	_ = logFile.Close()
+}
+
+func withEnv(env []string, kv ...string) []string {
+	out := append([]string(nil), env...)
+	for i := 0; i+1 < len(kv); i += 2 {
+		key, val := kv[i], kv[i+1]
+		prefix := key + "="
+		replaced := false
+		for j, entry := range out {
+			if strings.HasPrefix(entry, prefix) {
+				out[j] = prefix + val
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, prefix+val)
+		}
+	}
+	return out
 }
 
 func freePort(t *testing.T) int {

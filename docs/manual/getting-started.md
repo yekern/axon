@@ -22,7 +22,7 @@ docker run --rm -d --name axon-redis -p 6379:6379 redis:7-alpine
 # 或本机已有 redis-server 并监听 6379
 ```
 
-SQLite 是生成项目的默认数据库（`storage/app.db`），不需要额外的数据库服务。生产可改为 MySQL/PostgreSQL（见 [configuration.md](configuration.md)）。
+SQLite 是生成项目的默认数据库（`storage/app.db`），不需要额外的数据库服务；SQLite 驱动依赖 CGO，本机开发默认开启 CGO，可直接 `go run .`。生产可改为 MySQL/PostgreSQL（见 [configuration.md](configuration.md)）。`axon build` 默认 `CGO_ENABLED=0`（不编译 SQLite，适合交叉编译到 Linux）；需要 SQLite 时使用 `axon build --cgo` 或显式 `CGO_ENABLED=1 go build .`。
 
 ## 2. 安装或构建 `axon` CLI
 

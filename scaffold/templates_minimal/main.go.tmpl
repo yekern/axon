@@ -10,10 +10,13 @@ import (
 	"github.com/yekern/axon/minimal"
 )
 
+// version is set via -ldflags "-X main.version=..." by `axon build --version`.
+var version = "0.1.0"
+
 func main() {
 	err := minimal.Run(minimal.Options{
 		Name:    "{{.AppName}}",
-		Version: "0.1.0",
+		Version: version,
 		Register: func(r *gin.Engine) error {
 			r.GET("/api/ping", func(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"message": "pong", "app": "{{.AppName}}"})
