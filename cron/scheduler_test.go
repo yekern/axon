@@ -105,6 +105,51 @@ func TestStopCancelsJobContext(t *testing.T) {
 	}
 }
 
+func TestStopDrainsCooperativeJobAndReleasesLease(t *testing.T) {
+	base := newCronMemoryCache(t)
+	var deletes atomic.Int32
+	store := &hookedCronCache{
+		CacheInterface: base,
+		del: func(ctx context.Context, key, value string) (bool, error) {
+			deletes.Add(1)
+			return base.(cache.AtomicLockStore).CompareAndDelete(ctx, key, value)
+		},
+	}
+	s := New(config.CronConfig{Enabled: true, LockTTL: 5}, zap.NewNop(), store)
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	runDone := make(chan struct{})
+	go func() {
+		s.run("cooperative-job", func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			time.Sleep(40 * time.Millisecond)
+			close(finished)
+			return nil
+		}, jobOptions{})
+		close(runDone)
+	}()
+	<-started
+
+	s.Stop()
+	select {
+	case <-finished:
+	default:
+		t.Fatal("Stop returned before cooperative job drained")
+	}
+	select {
+	case <-runDone:
+	case <-time.After(time.Second):
+		t.Fatal("cooperative job did not finish after Stop")
+	}
+	if got := deletes.Load(); got != 1 {
+		t.Fatalf("lease releases = %d, want 1", got)
+	}
+	if s.hasLeases() {
+		t.Fatal("lease entry left behind after cooperative drain")
+	}
+}
+
 func TestDisabled(t *testing.T) {
 	store, _ := newRedisCache(t)
 	s := New(config.CronConfig{Enabled: false}, zap.NewNop(), store)

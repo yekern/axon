@@ -58,6 +58,7 @@ if s.Running() { /* ... */ }
 
 - 独立 worker 默认**不**启动 cron(只在 `serve` 启动);需要单独跑定时任务时自行在命令里调用 `Start/Stop`。
 - `Stop()` 可并发调用:多次调用共享同一次 drain,在途任务结束前不会释放 leader 租约。drain 期间调用 `Start()` 会等待旧 drain 完成后再启动,不遗留旧续租 goroutine。
+- `Stop()` 有界:外部调用最多等待内部 2s drain 超时,超时后返回并记录 warning(含 generation 与仍在运行的 job);不会提前释放仍可能执行中的 leader 租约,后台等 job 真正退出后才释放租约并转为 stopped。协作式 job(响应 `ctx.Done()` 并尽快返回)会在 Stop 返回前完整 drain 并释放租约。**job 必须尊重 ctx**;`Stop()` 返回不代表阻塞 job 已停止。
 - 在 job 内同步调用 `Stop()` 是安全的:它发起停止并立即返回给该 job,后台完成等待任务退出与租约释放;外部调用者仍会等待完整停止。job 应在 `Stop()` 返回后继续结束。
 
 ## 4. 示例与验证
@@ -70,5 +71,5 @@ if s.Running() { /* ... */ }
 
 - cron spec 支持 robfig/cron 标准语法;错误 spec 在 Add 时返回 error(含 `TZ=` 畸形输入保护)。
 - 多实例务必使用共享 cache + 不同 `snowflake_node`;否则每个实例都会执行同一任务。`lock_ttl` 现在表示 leader 故障接管窗口(任务执行期间持续续期,不再需要 >= 单任务最长时长);租约丢失/网络分区等极端情况下仍可能发生接管,业务任务应尽量幂等。
-- 长任务设置 `WithTimeout` 并在业务中尊重 `ctx.Done()`,避免关闭时长时间阻塞。协议式与协作式任务都应在失权(`ctx.Done()`)后尽快停止并保持业务幂等。
+- 长任务设置 `WithTimeout` 并在业务中尊重 `ctx.Done()`,避免关闭时长时间阻塞或触发 2s Stop 超时(超时后租约会保留到任务真正退出)。协作式任务都应在失权(`ctx.Done()`)后尽快停止并保持业务幂等。
 - 不要在 job 内于 shutdown drain 期间调用 `Start()`(会被拒绝并记录警告);需要重启请在外部调用。

@@ -3,11 +3,16 @@ package cron
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
@@ -320,6 +325,89 @@ func TestSelfStopDoesNotDeadlock(t *testing.T) {
 	}
 	if got := deletes.Load(); got != 1 {
 		t.Fatalf("self-stop lease releases = %d, want 1", got)
+	}
+}
+
+func TestStopBoundedRetainsLeaseForBlockedJob(t *testing.T) {
+	base := newCronMemoryCache(t)
+	var deletes atomic.Int32
+	store := &hookedCronCache{
+		CacheInterface: base,
+		del: func(ctx context.Context, key, value string) (bool, error) {
+			deletes.Add(1)
+			return base.(cache.AtomicLockStore).CompareAndDelete(ctx, key, value)
+		},
+	}
+	core, logs := observer.New(zapcore.WarnLevel)
+	s := New(config.CronConfig{Enabled: true, LockTTL: 5}, zap.New(core), store)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	runDone := make(chan struct{})
+	go func() {
+		s.run("blocked-job", func(context.Context) error {
+			close(started)
+			<-release
+			return nil
+		}, jobOptions{})
+		close(runDone)
+	}()
+	<-started
+
+	stopDone := make(chan struct{})
+	go func() { s.Stop(); close(stopDone) }()
+	select {
+	case <-stopDone:
+	case <-time.After(stopDrainTimeout + 2*time.Second):
+		t.Fatal("Stop blocked beyond bounded drain timeout")
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Fatalf("lease released while job still blocked: deletes=%d", got)
+	}
+	s.lifeMu.Lock()
+	state, gen := s.state, s.generation
+	s.lifeMu.Unlock()
+	if state != schedulerStopping {
+		t.Fatalf("state after timed-out Stop = %v, want stopping", state)
+	}
+	entries := logs.FilterMessage("cron: stop timed out waiting for running jobs; lease retained until jobs finish").All()
+	if len(entries) == 0 {
+		t.Fatal("missing stop timeout log")
+	}
+	ctxMap := entries[len(entries)-1].ContextMap()
+	if fmt.Sprint(ctxMap["generation"]) != fmt.Sprint(gen) {
+		t.Fatalf("timeout log generation = %v, want %d", ctxMap["generation"], gen)
+	}
+	if !strings.Contains(fmt.Sprint(ctxMap["jobs"]), "blocked-job") {
+		t.Fatalf("timeout log jobs = %v, want blocked-job", ctxMap["jobs"])
+	}
+
+	// A second Stop shares the drain deadline and returns without a fresh wait.
+	start := time.Now()
+	s.Stop()
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("second Stop waited %v after drain deadline", elapsed)
+	}
+
+	unblock()
+	<-runDone
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.lifeMu.Lock()
+		state = s.state
+		s.lifeMu.Unlock()
+		if state == schedulerStopped && deletes.Load() == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background drain did not release lease (state=%v deletes=%d)", state, deletes.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s.hasLeases() {
+		t.Fatal("lease entry left behind after background drain")
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,9 +26,10 @@ import (
 
 const (
 	// lockKeyPrefix namespaces cron job locks in the shared cache.
-	lockKeyPrefix = "cron:lock:"
-	// maxLeaseOpTimeout caps a single lease renew/release backend call.
+	lockKeyPrefix     = "cron:lock:"
 	maxLeaseOpTimeout = 5 * time.Second
+	// stopDrainTimeout bounds Stop's wait; leases are retained until jobs exit.
+	stopDrainTimeout = 2 * time.Second
 )
 
 type schedulerState uint8
@@ -75,12 +77,13 @@ type Scheduler struct {
 	jobGoroutinesMu sync.Mutex
 	jobGoroutines   map[uint64]int // active job goroutine IDs (self-Stop detection)
 
-	lifeMu     sync.Mutex // serializes Start/Stop, job context, and lifecycle state
-	state      schedulerState
-	generation uint64
-	jobCtx     context.Context
-	jobCancel  context.CancelFunc
-	stopDone   chan struct{} // closed when the active drain finishes
+	lifeMu       sync.Mutex // serializes Start/Stop, job context, and lifecycle state
+	state        schedulerState
+	generation   uint64
+	jobCtx       context.Context
+	jobCancel    context.CancelFunc
+	stopDone     chan struct{} // closed when the active drain finishes
+	stopDeadline time.Time     // bounded wait deadline for the active drain
 }
 
 // jobLease is a per-job leader lease held across scheduled runs. The holder is
@@ -320,82 +323,100 @@ func (s *Scheduler) Stop() {
 	switch s.state {
 	case schedulerStopping:
 		done := s.stopDone
+		gen := s.generation
+		deadline := s.stopDeadline
 		s.lifeMu.Unlock()
-		if self || done == nil {
-			return
-		}
-		<-done
+		s.waitStop(done, gen, deadline, self)
 		return
 	case schedulerRunning:
-		s.state = schedulerStopping
-		s.generation++
-		if s.jobCancel != nil {
-			s.jobCancel()
-		}
+		done, gen, deadline := s.beginStopLocked()
 		wait := s.cron.Stop()
-		done := make(chan struct{})
-		s.stopDone = done
-		gen := s.generation
 		if self {
 			s.logger.Warn("cron: Stop called from job; draining asynchronously")
 		}
 		s.lifeMu.Unlock()
-		s.finishStop(wait, done, gen, self)
-		if !self {
-			<-done
-		}
+		s.finishStop(wait, done, gen, deadline, self)
 		return
 	default: // schedulerStopped
 		if s.activeCount() == 0 && !s.hasLeases() {
 			s.lifeMu.Unlock()
 			return
 		}
-		// Jobs can be in flight even when Start was never called (manual
-		// run). Drain them under the same stopping state as scheduler Stop.
-		s.state = schedulerStopping
-		s.generation++
-		if s.jobCancel != nil {
-			s.jobCancel()
-		}
-		done := make(chan struct{})
-		s.stopDone = done
-		gen := s.generation
+		// Jobs can be in flight even when Start was never called (manual run).
+		done, gen, deadline := s.beginStopLocked()
 		if self {
 			s.logger.Warn("cron: Stop called from job; draining asynchronously")
 		}
 		s.lifeMu.Unlock()
-		s.finishStop(nil, done, gen, self)
-		if !self {
-			<-done
-		}
+		s.finishStop(nil, done, gen, deadline, self)
 		return
 	}
 }
 
-// finishStop waits for the cron scheduler's in-flight jobs and all direct
-// run() jobs to exit, then releases leader leases and marks the scheduler
-// stopped. When invoked from a job goroutine the wait runs asynchronously so
-// Stop can return to the job that must finish for the drain to complete.
-func (s *Scheduler) finishStop(wait context.Context, done chan struct{}, gen uint64, async bool) {
-	finish := func() {
-		if wait != nil {
-			<-wait.Done()
-		}
-		s.waitIdle()
-		s.lifeMu.Lock()
-		if s.state == schedulerStopping && s.stopDone == done && s.generation == gen {
-			s.closeLeases()
-			s.state = schedulerStopped
-			s.stopDone = nil
-			close(done)
-		}
-		s.lifeMu.Unlock()
+func (s *Scheduler) beginStopLocked() (chan struct{}, uint64, time.Time) {
+	s.state = schedulerStopping
+	s.generation++
+	if s.jobCancel != nil {
+		s.jobCancel()
 	}
-	if async {
-		go finish()
+	done := make(chan struct{})
+	s.stopDone = done
+	s.stopDeadline = time.Now().Add(stopDrainTimeout)
+	return done, s.generation, s.stopDeadline
+}
+
+// finishStop starts the background drain and, for external callers, waits up
+// to the drain deadline. A blocked job never causes an early lease release.
+func (s *Scheduler) finishStop(wait context.Context, done chan struct{}, gen uint64, deadline time.Time, async bool) {
+	go s.completeStop(wait, done, gen)
+	if !async {
+		s.waitStop(done, gen, deadline, false)
+	}
+}
+
+func (s *Scheduler) completeStop(wait context.Context, done chan struct{}, gen uint64) {
+	if wait != nil {
+		<-wait.Done()
+	}
+	s.waitIdle()
+	s.lifeMu.Lock()
+	if s.state == schedulerStopping && s.stopDone == done && s.generation == gen {
+		s.closeLeases()
+		s.state = schedulerStopped
+		s.stopDone, s.stopDeadline = nil, time.Time{}
+		close(done)
+	}
+	s.lifeMu.Unlock()
+}
+
+func (s *Scheduler) waitStop(done chan struct{}, gen uint64, deadline time.Time, async bool) {
+	if async || done == nil {
 		return
 	}
-	finish()
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		s.logStopTimeout(gen)
+		return
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		s.logStopTimeout(gen)
+	}
+}
+
+func (s *Scheduler) logStopTimeout(gen uint64) {
+	s.activeMu.Lock()
+	names := make([]string, 0, len(s.active))
+	for name := range s.active {
+		names = append(names, name)
+	}
+	s.activeMu.Unlock()
+	sort.Strings(names)
+	s.logger.Warn("cron: stop timed out waiting for running jobs; lease retained until jobs finish",
+		zap.Uint64("generation", gen), zap.Strings("jobs", names), zap.Duration("timeout", stopDrainTimeout))
 }
 
 func (s *Scheduler) closeLeases() {

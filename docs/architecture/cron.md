@@ -34,6 +34,7 @@ func (s *Scheduler) Stop()
 - **健壮性**：任务 panic 恢复记日志；执行开始/结束/耗时/错误统一走 [logger.md](logger.md)；`Stop()` 挂 bootstrap defer 优雅退出并取消所有运行中任务的 context，协作式任务可立即结束等待；同实例同一任务正在执行时跳过下一次触发。
 - **启停状态机**：调度器区分 stopped/running/stopping。`Stop()` 进入 stopping 并共享同一次 drain 等待；并发 `Stop()` 只等待同一 drain，任何 Stop 都不会在在途任务结束前 `closeLeases`。`Start()` 若遇到 stopping 会等待旧 drain 完成（旧租约释放、旧续租 goroutine 退出）后再启动新代，避免遗留旧租约；在 job 内于 shutdown 期间调用 `Start()` 会被明确拒绝并记录警告。
 - **job 内同步 Stop**：job 内同步调用 `Stop()` 会发起同一 drain 但不会等待调用者自身结束（否则自锁），而是异步完成等待任务退出与释放租约；外部调用者仍等待完整 drain。job 必须在 `Stop()` 返回后继续返回，drain 才能完成。
+- **有界 Stop 与不合作 job(T134)**：外部 `Stop()` 最多等待 `stopDrainTimeout`(2s) 让在途任务退出；超时后返回并记录 warning(含 `generation`、仍在运行的 `jobs` 与 `timeout` 字段)，同一 drain 的并发 `Stop()` 共享该 deadline。超时不会提前释放仍可能执行中的 leader lease：后台 drain 继续等待，等 job 真正退出后才 `closeLeases`(释放租约/停止 heartbeat) 并转为 stopped；若 job 永久阻塞，租约由 heartbeat 保持，进程退出后按 TTL 过期。协作式 job(响应 ctx 取消并尽快返回)仍会在 Stop 返回前完整 drain 并释放租约。任务**必须**尊重 `ctx.Done()`；`Stop()` 返回不代表阻塞 job 已停止。
 - **启停**：随 `serve` 命令启动（与 HTTP/队列消费者同进程），`[cron] enabled=false` 关闭；后续可拆独立 `cron:run` 命令。
 
 ## 3. 配置

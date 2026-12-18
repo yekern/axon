@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T133 已完成,T130、T134-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T134 已完成,T130、T135-T138 待实施。
 
 ### 任务分类总览
 
@@ -1540,7 +1540,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`cron/scheduler.go`、`cron/scheduler_test.go`、`cron/review_scheduler_test.go`、`docs/architecture/cron.md`、`docs/manual/cron.md`
 - **依赖**：T18、T69
 - **验收线**：`go test ./cron ./bootstrap -count=1` 与 `-race` 全绿；cooperative job 正常 drain；阻塞 job 下 Stop 不永久挂住且有明确超时日志；并发 Stop/Start、lease 释放、self-stop 测试不回归。
-- **回归测试**：慢/阻塞 job、并发 Stop、Start-during-Stop、lease lost、renew failure、self-stop、TTL=0 本地互斥。**状态**:未开始
+- **回归测试**：慢/阻塞 job、并发 Stop、Start-during-Stop、lease lost、renew failure、self-stop、TTL=0 本地互斥。**状态**:已实现
 
 ### T135 `event` WorkerPool/Dispatcher Close 有界关闭（建议修复 · P2）
 - **来源**：第二轮审查 C-09；第一轮 P2-10/P3-05。
