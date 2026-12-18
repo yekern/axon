@@ -200,3 +200,7 @@ go test -race ./...
 ```
 
 更多命令与生成物约定见 [docs/manual/cli-scaffold.md](docs/manual/cli-scaffold.md)。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。
