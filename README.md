@@ -26,7 +26,7 @@ docker run --rm -d --name axon-redis -p 6379:6379 redis:7-alpine
 已发布版本（需要 Go >= 1.27.3）直接安装：
 
 ```bash
-go install github.com/yekern/axon/cmd/axon@v0.2.0
+go install github.com/yekern/axon/cmd/axon@latest
 axon --help
 axon new                    # 无参数时列出可用模板
 ```
@@ -44,12 +44,13 @@ axon --help
 ### 方式二：作为 Go 依赖引入已有项目
 
 ```bash
-go get github.com/yekern/axon@v0.2.0
+go get github.com/yekern/axon@latest
 ```
 
 > 框架已发布到 Go module proxy；使用本地框架源码开发时在业务项目 `go.mod` 加
 > `replace github.com/yekern/axon => /path/to/axon-framework`，再执行 `go mod tidy`。
-> 从本地框架源码构建的 `axon` CLI 执行 `axon new` 时会自动写入 `replace` 指向当前框架目录，并写入 `v0.0.0` 占位依赖；通过 `go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 安装的发布版写入真实框架版本，不写 replace。
+> 需要固定版本时把 `@latest` 换成具体 tag（`@vX.Y.Z`），生产项目建议固定版本。
+> 从本地框架源码构建的 `axon` CLI 执行 `axon new` 时会自动写入 `replace` 指向当前框架目录，并写入 `v0.0.0` 占位依赖；通过 `go install github.com/yekern/axon/cmd/axon@latest`（或指定版本 tag）安装的发布版写入真实框架版本，不写 replace。
 > 兼容入口 `go install github.com/yekern/axon/cmd@...` 也会生成名为 `cmd` 的二进制；新安装请使用 `.../cmd/axon` 以获得 `axon` 命令名。
 
 ## 快速开始（5 分钟）

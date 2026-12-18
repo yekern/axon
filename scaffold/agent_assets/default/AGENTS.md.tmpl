@@ -23,7 +23,7 @@ go test ./...
 
 ## 代码生成与接线
 
-在项目根目录使用框架 CLI `axon` 生成单文件（未安装时可用 `go install github.com/yekern/axon/cmd/axon@v0.2.0` 或本地 `go build -o axon ./cmd`）：
+在项目根目录使用框架 CLI `axon` 生成单文件（未安装时可用 `go install github.com/yekern/axon/cmd/axon@latest` 或本地 `go build -o axon ./cmd`）：
 
 - 数据层：`axon make model <Name> --fields "name:string"`、`axon make repository <Name>`、`axon make migration <snake_name>`、`axon make factory <Name>`、`axon make seeder <Name>`
 - 业务层：`axon make service <Name>`、`axon make request <Name> --fields "name:string"`、`axon make handler <Name>`、`axon make test <Name>`

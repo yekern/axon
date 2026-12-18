@@ -31,7 +31,7 @@ SQLite 是生成项目的默认数据库（`storage/app.db`），不需要额外
 已发布版本（需要 Go >= 1.27.3）直接安装：
 
 ```bash
-go install github.com/yekern/axon/cmd/axon@v0.2.0
+go install github.com/yekern/axon/cmd/axon@latest
 axon --help
 axon new          # 无参数列出可用模板
 ```
@@ -50,15 +50,15 @@ go build -o axon ./cmd
 export PATH="/path/to/axon-framework:$PATH"
 ```
 
-> 说明：兼容旧入口 `go install github.com/yekern/axon/cmd@...` 会安装名为 `cmd` 的二进制（目录名决定二进制名）；正式安装请使用 `github.com/yekern/axon/cmd/axon@vX.Y.Z` 以获得 `axon` 命令名。
+> 说明：兼容旧入口 `go install github.com/yekern/axon/cmd@...` 会安装名为 `cmd` 的二进制（目录名决定二进制名）；正式安装请使用 `github.com/yekern/axon/cmd/axon@latest` 以获得 `axon` 命令名；需要固定版本时把 `@latest` 换成具体 tag（`@vX.Y.Z`）。
 
 ### 2.2 作为依赖加入已有 Go 项目
 
 ```bash
-go get github.com/yekern/axon@v0.2.0
+go get github.com/yekern/axon@latest
 ```
 
-> 该命令需要 Go module proxy 可访问；使用本地框架源码开发时在 `go.mod` 使用 `replace`（见下）。
+> 该命令需要 Go module proxy 可访问；使用本地框架源码开发时在 `go.mod` 使用 `replace`（见下）。生产项目可把 `@latest` 换成具体版本 tag 固定依赖。
 
 如果要使用本地框架源码，在业务项目 `go.mod` 增加：
 

@@ -7,7 +7,7 @@
 
 ## 1. 框架 CLI(axon)与项目命令的归属
 
-安装框架命令:`go install github.com/yekern/axon/cmd/axon@v0.2.0`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
+安装框架命令:`go install github.com/yekern/axon/cmd/axon@latest`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
 
 | 框架 CLI 命令 | 说明 |
 |---|---|
@@ -109,7 +109,7 @@ go mod tidy
 go test ./...
 go run .
 ```
-本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
+本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@latest`（或指定版本 tag）或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
 目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
@@ -178,5 +178,5 @@ go build ./...
 ## 5. 注意
 
 - `make` 是一次性文件生成,不自动修改路由/Provider 切片(除 init 注册表约定的类别外),生成后按上表接线。
-- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖：本地源码构建的 CLI 自动写入 `replace github.com/yekern/axon => <框架目录>`；发布构建（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）写入真实版本。若手工创建项目并使用本地框架源码，才需手动加 replace 后 `go mod tidy`。
+- 生成项目 `go.mod` 由 `axon new` 写入框架版本依赖：本地源码构建的 CLI 自动写入 `replace github.com/yekern/axon => <框架目录>`；发布构建（`go install github.com/yekern/axon/cmd/axon@latest`（或指定版本 tag）或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）写入真实版本。若手工创建项目并使用本地框架源码，才需手动加 replace 后 `go mod tidy`。
 - `axon make factory` 生成依赖 gofakeit 的代码;若此前 tidy 移除了 gofakeit,需再次 `go mod tidy`。
