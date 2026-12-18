@@ -33,6 +33,11 @@ func register(name string, build func(*axon.Application) seed.Seeder) bool {
 	return true
 }
 
+// Register is the exported registration entry used by generated subpackages.
+func Register(name string, build func(*axon.Application) seed.Seeder) bool {
+	return register(name, build)
+}
+
 // Bind registers every collected seeder in app's scoped registry.
 func Bind(app *axon.Application) {
 	mu.RLock()

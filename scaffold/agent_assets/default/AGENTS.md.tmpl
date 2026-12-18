@@ -26,6 +26,7 @@ go test ./...
 在项目根目录使用框架 CLI `axon` 生成单文件（未安装时可用 `go install github.com/yekern/axon/cmd/axon@latest` 或本地 `go build -o axon ./cmd`）：
 
 - 数据层：`axon make model <Name> --fields "name:string"`、`axon make repository <Name>`、`axon make migration <snake_name>`、`axon make factory <Name>`、`axon make seeder <Name>`
+- 除 `migration` 外全部 17 类 Go 生成器支持子目录前缀 `<dir>/<Name>`（如 `axon make handler admin/User` → `internal/handlers/admin/user.go`，`package admin`；`axon make model billing/Invoice` + `axon make repository billing/Invoice` 同目录配对）；子目录生成的 `event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 属于独立包，需在模块 Provider/装配处 import（可空白导入）才会注册；`migration` 保持 `migrations/*.sql` 扁平输出
 - 业务层：`axon make service <Name>`、`axon make request <Name> --fields "name:string"`、`axon make handler <Name>`、`axon make test <Name>`
 - 事件/队列/通知：`axon make event <Name> --fields "order_id:string"`、`axon make listener <Name>`、`axon make job <Name>`、`axon make notification <Name>`
 - 授权/任务：`axon make policy <Name>`、`axon make task <Name>`

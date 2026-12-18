@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149）
+## 阶段 13 · 增量功能（T149–T151）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1866,4 +1866,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go build ./...`、`go vet ./...`、`go test ./bootstrap ./cmd/internal/axoncli -count=1` 通过；本地 `axon --version`/`-v`/`version` 输出一致的 build info 版本（无版本信息时为 `dev`）；`go install ...@vX.Y.Z` 安装后输出对应 tag；生成项目 `go run . --version`/`version` 输出应用版本。
 - **回归测试**：`--version`/`-v`/`version` 三入口输出一致；无版本配置时回退 `dev`；root 子命令集合包含 `version`。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./bootstrap ./cmd/internal/axoncli -count=1` 全部通过；本地源码构建 `--version`/`-v`/`version` 均输出 `axon version v0.2.2+dirty`（build info VCS 版本）。
+- **状态**：已实现
+
+### T151 `axon make` 子目录输出（全部 Go 生成器）（P2）
+
+- **来源**：2026-12-18 使用反馈「`axon make service|handler|request` 当前只支持扁平输出到 `internal/services|handlers|requests` 根目录，不支持指定子目录」+ 追问「多模块应用所有 make 都应支持子目录」。
+- **行为**：除 `migration` 外全部 17 类 Go 生成器支持 `<dir>/<Name>` 子目录前缀（含多级目录，如 `api/v1/User`），输出到各自目标目录下的 `<dir>/<name>.go`（`provider`/`middleware` 在 `app/<dir>/` 保留文件名前缀，`command` 在 `app/console/<dir>/`；`test` 与 `handler` 同目录），生成文件 `package` 取最后一级目录名；`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包（根目录仍导入 `internal/models`）。子目录 `event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 生成独立包内的注册文件，通过对应根注册包的导出入口（`events.Register`/`listeners.Handle`/`jobs.Register`/`policies.Register`/`tasks.Register`/`factories.Register`/`seeders.Register`）登记，需在模块 Provider/装配处 import 该子包（可空白导入）触发 init；根项目模板为 `policies`/`factories`/`seeders` 新增导出 `Register` 包装。目录段限制为小写 Go 标识符且非 Go 关键字，拒绝 `..`、空段、绝对路径、反斜杠等越界写法，保留覆盖保护与原子写入；`migration` 保持 `migrations/*.sql` 扁平输出（goose 只扫描根目录）。同步更新 CLI help、生成项目 README/AGENTS 模板与架构/手册文档。
+- **文件**：`scaffold/make.go`、`scaffold/templates/make/*.go.tmpl`、`scaffold/templates/internal/policies/policies.go.tmpl`、`scaffold/templates/database/{factories/factories.go,seeders/seeders.go}.tmpl`、`scaffold/make_test.go`、`scaffold/integration_test.go`、`cmd/internal/axoncli/{make.go,cli_test.go}`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/AGENTS.md.tmpl`、`docs/architecture/scaffold.md`、`docs/manual/cli-scaffold.md`、`docs/README.md`
+- **验收线**：`go build ./...`、`go vet ./...`、`go test ./scaffold ./cmd/internal/axoncli -count=1` 通过；17 类 Go 生成器子目录输出到正确路径/package 且可编译（生成项目 `go build ./... && go test ./...` 通过）；`repository` 子目录引用 `models "…/internal/models/<dir>"`；子目录 `event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 在 import 后向根注册包登记；非法目录名/越界路径和 `migration` 子目录均报错且不写文件。
+- **回归测试**：全部 17 类子目录生成与 package/路径断言；嵌套目录包名；`repository` 同目录模型导入；子目录注册代码与根注册导出 `Register`；非法路径/关键字/越界与 `migration` 拒绝；CLI `make handler admin/User`；生成项目集成测试编译/测试子目录生成物与 scoped 注册表；原有扁平生成不回归。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目集成测试覆盖全部 17 类子目录生成物的 tidy/build/test、子目录注册包 import 后的 scoped registry 校验与 serve smoke。
 - **状态**：已实现

@@ -16,9 +16,9 @@ func newMakeCmd() *cobra.Command {
 		kind  string
 		short string
 	}{
-		{"model", "generate internal/models/<name>.go"},
-		{"request", "generate internal/requests/<name>.go"},
-		{"event", "generate internal/events/<name>.go"},
+		{"model", "generate internal/models/[<dir>/]<name>.go"},
+		{"request", "generate internal/requests/[<dir>/]<name>.go"},
+		{"event", "generate internal/events/[<dir>/]<name>.go"},
 	}
 	hasFields := map[string]bool{}
 	for _, fk := range fieldKinds {
@@ -37,14 +37,27 @@ func newMakeCmd() *cobra.Command {
 		make.AddCommand(cmd)
 	}
 
+	shortShorts := map[string]string{
+		"handler": "generate internal/handlers/[<dir>/]<name>.go",
+		"test":    "generate internal/handlers/[<dir>/]<name>_test.go",
+		"service": "generate internal/services/[<dir>/]<name>.go",
+	}
 	for _, kind := range scaffold.Kinds() {
 		if hasFields[kind] {
 			continue // handled above (has --fields)
 		}
 		k := kind
+		short := shortShorts[k]
+		if short == "" {
+			if k == "migration" {
+				short = "generate migrations/<ts>_<name>.sql (flat; goose requires root)"
+			} else {
+				short = "generate a " + k + " file ([<dir>/]<Name> supported)"
+			}
+		}
 		make.AddCommand(&cobra.Command{
 			Use:   k + " <Name>",
-			Short: "generate a " + k + " file",
+			Short: short,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return scaffold.Make(".", k, args[0], "")

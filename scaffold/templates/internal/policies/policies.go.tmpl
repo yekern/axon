@@ -33,6 +33,12 @@ func register(resource string, p auth.Policy) bool {
 	return true
 }
 
+// Register is the exported registration entry used by generated subpackages;
+// root-package generated files call register directly.
+func Register(resource string, p auth.Policy) bool {
+	return register(resource, p)
+}
+
 // Bind registers every collected policy in app's scoped PolicyRegistry.
 func Bind(app *axon.Application) {
 	mu.RLock()

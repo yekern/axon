@@ -42,6 +42,23 @@ func TestGeneratedProjectBuilds(t *testing.T) {
 		{"factory", "User"},
 		{"seeder", "User"},
 		{"policy", "UserProfile"},
+		{"model", "billing/Invoice"},
+		{"repository", "billing/Invoice"},
+		{"handler", "billing/Invoice"},
+		{"test", "billing/Invoice"},
+		{"service", "billing/Invoice"},
+		{"request", "billing/CreateInvoice"},
+		{"provider", "billing/Invoice"},
+		{"command", "billing/Sync"},
+		{"middleware", "billing/Auth"},
+		{"event", "billing/OrderPaid"},
+		{"listener", "billing/OrderPaid"},
+		{"job", "billing/SendMail"},
+		{"notification", "billing/InvoicePaid"},
+		{"policy", "billing/Post"},
+		{"task", "billing/Cleanup"},
+		{"factory", "billing/Invoice"},
+		{"seeder", "billing/Invoice"},
 	} {
 		if err := Make(dir, gen.kind, gen.name, ""); err != nil {
 			t.Fatalf("Make %s %s: %v", gen.kind, gen.name, err)
@@ -60,7 +77,15 @@ import (
 	"github.com/yekern/axon/seed"
 	"github.com/yekern/axon/support"
 
+	_ "example.com/demo/database/factories/billing"
+	_ "example.com/demo/database/seeders/billing"
 	"example.com/demo/examples"
+	_ "example.com/demo/internal/events/billing"
+	appjobs "example.com/demo/internal/jobs"
+	_ "example.com/demo/internal/jobs/billing"
+	_ "example.com/demo/internal/listeners/billing"
+	_ "example.com/demo/internal/policies/billing"
+	_ "example.com/demo/internal/tasks/billing"
 )
 
 type UserProfile struct{}
@@ -74,7 +99,7 @@ func TestScopedRegistrations(t *testing.T) {
 	if err := (AppServiceProvider{}).Register(a); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"posts", "user"} {
+	for _, name := range []string{"posts", "user", "invoice"} {
 		if !containsName(a.Factories().Names(), name) {
 			t.Fatalf("scoped factories = %v, missing %q", a.Factories().Names(), name)
 		}
@@ -88,11 +113,16 @@ func TestScopedRegistrations(t *testing.T) {
 			t.Fatalf("global seeder registry unexpectedly contains %q", name)
 		}
 	}
-	if !containsName(a.PolicyRegistry().Names(), "userprofile") {
-		t.Fatalf("scoped policies = %v, missing userprofile", a.PolicyRegistry().Names())
+	for _, name := range []string{"userprofile", "post"} {
+		if !containsName(a.PolicyRegistry().Names(), name) {
+			t.Fatalf("scoped policies = %v, missing %q", a.PolicyRegistry().Names(), name)
+		}
+		if containsName(auth.DefaultPolicyRegistry().Names(), name) {
+			t.Fatalf("global policy registry unexpectedly contains %q", name)
+		}
 	}
-	if containsName(auth.DefaultPolicyRegistry().Names(), "userprofile") {
-		t.Fatal("global policy registry unexpectedly contains userprofile")
+	if !containsName(appjobs.Topics(), "send_mail") {
+		t.Fatalf("jobs registry = %v, missing send_mail", appjobs.Topics())
 	}
 	a.RegisterPolicy("userprofile", allowProfilePolicy{})
 	if !examples.CanUpdate(a, &support.Identity{UserID: "u1"}, &UserProfile{}) {

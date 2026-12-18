@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,44 @@ import (
 // '.'), so a name can never traverse out of the project directory. A leading
 // letter is required: names starting with '_' would produce Go-ignored files.
 var nameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// dirSegmentRe restricts subdirectory segments to lowercase Go identifiers so
+// every generated path stays inside the kind's target directory and the
+// last segment is a valid package name.
+var dirSegmentRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// splitMakeName splits an optional "<dir>/" prefix from a make name. Every Go
+// kind accepts a subdirectory; migration stays flat because goose only reads
+// migrations/*.sql at the configured root. pkg is the package name for
+// subdirectory output (the last directory segment); it is empty for the flat
+// root case.
+func splitMakeName(kind, name string) (subdir, base, pkg string, err error) {
+	if name == "" {
+		return "", "", "", fmt.Errorf("scaffold: name is empty")
+	}
+	if strings.Contains(name, `\`) {
+		return "", "", "", fmt.Errorf("scaffold: invalid name %q (backslash is not allowed)", name)
+	}
+	parts := strings.Split(name, "/")
+	base = parts[len(parts)-1]
+	if len(parts) > 1 {
+		if kind == "migration" {
+			return "", "", "", fmt.Errorf("scaffold: make migration does not support subdirectories (goose reads migrations/*.sql at the root)")
+		}
+		dirs := parts[:len(parts)-1]
+		for _, seg := range dirs {
+			if !dirSegmentRe.MatchString(seg) || token.IsKeyword(seg) {
+				return "", "", "", fmt.Errorf("scaffold: invalid subdirectory %q (use lowercase Go identifier segments such as admin or api/v1)", seg)
+			}
+		}
+		subdir = strings.Join(dirs, "/")
+		pkg = dirs[len(dirs)-1]
+	}
+	if !nameRe.MatchString(base) {
+		return "", "", "", fmt.Errorf("scaffold: invalid name %q (must match %s)", base, nameRe)
+	}
+	return subdir, base, pkg, nil
+}
 
 // Field is a parsed model field (name:type from --fields).
 type Field struct {
@@ -43,6 +82,8 @@ func ParseFields(spec string) ([]Field, error) {
 type makeData struct {
 	Package     string
 	Module      string // go module path from go.mod
+	Subdir      string // optional slash-separated subdirectory under the kind's target
+	ModelImport string // models package import path matching Subdir (for repository)
 	FileName    string // snake_case
 	TypeName    string // PascalCase
 	ResourceKey string // canonical auth policy resource key (letters/digits lowercase)
@@ -152,11 +193,14 @@ func DetectProject(dir string) (string, error) {
 // dir. name may be snake_case or PascalCase; the file name is snake_case and
 // the type name PascalCase. fieldsSpec is the --fields string (model only).
 func Make(dir, kind, name, fieldsSpec string) error {
-	if name == "" {
-		return fmt.Errorf("scaffold: name is empty")
+	if kind != "migration" {
+		if _, ok := kinds[kind]; !ok {
+			return fmt.Errorf("scaffold: unknown kind %q (want one of %s)", kind, strings.Join(Kinds(), "/"))
+		}
 	}
-	if !nameRe.MatchString(name) {
-		return fmt.Errorf("scaffold: invalid name %q (must match %s)", name, nameRe)
+	subdir, baseName, pkg, err := splitMakeName(kind, name)
+	if err != nil {
+		return err
 	}
 	module, err := DetectProject(dir)
 	if err != nil {
@@ -164,9 +208,14 @@ func Make(dir, kind, name, fieldsSpec string) error {
 	}
 
 	data := makeData{
-		Module:   module,
-		FileName: toSnake(name),
-		TypeName: toPascal(name),
+		Module:      module,
+		Subdir:      subdir,
+		ModelImport: module + "/internal/models",
+		FileName:    toSnake(baseName),
+		TypeName:    toPascal(baseName),
+	}
+	if subdir != "" {
+		data.ModelImport += "/" + subdir
 	}
 	data.ResourceKey = canonicalResourceKey(data.TypeName)
 	if data.TypeName == "" {
@@ -224,11 +273,11 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		}
 	}
 
-	spec, ok := kinds[kind]
-	if !ok {
-		return fmt.Errorf("scaffold: unknown kind %q (want one of %s)", kind, strings.Join(Kinds(), "/"))
-	}
+	spec := kinds[kind]
 	data.Package = spec.pkg
+	if pkg != "" {
+		data.Package = pkg
+	}
 	if kind == "model" || kind == "event" || kind == "request" {
 		fields, err := ParseFields(fieldsSpec)
 		if err != nil {
@@ -241,7 +290,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 		data.Fields = fields
 		data.Imports = imports
 	}
-	dst := filepath.Join(dir, spec.target, spec.prefix+data.FileName+spec.suffix+spec.ext)
+	dst := filepath.Join(dir, spec.target, subdir, spec.prefix+data.FileName+spec.suffix+spec.ext)
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("scaffold: %s already exists (refusing to overwrite)", dst)
 	} else if !os.IsNotExist(err) {

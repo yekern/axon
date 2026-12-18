@@ -137,11 +137,12 @@ go run .
 | `axon make factory <Name>` | `database/factories/<name>.go` | 包内收集,`factories.Bind(app)` 显式装配到 Application-scoped registry |
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | 包内收集,`seeders.Bind(app)` 显式装配并注入 app-scoped 依赖 |
 
-- 注册表接线:`internal/events`/`internal/listeners`/`internal/tasks` 由对应的 `EventServiceProvider`/`CronServiceProvider` 绑定;`internal/jobs` 由 `worker` 命令导入;`internal/policies`、`database/factories`、`database/seeders` 由包内收集器登记条目,再由 `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表(不再 blank import,也不写框架全局默认 registry;`seeders.Bind` 注入 app-scoped DB/factory)。`make` 新增的同类文件都会在下次启动时自动装配,无需改 provider。
+- 注册表接线:`internal/events`/`internal/listeners`/`internal/tasks` 由对应的 `EventServiceProvider`/`CronServiceProvider` 绑定;`internal/jobs` 由 `worker` 命令导入;`internal/policies`、`database/factories`、`database/seeders` 由包内收集器登记条目,再由 `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表(不再 blank import,也不写框架全局默认 registry;`seeders.Bind` 注入 app-scoped DB/factory)。根目录 `make` 新增的同类文件在下次启动时自动装配;子目录生成的文件是独立 Go 包,需在模块 Provider/装配处 import 该子包(可空白导入)才会触发 `init`/包初始化。
 - 业务装配:`app/providers.go` 定义 `ServiceProvider` 接口并用 `providerList(...)` 聚合 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`;框架内置能力仍由 `bootstrap`(kernel)装配,不在模板里再建容器或两阶段。最小 boot profile 也会顺序执行 Providers,以便注入 DB/路由/任务注册;但只提供轻量依赖(见上节)。
 - 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
 - `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
 - 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
+- 子目录:除 `migration` 外全部 17 类 Go 生成器支持 `axon make <kind> <dir>/<Name>`(如 `axon make handler admin/User` → `internal/handlers/admin/user.go`, `package admin`;`axon make provider billing/Invoice` → `app/billing/provider_invoice.go`;`axon make command billing/Sync` → `app/console/billing/sync.go`);多级目录如 `api/v1/User` 的包名为最后一级 `v1`,`test` 与 `handler` 同目录,`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包。目录段须为小写 Go 标识符(字母开头,仅小写字母/数字/下划线,非关键字)。`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 的子目录文件属于独立包,需在模块 Provider/装配处 import 该子包(可空白导入)才会注册。`migration` 保持扁平 `migrations/*.sql`(goose 只扫描根目录)。
 - 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils),随 `go build ./...` 编译校验,可按需复制到业务;`config/` 带 `config.go` 注册表与 `payment.go` 业务配置段示例,`payment.toml` / `config.toml [payment]` 合并覆盖默认值。
 
 ## 4. 示例与验证
@@ -163,7 +164,10 @@ axon make model Tag --fields "name:string"
 axon make repository Tag
 axon make handler Backup
 axon make test Backup
-axon make event OrderPaid --fields "order_id:string amount:int"
+axon make handler admin/User
+axon make model billing/Invoice
+axon make repository billing/Invoice
+axon make event billing/OrderPaid --fields "order_id:string amount:int"
 axon make listener OrderPaid
 axon make job SendMail
 axon make notification OrderPaid

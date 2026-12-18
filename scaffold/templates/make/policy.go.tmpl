@@ -1,7 +1,8 @@
-package policies
+package {{.Package}}
 
 import (
-	"github.com/yekern/axon/auth"
+{{if .Subdir}}	policies "{{.Module}}/internal/policies"
+{{end}}	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/support"
 )
 
@@ -21,4 +22,4 @@ func (p *{{.TypeName}}Policy) Authorize(id *support.Identity, action string, res
 	return false
 }
 
-var _ = register("{{.ResourceKey}}", &{{.TypeName}}Policy{})
+var _ = {{if .Subdir}}policies.Register{{else}}register{{end}}("{{.ResourceKey}}", &{{.TypeName}}Policy{})

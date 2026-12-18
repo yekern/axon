@@ -1,9 +1,10 @@
-package events
+package {{.Package}}
 
 import (
 {{if .Imports}}{{range .Imports}}	"{{.}}"
 {{end}}{{end}}	"github.com/yekern/axon/event"
-)
+{{if .Subdir}}	events "{{.Module}}/internal/events"
+{{end}})
 
 // {{.TypeName}} is the {{.FileName}} event. Fields are JSON-tagged so the
 // queue bridge can serialize/deserialize it.
@@ -15,5 +16,5 @@ type {{.TypeName}} struct {
 func (*{{.TypeName}}) Name() string { return "{{.FileName}}" }
 
 func init() {
-	Register("{{.FileName}}", func() event.Event { return &{{.TypeName}}{} })
+	{{if .Subdir}}events.Register{{else}}Register{{end}}("{{.FileName}}", func() event.Event { return &{{.TypeName}}{} })
 }

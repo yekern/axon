@@ -1,11 +1,12 @@
-package repositories
+package {{.Package}}
 
 import (
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/database"
 
-	"{{.Module}}/internal/models"
-)
+{{if .Subdir}}	models "{{.ModelImport}}"
+{{else}}	"{{.ModelImport}}"
+{{end}})
 
 // {{.TypeName}}Repository wraps database.Repository for models.{{.TypeName}}.
 // Generate the model first (`make model {{.TypeName}}`) so the type exists.

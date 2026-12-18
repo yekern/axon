@@ -1,11 +1,12 @@
-package seeders
+package {{.Package}}
 
 import (
 	"context"
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/seed"
-)
+{{if .Subdir}}	seeders "{{.Module}}/database/seeders"
+{{end}})
 
 // {{.TypeName}}Seeder seeds {{.FileName}} data.
 type {{.TypeName}}Seeder struct{}
@@ -15,6 +16,6 @@ func (s *{{.TypeName}}Seeder) Run(ctx context.Context) error {
 	return nil
 }
 
-var _ = register("{{.FileName}}", func(*axon.Application) seed.Seeder {
+var _ = {{if .Subdir}}seeders.Register{{else}}register{{end}}("{{.FileName}}", func(*axon.Application) seed.Seeder {
 	return &{{.TypeName}}Seeder{}
 })

@@ -1,15 +1,16 @@
-package factories
+package {{.Package}}
 
 import (
 	"github.com/brianvoe/gofakeit/v7"
 
 	"github.com/yekern/axon/factory"
-)
+{{if .Subdir}}	factories "{{.Module}}/database/factories"
+{{end}})
 
 // {{.TypeName}}Factory registers the "{{.FileName}}" factory definition.
 // Replace map[string]any with your model type (e.g. internal/models.{{.TypeName}})
 // and the placeholder fields with the real ones.
-var _ = register("{{.FileName}}", func(r *factory.Registry) {
+var _ = {{if .Subdir}}factories.Register{{else}}register{{end}}("{{.FileName}}", func(r *factory.Registry) {
 	factory.DefineIn(r, "{{.FileName}}", func(f *gofakeit.Faker) map[string]any {
 		return map[string]any{
 			"name":  f.Name(),

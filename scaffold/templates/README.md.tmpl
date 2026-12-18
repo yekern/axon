@@ -57,7 +57,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - Database: starter `internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`go run . migrate && go run . seed` 后可通过 `examples/database.go` 的 `CreatePostDemo` 读写。
 - Console: `app/console/hello.go` 演示惰性 boot；`app/console/token.go` 演示 JWT 签发；`app/console/worker.go` 演示异步消费者。
 - Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
-- Policy/Factory/Seeder: `internal/policies`、`database/factories`、`database/seeders` 不使用框架全局注册表；生成的条目由包内收集、`AppServiceProvider.Register` 显式调用 `Bind(app)` 写入当前 Application-scoped registry。新增文件后无需 blank import，重新启动即由同一 Provider 装配。
+- Policy/Factory/Seeder: `internal/policies`、`database/factories`、`database/seeders` 不使用框架全局注册表；生成的条目由包内收集、`AppServiceProvider.Register` 显式调用 `Bind(app)` 写入当前 Application-scoped registry。根目录新增文件后无需 blank import，重新启动即由同一 Provider 装配；子目录生成的是独立 Go 包，需在模块 Provider/装配处 import（可 blank import）才会触发 init/包内收集。
 - Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
 - Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`；邮件/短信直发见 `examples/mail_sms.go`。
 - 测试: `go test ./...`；HTTP 测试可参考 `axon make test <Name>` 生成的 handler 测试与 Axon `testutil` 包。
@@ -107,6 +107,8 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `axon make migration create_users` | `migrations/<ts>_create_users.sql` | goose Up/Down 迁移 |
 | `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（包内收集，由 `factories.Bind(app)` 显式装配） |
 | `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（包内收集，由 `seeders.Bind(app)` 显式装配） |
+
+子目录：除 `migration` 外全部 17 类 Go 生成器支持 `axon make <kind> <dir>/<Name>`（如 `axon make handler admin/User` → `internal/handlers/admin/user.go`，`package admin`；`axon make model billing/Invoice` + `axon make repository billing/Invoice` → `internal/{models,repositories}/billing/invoice.go`）；支持多级目录，包名取最后一级目录，`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 的子目录包需在模块装配处 import（可空白导入）才能触发注册；`migration` 保持 `migrations/*.sql` 扁平输出（goose 只扫描根目录）。
 
 注册约定：`internal/{events,listeners,jobs,tasks}` 使用包内注册表并在对应 ServiceProvider/Cron/worker 显式绑定；`internal/policies` 与 `database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
 

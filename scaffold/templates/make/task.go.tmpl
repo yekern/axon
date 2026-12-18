@@ -1,15 +1,16 @@
-package tasks
+package {{.Package}}
 
 import (
 	"context"
 
 	"github.com/yekern/axon/cron"
-)
+{{if .Subdir}}	tasks "{{.Module}}/internal/tasks"
+{{end}})
 
 // The task is registered in init via the internal/tasks registry; app/providers.go
 // applies registered tasks to app.Cron(), and `serve` starts the scheduler.
 func init() {
-	Register(func(s *cron.Scheduler) error {
+	{{if .Subdir}}tasks.Register{{else}}Register{{end}}(func(s *cron.Scheduler) error {
 		return s.Add("@every 1h", "{{.FileName}}", func(ctx context.Context) error {
 			// TODO: implement task "{{.FileName}}".
 			// Use cron.WithTimeout(time.Minute) if you want a per-run context timeout.

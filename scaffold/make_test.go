@@ -397,6 +397,143 @@ func TestMakeModelTimeImport(t *testing.T) {
 	}
 }
 
+func TestMakeSubdirectory(t *testing.T) {
+	dir := projectDir(t)
+	if err := Make(dir, "handler", "admin/User", ""); err != nil {
+		t.Fatalf("Make handler admin/User: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/handlers/admin/user.go"))
+	if err != nil {
+		t.Fatalf("subdir handler file missing: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{"package admin", "type UserHandler struct", "func NewUserHandler()"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("admin/user.go missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "handler", "admin/User", ""); err == nil {
+		t.Fatal("re-running make on an existing subdir file should fail")
+	}
+	if err := Make(dir, "test", "admin/User", ""); err != nil {
+		t.Fatalf("Make test admin/User: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "internal/handlers/admin/user_test.go"))
+	if err != nil {
+		t.Fatalf("subdir handler test missing: %v", err)
+	}
+	got = string(b)
+	for _, want := range []string{"package admin", "func TestUserHandlerIndex(t *testing.T)", "NewUserHandler()"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("admin/user_test.go missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "service", "billing/api/Invoice", ""); err != nil {
+		t.Fatalf("Make service billing/api/Invoice: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "internal/services/billing/api/invoice.go"))
+	if err != nil {
+		t.Fatalf("nested service file missing: %v", err)
+	}
+	got = string(b)
+	for _, want := range []string{"package api", "type InvoiceService struct", "func NewInvoiceService()"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("billing/api/invoice.go missing %q:\n%s", want, got)
+		}
+	}
+	if err := Make(dir, "request", "billing/CreateInvoice", "due_at:time.Time"); err != nil {
+		t.Fatalf("Make request billing/CreateInvoice: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "internal/requests/billing/create_invoice.go"))
+	if err != nil {
+		t.Fatalf("subdir request file missing: %v", err)
+	}
+	got = string(b)
+	for _, want := range []string{"package billing", `"time"`, "type CreateInvoiceRequest struct", "DueAt time.Time"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("billing/create_invoice.go missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestMakeSubdirectoryAllKinds(t *testing.T) {
+	dir := projectDir(t)
+	cases := []struct {
+		kind, name, path, pkg string
+		wants                 []string
+	}{
+		{"model", "billing/Invoice", "internal/models/billing/invoice.go", "billing", []string{"package billing", "type Invoice struct", "database.Model"}},
+		{"repository", "billing/Invoice", "internal/repositories/billing/invoice.go", "billing", []string{"package billing", `models "example.com/demo/internal/models/billing"`, "database.Repository[models.Invoice]", "func NewInvoiceRepository(app *axon.Application)"}},
+		{"handler", "billing/Invoice", "internal/handlers/billing/invoice.go", "billing", []string{"package billing", "type InvoiceHandler struct", "func NewInvoiceHandler()"}},
+		{"test", "billing/Invoice", "internal/handlers/billing/invoice_test.go", "billing", []string{"package billing", "func TestInvoiceHandlerIndex(t *testing.T)", "NewInvoiceHandler()"}},
+		{"service", "billing/Invoice", "internal/services/billing/invoice.go", "billing", []string{"package billing", "type InvoiceService struct", "func NewInvoiceService()"}},
+		{"request", "billing/CreateInvoice", "internal/requests/billing/create_invoice.go", "billing", []string{"package billing", "type CreateInvoiceRequest struct", "func (r *CreateInvoiceRequest) Bind"}},
+		{"provider", "billing/Invoice", "app/billing/provider_invoice.go", "billing", []string{"package billing", "type InvoiceServiceProvider struct"}},
+		{"command", "billing/Sync", "app/console/billing/sync.go", "billing", []string{"package billing", "type SyncCommand struct", "func NewSync()"}},
+		{"middleware", "billing/Auth", "app/billing/middleware_auth.go", "billing", []string{"package billing", "func AuthMiddleware() router.MiddlewareFunc"}},
+		{"event", "billing/OrderPaid", "internal/events/billing/order_paid.go", "billing", []string{"package billing", `events "example.com/demo/internal/events"`, `events.Register("order_paid"`}},
+		{"listener", "billing/OrderPaid", "internal/listeners/billing/order_paid.go", "billing", []string{"package billing", `listeners "example.com/demo/internal/listeners"`, `listeners.Handle("order_paid"`}},
+		{"job", "billing/SendMail", "internal/jobs/billing/send_mail.go", "billing", []string{"package billing", `jobs "example.com/demo/internal/jobs"`, `jobs.Register("send_mail"`}},
+		{"notification", "billing/InvoicePaid", "internal/notifications/billing/invoice_paid.go", "billing", []string{"package billing", "type InvoicePaid struct"}},
+		{"policy", "billing/Post", "internal/policies/billing/post.go", "billing", []string{"package billing", `policies "example.com/demo/internal/policies"`, `policies.Register("post"`}},
+		{"task", "billing/Cleanup", "internal/tasks/billing/cleanup.go", "billing", []string{"package billing", `tasks "example.com/demo/internal/tasks"`, `tasks.Register(`}},
+		{"factory", "billing/User", "database/factories/billing/user.go", "billing", []string{"package billing", `factories "example.com/demo/database/factories"`, `factories.Register("user"`}},
+		{"seeder", "billing/User", "database/seeders/billing/user.go", "billing", []string{"package billing", `seeders "example.com/demo/database/seeders"`, `seeders.Register("user"`}},
+	}
+	for _, tc := range cases {
+		if err := Make(dir, tc.kind, tc.name, ""); err != nil {
+			t.Fatalf("Make %s %s: %v", tc.kind, tc.name, err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, tc.path))
+		if err != nil {
+			t.Fatalf("%s file %s missing: %v", tc.kind, tc.path, err)
+		}
+		got := string(b)
+		if !strings.Contains(got, "package "+tc.pkg) {
+			t.Errorf("%s file does not use package %s:\n%s", tc.kind, tc.pkg, got)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s file missing %q:\n%s", tc.kind, want, got)
+			}
+		}
+	}
+	// Nested paths use the final segment as package name.
+	if err := Make(dir, "handler", "api/v1/Shipment", ""); err != nil {
+		t.Fatalf("Make handler api/v1/Shipment: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "internal/handlers/api/v1/shipment.go"))
+	if err != nil {
+		t.Fatalf("nested handler file missing: %v", err)
+	}
+	for _, want := range []string{"package v1", "type ShipmentHandler struct"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("nested handler file missing %q:\n%s", want, b)
+		}
+	}
+}
+
+func TestMakeSubdirectoryValidation(t *testing.T) {
+	dir := projectDir(t)
+	for _, name := range []string{
+		"/User", "admin/", "admin//User", "../User", "admin/../User", "Admin/User", "type/User", `admin\User`, "admin/user-name",
+	} {
+		if err := Make(dir, "handler", name, ""); err == nil {
+			t.Errorf("Make handler accepted invalid path %q", name)
+		}
+	}
+	if err := Make(dir, "migration", "admin/User", ""); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("Make migration admin/User err = %v, want migration subdirectory rejection", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "internal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("invalid make calls wrote files under internal/: %v", entries)
+	}
+}
+
 func TestMakeNonProjectDir(t *testing.T) {
 	dir := t.TempDir() // no go.mod
 	if err := Make(dir, "model", "User", ""); err == nil {

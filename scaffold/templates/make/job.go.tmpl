@@ -1,10 +1,11 @@
-package jobs
+package {{.Package}}
 
 import (
 	"context"
 
 	"github.com/yekern/axon/queue"
-)
+{{if .Subdir}}	jobs "{{.Module}}/internal/jobs"
+{{end}})
 
 // {{.TypeName}}Job handles messages on the "{{.FileName}}" topic. The starter
 // worker command consumes every topic registered in internal/jobs.
@@ -24,5 +25,5 @@ func (j *{{.TypeName}}Job) Handle(ctx context.Context, msg *queue.Message) error
 }
 
 func init() {
-	Register("{{.FileName}}", New{{.TypeName}}Job().Handle)
+	{{if .Subdir}}jobs.Register{{else}}Register{{end}}("{{.FileName}}", New{{.TypeName}}Job().Handle)
 }

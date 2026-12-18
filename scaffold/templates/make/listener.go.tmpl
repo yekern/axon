@@ -1,13 +1,14 @@
-package listeners
+package {{.Package}}
 
 import (
 	"context"
 
 	"github.com/yekern/axon/event"
-)
+{{if .Subdir}}	listeners "{{.Module}}/internal/listeners"
+{{end}})
 
 func init() {
-	Handle("{{.FileName}}", Handle{{.TypeName}})
+	{{if .Subdir}}listeners.Handle{{else}}Handle{{end}}("{{.FileName}}", Handle{{.TypeName}})
 }
 
 // Handle{{.TypeName}} handles the "{{.FileName}}" event. Replace the TODO with
