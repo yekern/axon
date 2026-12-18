@@ -232,7 +232,7 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("routes.go missing group registration:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "app/routes/api.go"))
-	for _, want := range []string{`api.GET("/ping", ping.Ping)`, `api.GET("/me", auth.Me).Auth()`, `api.POST("/echo", ping.Echo).NoCSRF()`} {
+	for _, want := range []string{`api.GET("/ping", ping.Ping)`, `protected := api.Group("").Auth()`, `protected.GET("/me", auth.Me)`, `api.POST("/echo", ping.Echo).NoCSRF()`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("api.go missing starter route %q:\n%s", want, b)
 		}

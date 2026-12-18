@@ -50,7 +50,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 ## 已带示例
 
 - Web: `GET /` 渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + cookie + CSRF 表单（`views/prefs.html` 内的 `_csrf`）。
-- API: `GET /api/ping?name=axon` 演示 service 构造注入；`POST /api/echo` 演示 `requests.EchoRequest` + `c.BindAndValidate`（JSON 校验失败返回 422）；`GET /api/me` 演示 `.Auth()` JWT 保护（无 token 401）。
+- API: `GET /api/ping?name=axon` 演示 service 构造注入；`POST /api/echo` 演示 `requests.EchoRequest` + `c.BindAndValidate`（JSON 校验失败返回 422）；`GET /api/me` 演示受保护路由组 `.Auth()` JWT 保护（无 token 401）。
 - Auth: `go run . token:issue u1 --roles admin` 签发演示 token，再 `curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/me` 返回身份 JSON（见 `examples/auth.go`、`internal/handlers/auth.go`）。
 - WebSocket: `GET /ws` 已用 `.Auth()` 保护；浏览器用 `new WebSocket(url, ["Bearer", token])` 握手，连接建立后收到 welcome 帧（见 `app/routes/ws.go`、`examples/captcha_ws.go`）。
 - API 文档: `serve` 启动后访问 `GET /docs`（Scalar UI）与 `GET /openapi.json`（OpenAPI 3.0 JSON）；接口文档来自 `app/routes/api.go` 的 `.Summary/.Tags/.Query/.Request/.Response/.Auth/.Perm` 元数据与 `internal/requests` DTO 的 `json/form/query`、`validate` tag。`config.toml` 的 `[api_docs]` 控制开关/路径/标题；生产请关闭或保护文档路由，并将 Scalar 脚本下载到 `public/` 自托管后设置 `scalar_js_url`。
@@ -194,7 +194,7 @@ _ = app.Notifier().SendAsync(ctx, n)  // 走 queue，由 worker 消费
 
 ```go
 access, refresh, err := app.JWT().Default().Sign(&support.Identity{UserID: "1", Roles: []string{"user"}})
-// 路由: r.GET("/api/me", handler).Auth() / .Auth().Perm("user:read")
+// 路由: protected := api.Group("").Auth().Guard("admin"); protected.GET("/me", handler).Perm("user:read")
 // 请求内: c.Identity()、c.Can("update", post)
 ```
 

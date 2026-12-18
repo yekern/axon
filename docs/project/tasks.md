@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T153）
+## 阶段 13 · 增量功能（T149–T154）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1896,4 +1896,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；默认 provider/middleware 生成到 `app/providers/<name>.go`、`app/middleware/<name>.go`（package providers/middleware）且不再写 app 根；子目录生成到 `app/providers/<dir>/<name>.go`、`app/middleware/<dir>/<name>.go`；生成项目可编译测试。
 - **回归测试**：默认/子目录 provider & middleware 路径、包名与 import 提示断言；旧根路径不再生成断言；生成项目集成测试包含默认与子目录 provider/middleware 生成物并 tidy/build/test。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过。
+- **状态**：已实现
+
+### T154 路由组级 Auth/Guard 元数据继承（P2）
+
+- **来源**：2026-12-18 使用反馈「路由每条都要写 Auth 和 Guard 不方便；公开接口写上面，再建一个组标注需要登录和使用哪个 Guard，组下路由应自动继承」。
+- **行为**：`router.Group` 新增链式 `Auth()`、`AuthOptional()`、`Guard(name)`；组级元数据在路由注册时复制到 `Route`，并继承给之后创建的子组；路由级 `.Auth()/.AuthOptional()/.Guard()` 可覆盖组级值。组级 `.Auth()` 同样触发 `buildChain` 的 `AuthRequired` CSRF 豁免、OpenAPI 安全声明与启动期 `authFactory` 校验；权限码 `.Perm(...)` 与 `.Name(...)` 仍按路由声明；匿名分组/早期路由不受之后组级设置影响。生成项目 `app/routes/api.go` 示例改为公开路由在上、受保护子组 `api.Group("").Auth()` 在下；同步 HTTP/Auth/中间件/核心架构文档与生成模板说明。
+- **文件**：`router/{group.go,router.go,group_test.go}`、`scaffold/templates/app/routes/api.go.tmpl`、`scaffold/scaffold_test.go`、`scaffold/integration_test.go`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/AGENTS.md.tmpl`、`docs/manual/{http.md,auth.md,api-docs.md}`、`docs/architecture/{middleware.md,core-architecture.md,scaffold.md}`
+- **验收线**：`go test ./router ./apidoc ./scaffold -short -count=1`、`go test ./middleware ./bootstrap -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；组级 Auth/Guard 应用于组内所有方法、嵌套子组继承、路由级覆盖、外部公开路由保持匿名；生成项目 `/api/me` 无 token 返回 401。
+- **回归测试**：`router/group_test.go` 覆盖组级 Auth/AuthOptional/Guard、嵌套继承、路由覆盖、外部匿名与运行时 authFactory 参数；脚手架模板测试与生成项目集成测试覆盖受保护子组 `api.Group("").Auth()` 及运行时 401。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./router ./apidoc ./scaffold -short -count=1`、`go test ./middleware ./bootstrap -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目 `/api/me` 无 token 返回 401。
 - **状态**：已实现

@@ -71,7 +71,9 @@ func (r *Router) Use(mws ...MiddlewareFunc) {
 	r.global = append(r.global, mws...)
 }
 
-// Group returns a route group under path with the given middleware.
+// Group returns a route group under path with the given middleware. Configure
+// shared auth/guard metadata fluently via Group.Auth, Group.AuthOptional, and
+// Group.Guard before adding routes.
 func (r *Router) Group(path string, mws ...MiddlewareFunc) *Group {
 	return &Group{router: r, prefix: path, mws: mws}
 }

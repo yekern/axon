@@ -34,7 +34,7 @@ go test ./...
 
 关键约定：
 
-- 路由在 `app/routes/`，由 `routes.Register(r)` 统一注册；新增路由文件后在其中调用，并为 API 路由补充 `.Summary/.Tags/.Query/.Request/.Response/.Auth/.Perm` 元数据以生成 OpenAPI。
+- 路由在 `app/routes/`，由 `routes.Register(r)` 统一注册；新增路由文件后在其中调用，并为 API 路由补充 `.Summary/.Tags/.Query/.Request/.Response/.Auth/.Perm` 元数据以生成 OpenAPI。组级 `.Auth()/.AuthOptional()/.Guard()` 会继承到组内后续路由与子组，单条路由可覆盖。
 - Provider 生成在 `app/providers/<name>.go`（`package providers`），在 `app/providers.go` import 生成包并加入 `providerList(...)`；中间件生成在 `app/middleware/<name>.go`（`package middleware`），在 `app/middleware.go` import 生成包并加入 `Middleware()` 列表；业务命令在 `app/console/` 并通过 `app.Commands` 暴露。
 - `internal/{events,listeners,jobs,tasks}` 通过包内注册表 + 对应 Provider 显式绑定；`internal/policies`、`database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式 `Bind(app)` 到 Application-scoped registry；不要依赖全局 registry 或 blank import。
 - 生产环境禁止 `AutoMigrate`：模型变更写 `database/migrations/*.sql`（goose Up/Down）并运行 `go run . migrate`。

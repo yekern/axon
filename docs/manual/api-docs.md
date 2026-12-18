@@ -43,7 +43,7 @@ api.POST("/echo", ping.Echo).NoCSRF().Name("api.echo").
 自动推导:
 
 - 路径参数: Gin 风格 `/users/:id`、`/files/*rest` 自动转换为 OpenAPI `/users/{id}`、`/files/{rest}`,声明 required path 参数。
-- 认证与权限: `.Auth()` -> `security: [{bearerAuth: []}]`;`.AuthOptional()` 允许匿名;`.Guard("admin")` -> `bearerAuth_admin`;`.Perm("user:read")` -> `x-required-permissions`;未 `.NoCSRF()` 的非安全方法 -> `x-csrf-required: true`。
+- 认证与权限: `.Auth()` -> `security: [{bearerAuth: []}]`;`.AuthOptional()` 允许匿名;`.Guard("admin")` -> `bearerAuth_admin`;`.Perm("user:read")` -> `x-required-permissions`;未 `.NoCSRF()` 的非安全方法 -> `x-csrf-required: true`。组级 `.Auth()/.AuthOptional()/.Guard()` 会继承到组内路由,生成的文档元数据与路由级声明一致。
 - 响应信封: 统一包裹 `code/message/data/request_id`,并引用标准 `pagination`、`cursor` schema;`.Auth()` 自动补 401,`.Perm()` 自动补 403。
 - 未写任何文档元数据的普通路由仍会生成基础 operation(operationId 为 `method_path`),便于渐进补齐。
 

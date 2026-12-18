@@ -30,7 +30,12 @@
 ```go
 func (r *Router) Use(mws ...MiddlewareFunc)                       // 全局
 func (r *Router) Group(path string, mws ...MiddlewareFunc) *Group // 分组
+func (g *Group) Auth() *Group                                     // 组内后续路由继承 AuthRequired
+func (g *Group) AuthOptional() *Group                             // 组内后续路由继承 AuthOptional
+func (g *Group) Guard(name string) *Group                         // 组内后续路由继承 guard
 ```
+
+- 组级 `Auth/AuthOptional/Guard` 元数据在路由注册时复制到 `Route`,子组创建时继承父组设置;路由级 `.Auth()/.AuthOptional()/.Guard()` 覆盖组级值。鉴权/权限中间件仍按第 13 步插入,组中间件与路由级中间件执行顺序不变。
 
 ## 2. CORS
 

@@ -225,6 +225,15 @@ func containsName(names []string, want string) bool {
 	waitHTTP(t, exited, baseURL+"/healthz", "", logFile.Name())
 	waitHTTP(t, exited, baseURL+"/api/ping?name=verify", "verify", logFile.Name())
 	waitHTTP(t, exited, baseURL+"/openapi.json", `"openapi"`, logFile.Name())
+	// The generated /api/me route sits in a group-level Auth() subgroup.
+	resp, err := http.Get(baseURL + "/api/me")
+	if err != nil {
+		t.Fatalf("GET /api/me: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET /api/me status = %d, want 401", resp.StatusCode)
+	}
 
 	if err := serve.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM serve: %v", err)

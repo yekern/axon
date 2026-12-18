@@ -40,16 +40,23 @@ trust_proxy = false
 // app/routes/api.go
 func registerAPI(r *router.Router) {
     api := r.Group("/api")
+    // 公开路由
     api.GET("/ping", h.Ping).Name("api.ping")
-    api.GET("/me", h.Me).Auth()
-    api.GET("/admin", h.Admin).Guard("admin").Auth().Perm("admin:all")
     api.POST("/echo", h.Echo).NoCSRF()
-    api.GET("/optional", h.Optional).AuthOptional()
+
+    // 受保护组：组内后续路由自动继承 AuthRequired + admin guard
+    protected := api.Group("").Auth().Guard("admin")
+    protected.GET("/me", h.Me)
+    protected.GET("/admin", h.Admin).Perm("admin:all")
+    // 组内单条路由可覆盖组级设置
+    protected.GET("/optional", h.Optional).AuthOptional()
+    protected.GET("/user-api", h.UserAPI).Guard("user")
+
     api.GET("/healthcheck", h.Check).Raw() // 绕过全局中间件(仅内部显式使用)
 }
 ```
 
-- `Group(path, mws...)`:分组前缀 + 组中间件;`r.Use(mws...)`:业务全局中间件(在框架固定链之后、组/路由中间件之前)。
+- `Group(path, mws...)`:分组前缀 + 组中间件;`r.Use(mws...)`:业务全局中间件(在框架固定链之后、组/路由中间件之前)。组级 `.Auth()`/`.AuthOptional()`/`.Guard(name)` 为后续加入该组的路由及之后创建的子组设置默认鉴权元数据;路由级 `.Auth()/.AuthOptional()/.Guard()` 可覆盖,权限码 `.Perm()` 与 `.Name()` 仍按路由声明;元数据在路由注册时快照,OpenAPI 安全声明与 CSRF 豁免自动沿用。
 - 路由方法:`GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD`;链式元数据:`Auth()`、`AuthOptional()`、`Guard(name)`、`Perm(perms...)`、`Name(name)`、`Middleware(mws...)`、`NoCSRF()`、`Raw()`。
 - 资源路由:`r.Resource("/posts", router.ResourceController{Index,Show,Store,Update,Destroy,...})`;拒绝未设置 action;PUT/PATCH 的 Update 路由名分别为`posts.update`/`posts.patch`;同名末段的不同前缀资源自动使用路径限定名(如`admin.users.index`);未匹配兜底:`r.Fallback(handler)`(GET/HEAD 404 自定义页)。
 - 命名路由 URL:`c.URL().To("api.ping", nil)`;模板内 `{{url "api.ping"}}`。

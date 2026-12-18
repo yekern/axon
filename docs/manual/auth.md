@@ -66,20 +66,31 @@ Token 通过 `Authorization: Bearer <access>` 发送;浏览器 WebSocket 可用 
 ## 3. 路由保护
 
 ```go
-// 需要登录;未登录返回 401 信封
-r.GET("/api/me", h.Me).Auth()
+// 公开接口放在组外(或组级 Auth 之前)
+r.GET("/api/ping", h.Ping)
 
-// 登录 + 权限码(all-of;权限码内可用 "|" 表示 any-of)
-r.GET("/api/posts", h.List).Auth().Perm("post:read")
-r.POST("/api/posts", h.Create).Auth().Perm("post:write")
-r.GET("/api/any", h.Any).Auth().Perm("post:read|post:write")
+// 组级鉴权:组内后续路由(及之后创建的子组)自动继承 AuthRequired 和 guard
+protected := r.Group("/api").Auth()
+protected.GET("/me", h.Me)
+protected.GET("/posts", h.List).Perm("post:read")
+protected.POST("/posts", h.Create).Perm("post:write")
+protected.GET("/any", h.Any).Perm("post:read|post:write")
+
+// 指定 guard:整个组统一使用 admin guard
+admin := r.Group("/admin").Auth().Guard("admin")
+admin.GET("/users", h.Users).Perm("admin:users")
+
+// 组内单条路由覆盖:可选登录 / 切换 guard / 重新声明 Auth
+admin.GET("/optional", h.Optional).AuthOptional()
 
 // 可选登录:有 token 注入 Identity,无 token 仍然继续
-r.GET("/api/feed", h.Feed).AuthOptional()
+r.GET("/feed", h.Feed).AuthOptional()
 
-// 指定 guard
-r.GET("/admin/users", h.Users).Guard("admin").Auth().Perm("admin:users")
+// 单条路由写法仍然可用
+r.GET("/me", h.Me).Auth()
 ```
+
+组级 `.Auth()/.AuthOptional()/.Guard(name)` 只影响调用之后通过该组注册的路由,以及之后创建的子组;路由级 `.Auth()/.AuthOptional()/.Guard()` 优先级更高。权限码 `.Perm(...)` 与 `.Name(...)` 仍按路由声明。
 
 也可手动在中间件链使用:
 
