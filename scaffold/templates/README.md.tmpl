@@ -37,7 +37,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 
 ## 目录结构
 
-- `app/`: 组合与接线（`providers.go` 汇总 `ServiceProvider` 与 Commands，`provider_*.go` 按领域装配 App/Route/Event/Cron，`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
+- `app/`: 组合与接线（`providers.go` 汇总 `ServiceProvider` 与 Commands，`provider_*.go` 按领域装配 App/Route/Event/Cron；`make provider`/`make middleware` 生成到子包 `app/providers/`、`app/middleware/`；`routes/` 路由，`console/` CLI 命令，`configure.go` 代码级配置）
 - `config/`: 业务类型化配置段（`payment.go` 示例：结构体 + 默认值 + 校验 + `init` 注册；`main.go` 传 `ConfigSections: config.Sections()`；可新增 `config/*.go`）
 - `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
 - `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n/utils）；随 `go build ./...` 编译校验，不影响运行入口
@@ -101,16 +101,16 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `axon make notification OrderPaid` | `internal/notifications/order_paid.go` | `notification.Notification` 多通道通知骨架（starter 已有 `welcome.go`，避免同名） |
 | `axon make policy Post` | `internal/policies/post.go` | `auth.Policy` 资源级授权骨架 + 包内收集，由 `policies.Bind(app)` 显式装配 |
 | `axon make task Cleanup` | `internal/tasks/cleanup.go` | cron 定时任务骨架 + 自动注册（`serve` 启动调度） |
-| `axon make provider User` | `app/provider_user.go` | `ServiceProvider` 骨架（实现 `Register`），加入 `app/providers.go` 的 `providerList(...)` |
+| `axon make provider User` | `app/providers/user.go`（`package providers`） | `ServiceProvider` 骨架（实现 `Register`），在 `app/providers.go` import 生成包并加入 `providerList(...)` |
 | `axon make command Sync` | `app/console/sync.go` | `CommandProvider` 骨架，追加到 `Commands` 切片 |
-| `axon make middleware Auth` | `app/middleware_auth.go` | 中间件骨架，返回 `AuthMiddleware()`，加入 `Middleware()` 切片 |
+| `axon make middleware Auth` | `app/middleware/auth.go`（`package middleware`） | 中间件骨架，返回 `AuthMiddleware()`，在 `app/middleware.go` import 生成包并加入 `Middleware()` 切片 |
 | `axon make migration create_users` | `database/migrations/<ts>_create_users.sql` | goose Up/Down 迁移（旧项目仅有顶层 `migrations/` 时沿用旧目录） |
 | `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（包内收集，由 `factories.Bind(app)` 显式装配） |
 | `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（包内收集，由 `seeders.Bind(app)` 显式装配） |
 
 子目录：除 `migration` 外全部 17 类 Go 生成器支持 `axon make <kind> <dir>/<Name>`（如 `axon make handler admin/User` → `internal/handlers/admin/user.go`，`package admin`；`axon make model billing/Invoice` + `axon make repository billing/Invoice` → `internal/{models,repositories}/billing/invoice.go`）；支持多级目录，包名取最后一级目录，`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 的子目录包需在模块装配处 import（可空白导入）才能触发注册；`migration` 保持 `database/migrations/*.sql` 扁平输出（goose 只扫描迁移目录根；旧项目仅有顶层 `migrations/` 时沿用旧目录）。
 
-注册约定：`internal/{events,listeners,jobs,tasks}` 使用包内注册表并在对应 ServiceProvider/Cron/worker 显式绑定；`internal/policies` 与 `database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
+注册约定：`internal/{events,listeners,jobs,tasks}` 使用包内注册表并在对应 ServiceProvider/Cron/worker 显式绑定；`internal/policies` 与 `database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`）；`make provider` 生成到 `app/providers/`，实现 `Register(*axon.Application) error` 后在 `app/providers.go` import 生成包并加入 `providerList(...)`；`make middleware` 生成到 `app/middleware/`，在 `app/middleware.go` import 生成包并加入 `Middleware()`；`Commands` 仍是显式切片。
 
 ## 能力用法速查
 

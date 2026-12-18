@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T152）
+## 阶段 13 · 增量功能（T149–T153）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1886,4 +1886,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go build ./...`、`go vet ./...`、`go test ./scaffold ./bootstrap/... ./database ./cmd/internal/axoncli -count=1` 通过；生成项目含 `database/migrations/00001_create_posts.sql` 且不含顶层 `migrations/`；`axon make migration` 写入 `database/migrations/`；旧项目仅顶层 `migrations/` 时 CLI 与 `make migration` 回退兼容；生成项目集成测试 migrate/seed/serve smoke 通过。
 - **回归测试**：模板单测路径；`make migration` 新路径/旧布局兼容；migrate CLI 新路径/旧布局回退；生成项目 `go mod tidy/build/test`、migrate/seed、serve smoke。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./bootstrap/internal/cli ./bootstrap ./database ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目集成测试覆盖新迁移目录的 tidy/build/test、migrate/seed 与 serve smoke。
+- **状态**：已实现
+
+### T153 `make provider`/`middleware` 默认输出到 `app/providers/` 与 `app/middleware/` 子包（P2）
+
+- **来源**：2026-12-18 使用反馈「make middleware 还有 provider 都直接写在 app 根目录下不好，应该放在子包下」。
+- **行为**：`axon make provider <Name>` 默认生成 `app/providers/<name>.go`（`package providers`，不再生成 `app/provider_<name>.go`）；`axon make middleware <Name>` 默认生成 `app/middleware/<name>.go`（`package middleware`，不再生成 `app/middleware_<name>.go`）。子目录前缀改为在对应子包下继续分层：`provider billing/Invoice` → `app/providers/billing/invoice.go`（`package billing`），`middleware billing/Auth` → `app/middleware/billing/auth.go`（`package billing`）；生成模板注释附带导入路径，`app/providers.go`/`app/middleware.go` 引导 import 生成包后加入 `providerList(...)`/`Middleware()`。其余 kind 路径与 17 类 Go 生成器子目录规则不变；starter 自带 `app/provider_*.go`/`app/middleware.go` 接线文件保持原位。
+- **文件**：`scaffold/make.go`、`scaffold/templates/make/{provider,middleware}.go.tmpl`、`scaffold/templates/app/{providers,middleware}.go.tmpl`、`scaffold/make_test.go`、`scaffold/integration_test.go`、`cmd/internal/axoncli/make.go`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/{AGENTS.md,SKILL.md}.tmpl`、`docs/architecture/{scaffold.md,framework-overview.md}`、`docs/manual/{cli-scaffold.md,project-structure.md}`
+- **验收线**：`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；默认 provider/middleware 生成到 `app/providers/<name>.go`、`app/middleware/<name>.go`（package providers/middleware）且不再写 app 根；子目录生成到 `app/providers/<dir>/<name>.go`、`app/middleware/<dir>/<name>.go`；生成项目可编译测试。
+- **回归测试**：默认/子目录 provider & middleware 路径、包名与 import 提示断言；旧根路径不再生成断言；生成项目集成测试包含默认与子目录 provider/middleware 生成物并 tidy/build/test。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过。
 - **状态**：已实现

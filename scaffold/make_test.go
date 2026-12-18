@@ -207,18 +207,22 @@ func TestMakeMiddleware(t *testing.T) {
 	if err := Make(dir, "middleware", "Auth", ""); err != nil {
 		t.Fatalf("Make middleware: %v", err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "app/middleware_auth.go"))
+	b, err := os.ReadFile(filepath.Join(dir, "app/middleware/auth.go"))
 	if err != nil {
 		t.Fatalf("middleware file missing: %v", err)
 	}
 	got := string(b)
-	for _, want := range []string{"package app", "func AuthMiddleware() router.MiddlewareFunc"} {
+	for _, want := range []string{
+		"package middleware",
+		`"example.com/demo/app/middleware"`,
+		"func AuthMiddleware() router.MiddlewareFunc",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("middleware file missing %q:\n%s", want, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "app/middleware/auth.go")); !os.IsNotExist(err) {
-		t.Errorf("old app/middleware/ target should not be used: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "app/middleware_auth.go")); !os.IsNotExist(err) {
+		t.Errorf("root app/middleware_auth.go should not be used: %v", err)
 	}
 }
 
@@ -378,13 +382,14 @@ func TestMakeProvider(t *testing.T) {
 	if err := Make(dir, "provider", "User", ""); err != nil {
 		t.Fatalf("Make provider: %v", err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "app/provider_user.go"))
+	b, err := os.ReadFile(filepath.Join(dir, "app/providers/user.go"))
 	if err != nil {
 		t.Fatalf("provider file missing: %v", err)
 	}
 	got := string(b)
 	for _, want := range []string{
-		"package app",
+		"package providers",
+		`"example.com/demo/app/providers"`,
 		"type UserServiceProvider struct{}",
 		"func (UserServiceProvider) Register(app *axon.Application) error",
 		"providerList(",
@@ -392,6 +397,9 @@ func TestMakeProvider(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("provider file missing %q:\n%s", want, got)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "app/provider_user.go")); !os.IsNotExist(err) {
+		t.Errorf("root app/provider_user.go should not be used: %v", err)
 	}
 }
 
@@ -490,9 +498,9 @@ func TestMakeSubdirectoryAllKinds(t *testing.T) {
 		{"test", "billing/Invoice", "internal/handlers/billing/invoice_test.go", "billing", []string{"package billing", "func TestInvoiceHandlerIndex(t *testing.T)", "NewInvoiceHandler()"}},
 		{"service", "billing/Invoice", "internal/services/billing/invoice.go", "billing", []string{"package billing", "type InvoiceService struct", "func NewInvoiceService()"}},
 		{"request", "billing/CreateInvoice", "internal/requests/billing/create_invoice.go", "billing", []string{"package billing", "type CreateInvoiceRequest struct", "func (r *CreateInvoiceRequest) Bind"}},
-		{"provider", "billing/Invoice", "app/billing/provider_invoice.go", "billing", []string{"package billing", "type InvoiceServiceProvider struct"}},
+		{"provider", "billing/Invoice", "app/providers/billing/invoice.go", "billing", []string{"package billing", `"example.com/demo/app/providers/billing"`, "type InvoiceServiceProvider struct"}},
 		{"command", "billing/Sync", "app/console/billing/sync.go", "billing", []string{"package billing", "type SyncCommand struct", "func NewSync()"}},
-		{"middleware", "billing/Auth", "app/billing/middleware_auth.go", "billing", []string{"package billing", "func AuthMiddleware() router.MiddlewareFunc"}},
+		{"middleware", "billing/Auth", "app/middleware/billing/auth.go", "billing", []string{"package billing", `"example.com/demo/app/middleware/billing"`, "func AuthMiddleware() router.MiddlewareFunc"}},
 		{"event", "billing/OrderPaid", "internal/events/billing/order_paid.go", "billing", []string{"package billing", `events "example.com/demo/internal/events"`, `events.Register("order_paid"`}},
 		{"listener", "billing/OrderPaid", "internal/listeners/billing/order_paid.go", "billing", []string{"package billing", `listeners "example.com/demo/internal/listeners"`, `listeners.Handle("order_paid"`}},
 		{"job", "billing/SendMail", "internal/jobs/billing/send_mail.go", "billing", []string{"package billing", `jobs "example.com/demo/internal/jobs"`, `jobs.Register("send_mail"`}},

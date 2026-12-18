@@ -35,7 +35,7 @@ go test ./...
 关键约定：
 
 - 路由在 `app/routes/`，由 `routes.Register(r)` 统一注册；新增路由文件后在其中调用，并为 API 路由补充 `.Summary/.Tags/.Query/.Request/.Response/.Auth/.Perm` 元数据以生成 OpenAPI。
-- Provider 在 `app/providers.go` 的 `providerList(...)` 注册；中间件在 `app/middleware.go` 的 `Middleware()` 列表注册；业务命令在 `app/console/` 并通过 `app.Commands` 暴露。
+- Provider 生成在 `app/providers/<name>.go`（`package providers`），在 `app/providers.go` import 生成包并加入 `providerList(...)`；中间件生成在 `app/middleware/<name>.go`（`package middleware`），在 `app/middleware.go` import 生成包并加入 `Middleware()` 列表；业务命令在 `app/console/` 并通过 `app.Commands` 暴露。
 - `internal/{events,listeners,jobs,tasks}` 通过包内注册表 + 对应 Provider 显式绑定；`internal/policies`、`database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式 `Bind(app)` 到 Application-scoped registry；不要依赖全局 registry 或 blank import。
 - 生产环境禁止 `AutoMigrate`：模型变更写 `database/migrations/*.sql`（goose Up/Down）并运行 `go run . migrate`。
 - 配置：`config.toml` 为参考配置；业务类型化配置段放 `config/*.go`（结构体 + 默认值 + 校验 + `init()` 注册），优先级为代码默认 < `config.toml [section]` < 同目录 `<section>.toml` < `AXON_<SECTION>_<FIELD>` < 运行时 `Section.Set/SetTemp`；密钥放 `.env`/环境变量，不要提交 `.env`。

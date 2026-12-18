@@ -35,7 +35,7 @@
 │   ├── provider_routes.go  # RouteServiceProvider：业务中间件 + routes.Register
 │   ├── provider_events.go  # EventServiceProvider：事件构造器 + 监听器绑定
 │   ├── provider_cron.go    # CronServiceProvider：cron 任务注册
-│   ├── middleware.go   # 业务中间件列表（make middleware 生成 app/middleware_<name>.go）
+│   ├── middleware.go   # 业务中间件列表（make middleware 生成 app/middleware/<name>.go）
 │   ├── configure.go    # 代码级配置（动态 disks/connections 等）
 │   ├── routes/         # 独立路由包（唯一注册入口 routes.Register）
 │   │   ├── routes.go   # Register(r)：调用 web / api / ws / 后续自定义分组
@@ -105,9 +105,9 @@
 | `axon make test <Name>` | `internal/handlers/<name>_test.go` | `testutil.NewApp` 的 handler `Index` 测试骨架（先生成 handler） |
 | `axon make service <Name>` | `internal/services/<name>.go` | 服务骨架（构造函数注入） |
 | `axon make request <Name> --fields "name:string"` | `internal/requests/<name>.go` | 请求 DTO（`json/form/validate:"required"` tag）+ `Bind(c *router.Context) bool` |
-| `axon make provider <Name>` | `app/provider_<name>.go`（`package app`） | `ServiceProvider` 骨架（`Register`），加入 `app/providers.go` 的 `providerList(...)` |
+| `axon make provider <Name>` | `app/providers/<name>.go`（`package providers`） | `ServiceProvider` 骨架（`Register`），在 `app/providers.go` import 生成包并加入 `providerList(...)` |
 | `axon make command <Name>` | `app/console/<name>.go`（`package console`） | 业务命令骨架（`CommandProvider.Register(root, boot)`，追加到 `Commands` 切片） |
-| `axon make middleware <Name>` | `app/middleware_<name>.go`（`package app`） | 中间件骨架（`func <Name>Middleware() router.MiddlewareFunc`，追加到 `Middleware()` 切片） |
+| `axon make middleware <Name>` | `app/middleware/<name>.go`（`package middleware`） | 中间件骨架（`func <Name>Middleware() router.MiddlewareFunc`，在 `app/middleware.go` import 生成包并追加到 `Middleware()` 切片） |
 | `axon make event <Name> --fields "user_id:string"` | `internal/events/<name>.go` | 事件结构 + `Name()` + `init` 注册构造器 |
 | `axon make listener <Name>` | `internal/listeners/<name>.go` | `event.Handler` 骨架 + `init` 按事件名注册（`Handle`） |
 | `axon make job <Name>` | `internal/jobs/<name>.go` | `queue.Handler` job 骨架 + `init` 注册 topic（`worker` 消费） |
@@ -119,7 +119,7 @@
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架（包内收集，`seeders.Bind(app)` 显式装配） |
 
 - **命名转换与命名保护**：`user_order` → 文件 `user_order.go`、类型 `UserOrder`；名称必须以字母开头且只含字母/数字/下划线（下划线开头的文件会被 Go 忽略）。
-- **子目录**：除 `migration` 外的 17 类 Go 生成器都支持把 `<Name>` 写成 `<dir>/<Name>`（支持多级，如 `api/v1/User`），输出到各自目标目录下的 `<dir>/<name>.go`（`provider`/`middleware` 在 `app/<dir>/` 且保留 `provider_`/`middleware_` 文件名前缀；`command` 在 `app/console/<dir>/`）；生成文件 `package` 取最后一级目录名，`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包（如 `axon make model billing/Invoice` + `axon make repository billing/Invoice` → `models "…/internal/models/billing"`）。目录段必须是小写 Go 标识符（字母开头，仅小写字母/数字/下划线，且非 Go 关键字）。子目录文件是独立 Go 包：`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 向对应根注册包登记（`events.Register`/`listeners.Handle`/`jobs.Register`/`policies.Register`/`tasks.Register`/`factories.Register`/`seeders.Register`），需在模块 Provider/装配处 import 该子包（可空白导入）以触发 `init`/包初始化；`migration` 保持 `database/migrations/*.sql` 扁平输出（goose 只扫描迁移目录根；旧项目仅有顶层 `migrations/` 时沿用旧目录）。
+- **子目录**：除 `migration` 外的 17 类 Go 生成器都支持把 `<Name>` 写成 `<dir>/<Name>`（支持多级，如 `api/v1/User`），输出到各自目标目录下的 `<dir>/<name>.go`（`provider` 在 `app/providers/<dir>/<name>.go`、`middleware` 在 `app/middleware/<dir>/<name>.go`；`command` 在 `app/console/<dir>/`）；生成文件 `package` 取最后一级目录名，`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包（如 `axon make model billing/Invoice` + `axon make repository billing/Invoice` → `models "…/internal/models/billing"`）。目录段必须是小写 Go 标识符（字母开头，仅小写字母/数字/下划线，且非 Go 关键字）。子目录文件是独立 Go 包：`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 向对应根注册包登记（`events.Register`/`listeners.Handle`/`jobs.Register`/`policies.Register`/`tasks.Register`/`factories.Register`/`seeders.Register`），需在模块 Provider/装配处 import 该子包（可空白导入）以触发 `init`/包初始化；`migration` 保持 `database/migrations/*.sql` 扁平输出（goose 只扫描迁移目录根；旧项目仅有顶层 `migrations/` 时沿用旧目录）。
 - **覆盖保护**：`axon make` 对已存在目标文件报错拒绝覆盖（`migration` 按新版本号生成新文件）；`axon new` 拒绝非空目标目录，避免覆盖用户修改与轮换 `.env` 密钥。
 - **字段解析**：`model`/`event`/`request` 支持 `--fields "name:type ..."`；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
 - **注册约定**：`internal/events`/`internal/listeners`/`internal/jobs`/`internal/tasks` 使用包内注册表并由对应 Provider/Cron/worker 绑定；`internal/policies` 与 `database/{factories,seeders}` 由包内收集器登记条目，再由 `AppServiceProvider.Register` 显式 `Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配按领域拆为 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`，在 `app/providers.go` 的 `providerList(...)` 显式有序注册；自定义 provider 实现 `ServiceProvider.Register(*axon.Application) error` 后加入该列表即可。`Commands`/`Middleware` 是显式切片。`request`/`notification` 为直接构造使用，无需注册。
@@ -134,9 +134,9 @@
 | Q-1 | 模块定位 | 脚手架生成器（框架库 + `axon new` 模板生成） |
 | Q-21 | make 命令 | 文件生成 18 类：model/repository/handler/test/service/request/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder，复用 `new` 模板引擎 + `util` 命名转换 |
 | Q-22 | 路由组织 | 生成项目使用独立 `app/routes` 包（`routes.go` + `web.go` + `api.go`），`app/providers.go` 只做装配；starter 带 web/api handler 与 service 示例 |
-| Q-23 | provider 组织 | 模板按领域拆 `provider_*.go`（App/Route/Event/Cron），根 `providers.go` 用 `providerList(...)` 显式聚合；核心装配仍在框架 `bootstrap`（kernel），不新增容器/两阶段。`make provider <Name>` 生成 `ServiceProvider` 骨架，加入 `providerList(...)` 即生效 |
+| Q-23 | provider 组织 | 模板按领域拆 `provider_*.go`（App/Route/Event/Cron），根 `providers.go` 用 `providerList(...)` 显式聚合；核心装配仍在框架 `bootstrap`（kernel），不新增容器/两阶段。`make provider <Name>` 生成 `app/providers/<name>.go` 的 `ServiceProvider` 骨架，import 生成包后加入 `providerList(...)` 即生效 |
 | Q-36 | 业务命令 | 模板带 `app/console/hello.go` starter，`make command` 生成 `app/console/<name>.go`；业务命令注册后自动 `defer shutdownBooted()`，返回与报错路径都清理单例资源 |
-| Q-37 | 模板可用性 | 生成完整注释 `config.toml` + 项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单、request DTO；`make middleware` 改生成 `app/middleware_<name>.go` 可直接追加到 `Middleware()` |
+| Q-37 | 模板可用性 | 生成完整注释 `config.toml` + 项目 `README.md` 能力速查；starter 增加 web session/cookie/CSRF 表单、request DTO；`make middleware` 生成 `app/middleware/<name>.go`，import 该包后加入 `Middleware()` |
 | Q-38 | 业务构件 make | 新增 event/listener/job/notification/request/policy/task 生成器；事件的构造器/监听器、job、policy、task 通过预置注册表 + `init` 自动接线，Factory/Seeder 保持同模式 |
 | Q-39 | 异步 worker | 生成 `worker` 命令消费 event bridge / notifications / 注册 job topics；支持 SIGINT/SIGTERM 优雅退出，starter 带 demo job 与 event/listener 示例 |
 | Q-40 | 能力文档与模板示例 | 新增按能力拆分的 `docs/manual/*.md`(配置/用法/示例代码);生成项目新增可编译的 `examples/` 示例包与 `internal/notifications/welcome.go` starter |

@@ -4,8 +4,9 @@ import (
 	"github.com/yekern/axon/router"
 )
 
-// {{.TypeName}}Middleware is a business middleware. Add it to the slice
-// returned by app/middleware.go (e.g. `{{.TypeName}}Middleware()`).
+// {{.TypeName}}Middleware is a business middleware. Import "{{.ImportPath}}"
+// in app/middleware.go and append {{.Package}}.{{.TypeName}}Middleware() to the
+// slice returned by Middleware().
 func {{.TypeName}}Middleware() router.MiddlewareFunc {
 	return func(c *router.Context) {
 		c.Next()

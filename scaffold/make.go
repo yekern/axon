@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -83,6 +84,7 @@ type makeData struct {
 	Package     string
 	Module      string // go module path from go.mod
 	Subdir      string // optional slash-separated subdirectory under the kind's target
+	ImportPath  string // generated package import path (for wiring comments)
 	ModelImport string // models package import path matching Subdir (for repository)
 	FileName    string // snake_case
 	TypeName    string // PascalCase
@@ -143,9 +145,9 @@ var kinds = map[string]kindSpec{
 	"handler":      {"handler.go.tmpl", "internal/handlers", "", "", ".go", "handlers"},
 	"test":         {"test.go.tmpl", "internal/handlers", "", "_test", ".go", "handlers"},
 	"service":      {"service.go.tmpl", "internal/services", "", "", ".go", "services"},
-	"provider":     {"provider.go.tmpl", "app", "provider_", "", ".go", "app"},
+	"provider":     {"provider.go.tmpl", "app/providers", "", "", ".go", "providers"},
 	"command":      {"command.go.tmpl", "app/console", "", "", ".go", "console"},
-	"middleware":   {"middleware.go.tmpl", "app", "middleware_", "", ".go", "app"},
+	"middleware":   {"middleware.go.tmpl", "app/middleware", "", "", ".go", "middleware"},
 	"event":        {"event.go.tmpl", "internal/events", "", "", ".go", "events"},
 	"listener":     {"listener.go.tmpl", "internal/listeners", "", "", ".go", "listeners"},
 	"notification": {"notification.go.tmpl", "internal/notifications", "", "", ".go", "notifications"},
@@ -279,6 +281,7 @@ func Make(dir, kind, name, fieldsSpec string) error {
 	if pkg != "" {
 		data.Package = pkg
 	}
+	data.ImportPath = module + "/" + path.Join(spec.target, subdir)
 	if kind == "model" || kind == "event" || kind == "request" {
 		fields, err := ParseFields(fieldsSpec)
 		if err != nil {

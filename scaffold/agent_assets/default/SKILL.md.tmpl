@@ -10,6 +10,6 @@ description: "Use when developing, modifying, testing, or debugging this Go proj
 - 项目：`{{.AppName}}`（module `{{.Module}}`，模板 `default`，框架 `{{.FrameworkVersion}}`）
 - 常用命令：`go run . serve`、`go run . migrate`、`go run . seed`、`go run . routes:list`、`go test ./...`、`go mod tidy`
 - 代码生成：`axon make <kind> <Name>`（model/repository/service/request/handler/test/provider/command/middleware/event/listener/job/notification/policy/task/migration/factory/seeder）
-- 扩展位置：路由 `app/routes/`、Provider `app/providers.go`、中间件 `app/middleware.go`、命令 `app/console/`、业务代码 `internal/`、迁移 `database/migrations/`、配置段 `config/`
+- 扩展位置：路由 `app/routes/`、Provider `app/providers/`（注册 `app/providers.go`）、中间件 `app/middleware/`（注册 `app/middleware.go`）、命令 `app/console/`、业务代码 `internal/`、迁移 `database/migrations/`、配置段 `config/`
 - 规则：业务扩展不改框架内部；生产禁用 `AutoMigrate`；密钥写 `.env`/环境变量；新增注册表项由 Provider 显式绑定；改造前先读 `AGENTS.md`
 - 完成后运行 `go build ./... && go test ./...`；涉及路由时运行 `go run . routes:list`，涉及迁移时运行 `go run . migrate`

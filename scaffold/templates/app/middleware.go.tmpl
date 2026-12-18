@@ -5,9 +5,10 @@ import (
 )
 
 // Middleware lists business middleware, injected in order after the framework's
-// fixed middleware chain (middleware.md §1). Generated middleware from
-// `axon make middleware <Name>` lives in this package as <Name>Middleware();
-// append it here to activate.
+// fixed middleware chain (middleware.md §1). `axon make middleware <Name>`
+// generates app/middleware/<name>.go (package middleware, or the subdirectory
+// package for `<dir>/<Name>`); import that package here and append
+// <Name>Middleware() to activate.
 func Middleware() []router.MiddlewareFunc {
 	return []router.MiddlewareFunc{}
 }

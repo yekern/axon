@@ -38,9 +38,11 @@ func newMakeCmd() *cobra.Command {
 	}
 
 	shortShorts := map[string]string{
-		"handler": "generate internal/handlers/[<dir>/]<name>.go",
-		"test":    "generate internal/handlers/[<dir>/]<name>_test.go",
-		"service": "generate internal/services/[<dir>/]<name>.go",
+		"handler":    "generate internal/handlers/[<dir>/]<name>.go",
+		"test":       "generate internal/handlers/[<dir>/]<name>_test.go",
+		"service":    "generate internal/services/[<dir>/]<name>.go",
+		"provider":   "generate app/providers/[<dir>/]<name>.go",
+		"middleware": "generate app/middleware/[<dir>/]<name>.go",
 	}
 	for _, kind := range scaffold.Kinds() {
 		if hasFields[kind] {

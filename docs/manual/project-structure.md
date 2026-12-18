@@ -128,7 +128,7 @@ var Providers = providerList(
 
 - **框架 kernel 不放到这里**：DB/Redis/cache/JWT/cron 等内置能力的构造与关闭仍由 `bootstrap` 负责；`app/providers.go` 只聚合业务接线，不引入容器或 Register/Boot 两阶段。
 - **顺序确定**：`providerList(...)` 按书写顺序执行，事件/任务/路由都在内置能力之后。
-- **自定义 provider**：`axon make provider User` 生成 `app/provider_user.go` 的 `UserServiceProvider` 骨架，实现 `Register(app *axon.Application) error` 后，把 `UserServiceProvider{}` 加入 `providerList(...)` 即可。
+- **自定义 provider**：`axon make provider User` 生成 `app/providers/user.go`（`package providers`）的 `UserServiceProvider` 骨架，实现 `Register(app *axon.Application) error` 后，在 `app/providers.go` import 生成包并把 `providers.UserServiceProvider{}` 加入 `providerList(...)` 即可。
 - **依赖注入方式**：直接读 `app.DB()`、`app.Cache()`、`app.Queue()`、`app.Router()`、`app.Cron()` 等，或创建自己的 service 并在 handler 构造时传入；无需反射容器。
 - **覆盖默认能力（T93 构造期 Options）**：Provider 内不应再调用 `app.SetMailer/SetSMS/SetQueue/...`；Provider 阶段这些非核心 setter 会返回明确迁移错误（提示改用 `bootstrap.Options`）。请通过 `Options.Cookie/Filesystem/HTTPClient/Queue/Mailer/SMS/I18n/Captcha/Session/Cron/Validator/View/WebSocket/Notifier/EventDispatcher` 注入；内置 consumer/middleware 会在构造后续使用最终实例。手动 `axon.NewApplication` 在 `SealCore` 前的兼容构造路径仍可调用非核心 setter；`Seal()` 后全部 setter 冻结。
 - **SetCache 与通知 dedup**：`SetCache` 在 Provider 阶段同步更新内置 JWT/RBAC/captcha/session/cron，并在 Provider**未显式调用** `Notifier.SetDedupStore` 时注入默认 cache；显式 `SetDedupStore(custom, ttl)`（包括 `SetDedupStore(nil, 0)` 关闭）优先，后续 `SetCache` 不会覆盖它。
@@ -139,7 +139,7 @@ var Providers = providerList(
 | 要新增/修改 | 放置位置 | 接线方式 |
 |---|---|---|
 | 页面/API/WS 路由 | `app/routes/*.go`（`web.go`/`api.go`/`ws.go` 或新建 `admin.go` 等） | 在 `routes.Register(r)` 中调用各分组；`RouteServiceProvider` 已自动调用；`.Auth()`/`.Perm()`/`.Name()` 链式声明 |
-| 业务中间件 | `app/middleware.go` 或 `axon make middleware Auth` 生成 `app/middleware_auth.go` | 把中间件加入 `Middleware()` 返回值；`RouteServiceProvider` 注册到 `r.Use` |
+| 业务中间件 | `app/middleware.go` 或 `axon make middleware Auth` 生成 `app/middleware/auth.go` | 在 `app/middleware.go` import 生成包并把中间件加入 `Middleware()` 返回值；`RouteServiceProvider` 注册到 `r.Use` |
 | 服务/业务逻辑 | `internal/services/`（`axon make service Post`） | 在 handler 构造函数注入；或 Provider 内构造 |
 | Handler | `internal/handlers/`（`axon make handler Post`） | 在路由文件中绑定方法 |
 | 请求 DTO/校验 | `internal/requests/`（`axon make request CreatePost --fields ...`） | handler 内 `in.Bind(c)`（内部 `BindAndValidate`，失败 422 本地化字段错误） |
@@ -151,7 +151,7 @@ var Providers = providerList(
 | Policy（资源级授权） | `internal/policies/`（`axon make policy Post`） | `init` 调用 `auth.RegisterPolicy`；`app/providers.go` blank import 包 |
 | 工厂/填充 | `database/factories/`、`database/seeders/` | `init` 注册；`AppServiceProvider` 注入 `seeders.DB`；`seed` 命令执行 |
 | 业务命令 | `app/console/`（`axon make command Sync`） | 追加到 `app/providers.go` 的 `Commands` 切片；实现 `CommandProvider.Register(root, boot)`，需要应用时调用 `boot()` |
-| 业务 Provider | `app/provider_<name>.go`（`axon make provider Foo`） | 实现 `Register(*axon.Application) error`，加入 `providerList(...)` |
+| 业务 Provider | `app/providers/<name>.go`（`axon make provider Foo`） | 实现 `Register(*axon.Application) error`，在 `app/providers.go` import 生成包并加入 `providerList(...)` |
 | 代码级配置 | `app/configure.go`（`Options.Configure`） | 仅用于配置文件中不便表达的动态 map/环境逻辑；返回值覆盖已加载配置 |
 | 配置值/密钥 | `config/*.go` 类型定义 + `config.toml` / `<section>.toml` / `.env` / 环境变量 `AXON_*` | 业务段合并与运行时覆盖见 [configuration.md](configuration.md)；`.env` 启动自动加载且已忽略提交 |
 | 页面与静态资源 | `views/`、`public/` | 模板用 `c.Render`；静态文件由 `serve` 的 `staticHandler` 提供；Vite 构建产物放 `public/build`（见 [view-vite.md](view-vite.md)） |
