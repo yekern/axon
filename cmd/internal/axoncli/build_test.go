@@ -156,6 +156,67 @@ func TestBuildCommandCGOFlag(t *testing.T) {
 	}
 }
 
+func TestBuildCommandVersionRequiresInjectableVar(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/legacy\n\ngo 1.27.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldMain := `package main
+
+import "fmt"
+
+type options struct{ Version string }
+
+func main() {
+	opts := options{Version: "0.1.0"}
+	fmt.Println(opts.Version)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(oldMain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv("CGO_ENABLED", "")
+
+	_, err := executeCLI(t, "build", "--version", "1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "var version") {
+		t.Fatalf("old template --version err = %v, want actionable var version error", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "dist")); !os.IsNotExist(statErr) {
+		t.Fatalf("failed --version preflight should not create dist dir (stat err=%v)", statErr)
+	}
+
+	// Without --version the legacy project still builds normally.
+	if out, err := executeCLI(t, "build"); err != nil {
+		t.Fatalf("legacy build without --version: %v\n%s", err, out)
+	}
+}
+
+func TestBuildCommandVersionRequiresUsage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/unused\n\ngo 1.27.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := `package main
+
+var version = "0.1.0"
+
+func main() {
+	println("hello")
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv("CGO_ENABLED", "")
+
+	_, err := executeCLI(t, "build", "--version", "1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "never used") {
+		t.Fatalf("unused version var err = %v, want never used error", err)
+	}
+}
+
 func TestBuildCommandValidation(t *testing.T) {
 	empty := t.TempDir()
 	t.Chdir(empty)

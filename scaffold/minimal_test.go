@@ -31,6 +31,7 @@ func TestGenerateMinimalTemplate(t *testing.T) {
 			t.Fatalf("minimal project missing %s: %v", p, err)
 		}
 	}
+	assertGeneratedGitignore(t, dir)
 	mainSrc, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
 		t.Fatal(err)

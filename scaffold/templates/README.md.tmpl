@@ -35,7 +35,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `go run . token:issue <user-id> [--tenant t1] [--roles admin,user]` | 签发默认 guard 的演示 JWT（production 需 `--force`） |
 | `go run . hello [name]` | 示例业务命令（`CommandProvider` + 惰性 boot） |
 | `go run . key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`（只打印，不自动写文件） |
-| `axon build [--os linux --arch amd64] [--targets os/arch,...] [--cgo]` | 在项目根目录构建到 `dist/`；默认 `CGO_ENABLED=0`，可加 `--version`/`--tags`/`--ldflags`；SQLite 需 `--cgo` |
+| `axon build [--os linux --arch amd64] [--targets os/arch,...] [--cgo]` | 在项目根目录构建到 `dist/`；默认 `CGO_ENABLED=0`，可加 `--version`/`--tags`/`--ldflags`；SQLite 需 `--cgo`。`--version` 注入 `main.go` 的 `var version`，缺失/未使用会明确报错 |
 | `axon make <kind> <Name>` | 生成业务文件，见下方 make 表 |
 
 ## 目录结构
@@ -49,6 +49,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源
 - `config.toml`: 全量配置参考（默认值见 Axon 文档），`.env` 保存本机密钥；业务配置段合并顺序：`config/*.go` 默认值 < `config.toml [<section>]` < 同目录 `<section>.toml`（或 `config/<section>.toml`） < `AXON_<SECTION>_<FIELD>` 环境变量 < 运行时 `Section.Set/SetTemp`。示例：`config/payment.go` + `config.toml` 的 `[payment]` 或 `payment.toml`，密钥写 `${PAYMENT_PRIVATE_KEY}` 放 `.env`/环境变量。
+- `.gitignore`: 默认忽略 `dist/`、`bin/`、二进制/测试覆盖率、`/storage/`、日志、`.env`/`.env.*`（保留 `.env.example` 可提交）、`/vendor/`、`go.work*`、IDE/OS 文件。
 
 ## 已带示例
 

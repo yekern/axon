@@ -18,7 +18,7 @@ demo/
 ├── config/                         # 业务类型化配置段（config.go 注册表 + payment.go 示例；init 自动注册）
 ├── .env                            # 本地密钥（gitignored；启动自动加载）
 ├── .env.example                    # 环境变量样例
-├── .gitignore                      # 忽略 .env、/storage/ 等
+├── .gitignore                      # 忽略 dist/、bin/、/storage/、.env、二进制/测试覆盖率、vendor/go.work、IDE/OS（保留 .env.example）
 ├── README.md                       # 生成项目的命令/能力速查
 ├── AGENTS.md                       # AI 编码助手项目指南（`axon agent:init --force` 可更新）
 │

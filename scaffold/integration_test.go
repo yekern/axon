@@ -202,6 +202,13 @@ func containsName(names []string, want string) bool {
 	if len(crossHead) < 4 || string(crossHead[:4]) != "\x7fELF" {
 		t.Fatalf("cross-compiled linux binary does not have ELF header")
 	}
+	// The template's main.version hook must survive into bootstrap.Options and
+	// the `version` command via linker injection.
+	versionBin := filepath.Join(t.TempDir(), "verify-version")
+	run("go", nil, "build", "-ldflags", "-X main.version=9.9.9", "-o", versionBin, ".")
+	if got := strings.TrimSpace(run(versionBin, nil, "version")); got != "demo version 9.9.9" {
+		t.Fatalf("injected version output = %q, want %q", got, "demo version 9.9.9")
+	}
 
 	// migrate/seed/serve smoke uses a local Redis-compatible server when no
 	// external Redis is supplied, so the verification gate works offline.

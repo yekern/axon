@@ -1,5 +1,36 @@
-# local runtime data
-/storage/
+# Build output (`axon build` -> dist/)
+/dist/
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
 
-# local environment
+# Test / coverage output
+*.test
+*.out
+
+# Vendor / Go workspace
+/vendor/
+go.work
+go.work.sum
+
+# Runtime data (sqlite, uploads, logs)
+/storage/
+*.log
+
+# Local environment (secrets) — keep .env.example tracked
 .env
+.env.*
+!.env.example
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

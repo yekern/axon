@@ -36,7 +36,7 @@ axon build --cgo                        # 需要 SQLite 时开启 CGO（CGO_ENAB
 - 默认设置 `CGO_ENABLED=0`，不编译 SQLite，适合 macOS/Windows 交叉编译到 Linux 部署；若环境变量已显式设置 `CGO_ENABLED` 会保留该值（也可用 `--cgo` 强制 `1`）。
 - SQLite 驱动由 `cgo` 构建标签控制：只有开启 CGO 才编译 `mattn/go-sqlite3`。未开启 CGO 时仍可用 MySQL/PostgreSQL；运行 sqlite 配置会报 `sqlite driver requires cgo`。
 - 输出目录默认 `dist/`；单目标且为当前平台输出 `<app>[.exe]`，其余情况自动附加 `-<os>-<arch>`，多目标统一带后缀避免覆盖。
-- `--version` 通过 `-ldflags -X main.version=<version>` 注入生成项目 `main.go` 的 `var version`。
+- `--version` 通过 `-ldflags -X main.version=<version>` 注入生成项目 `main.go` 的 `var version`。构建前会检查包 main 是否声明了 string 变量 `version` 且实际使用：缺失、类型非 string、非字符串字面量初始化或未被使用时会直接报错，不再静默忽略。v0.2.9 之前生成的项目 `main.go` 仍是字面量版本号，需改为 `var version = "0.1.0"` 并在 `bootstrap.Options`/`minimal.Options` 传 `Version: version`（当前默认/minimal 模板均已内置）。
 
 ## 2. 生成项目命令
 

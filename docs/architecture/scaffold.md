@@ -27,6 +27,7 @@
 ├── config.toml         # 完整注释配置（默认值可运行）
 ├── config/             # 业务类型化配置段（config.go 注册表 + payment.go 示例；新增 *.go 自动 init 注册）
 ├── .env.example / .env # 密钥（.env 已 gitignore）
+├── .gitignore          # 默认忽略 dist/、bin/、/storage/、.env*（保留 .env.example）、二进制/测试覆盖率、vendor/go.work、IDE/OS
 ├── README.md           # 命令、make、能力用法速查
 ├── AGENTS.md           # AI 编码助手项目指南（`axon new` 默认生成，可用 `axon agent:init --force` 更新）
 ├── app/
@@ -171,6 +172,7 @@
 | Worker starter | `go run . worker` 启动后 SIGTERM | 日志 `worker started: jobs=[...]`；退出码 0；无 panic |
 | make 全量 | 生成 `model/repository/handler/test/service/request/event/listener/job/notification/policy/task/provider/command/middleware/migration/factory/seeder` 后 `go mod tidy && go build ./... && go test ./...` | 全部生成物编译/测试通过；`repository` 引用 `models.<Name>`；`test` 基于 `testutil` 断言 200/0 |
 | 配置与 README | 检查生成 `config.toml` / `config/config.go` / `config/payment.go` / `README.md` | 配置含 `[queue]/[cron]/[storage]/[mail]/[sms]/[session]/[csrf]/[cors]/[ratelimit]/[tracing]/[cookie]/[api_docs]` 等段；`main.go` 传 `ConfigSections: appconfig.Sections()`；README 含 quickstart、make 表、业务配置段与能力示例 |
+| 默认 `.gitignore` | 生成项目执行 `git init` 后检查 `.env`、`/storage/`、`dist/` 等；`.env.example` 仍可跟踪 | 默认模板与 minimal 模板均生成完整忽略规则：`dist/`、`bin/`、二进制/测试覆盖率、`/storage/`、`*.log`、`.env`/`.env.*`（`!.env.example`）、`/vendor/`、`go.work*`、IDE/OS 文件 |
 | 配置段合并 | 在生成项目添加 `payment.toml` 或 `[payment]` 并 `PaymentSection.Get(app.Config())` | 默认 < `config.toml [payment]` < `payment.toml` < `AXON_PAYMENT_*` 合并生效;`Set/SetTemp/Watch` 运行时覆盖/回退正确;未知 key/段启动报错 |
 | 能力示例包 | 生成项目 `examples/*.go` + `internal/notifications/welcome.go` 后 `go build ./...` | 示例全部编译通过;README 示例对照表列出 auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils;字段与 APP 名正确渲染 |
 | 使用手册 | 检查 `docs/manual/README.md` 与各能力子文档 | 全局入门 3 篇 + 能力文档 29 篇(共 33 篇);每项含配置/用法/示例/相关文档,并从 `docs/README.md` 可达 |

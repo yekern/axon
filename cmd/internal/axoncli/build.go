@@ -3,6 +3,9 @@ package axoncli
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,14 +49,19 @@ func newBuildCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if version != "" && strings.ContainsAny(version, " \t\r\n\"'") {
+				return fmt.Errorf("axon build: --version must not contain whitespace or quotes")
+			}
+			if version != "" {
+				if err := validateMainVersionVar("."); err != nil {
+					return err
+				}
+			}
 			if strings.TrimSpace(outDir) == "" {
 				outDir = "dist"
 			}
 			if err := os.MkdirAll(outDir, 0o755); err != nil {
 				return fmt.Errorf("axon build: create output directory %q: %w", outDir, err)
-			}
-			if version != "" && strings.ContainsAny(version, " \t\r\n\"'") {
-				return fmt.Errorf("axon build: --version must not contain whitespace or quotes")
 			}
 			cgoValue := strings.TrimSpace(os.Getenv("CGO_ENABLED"))
 			if cgo {
@@ -107,6 +115,114 @@ func newBuildCmd() *cobra.Command {
 	cmd.Flags().StringVar(&version, "version", "", "inject main.version via -ldflags -X")
 	cmd.Flags().BoolVar(&cgo, "cgo", false, "enable cgo (CGO_ENABLED=1); required for SQLite and cross C toolchains")
 	return cmd
+}
+
+// validateMainVersionVar makes --version fail fast instead of silently doing
+// nothing: -ldflags -X only takes effect when package main declares a string
+// variable named version and actually uses it. Projects generated before
+// v0.2.9 passed a literal in bootstrap.Options/minimal.Options and ignore -X.
+func validateMainVersionVar(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("axon build: --version: read project directory: %w", err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, parseErr := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if parseErr != nil {
+			return fmt.Errorf("axon build: --version: parse %s: %w", name, parseErr)
+		}
+		if file.Name.Name == "main" {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("axon build: --version requires a main package with `var version` in %s", dir)
+	}
+	declared := false
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, ident := range vs.Names {
+					if ident.Name != "version" {
+						continue
+					}
+					declared = true
+					if vs.Type != nil {
+						if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "string" {
+							return fmt.Errorf("axon build: --version requires `var version` to be a string in package main")
+						}
+					}
+					if len(vs.Values) > 0 {
+						val := vs.Values[0]
+						if i < len(vs.Values) {
+							val = vs.Values[i]
+						}
+						if lit, ok := val.(*ast.BasicLit); !ok || lit.Kind != token.STRING {
+							return fmt.Errorf("axon build: --version requires `var version` to be initialized with a string literal (or declared as `var version string`) so -X can override it")
+						}
+					}
+				}
+			}
+		}
+	}
+	if !declared {
+		return fmt.Errorf("axon build: --version requires an injectable `var version` in package main, but none was found; add `var version = \"0.1.0\"` and pass it as Options.Version (`Version: version`) to bootstrap/minimal (projects generated before v0.2.9 used a literal version and ignore -X main.version)")
+	}
+	ignored := map[token.Pos]bool{}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.ValueSpec:
+				for _, ident := range node.Names {
+					if ident.Name == "version" {
+						ignored[ident.Pos()] = true
+					}
+				}
+			case *ast.Field:
+				for _, ident := range node.Names {
+					if ident.Name == "version" {
+						ignored[ident.Pos()] = true
+					}
+				}
+			case *ast.ImportSpec:
+				if node.Name != nil && node.Name.Name == "version" {
+					ignored[node.Name.Pos()] = true
+				}
+			case *ast.SelectorExpr:
+				if node.Sel != nil && node.Sel.Name == "version" {
+					ignored[node.Sel.Pos()] = true
+				}
+			}
+			return true
+		})
+	}
+	used := false
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "version" && !ignored[id.Pos()] {
+				used = true
+			}
+			return true
+		})
+	}
+	if !used {
+		return fmt.Errorf("axon build: --version: `var version` is declared but never used in package main; pass it as Options.Version (`Version: version`) to bootstrap/minimal")
+	}
+	return nil
 }
 
 func requireBuildProject(dir string) error {

@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T158）
+## 阶段 13 · 增量功能（T149–T161）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1946,4 +1946,34 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go test -race ./logger -count=1` 通过；同日多次写入不产生额外文件；跨日首次写入、重启次日首次写入都会归档旧文件并新建当天的活动日志；午夜回调幂等；`go build ./...`、`go vet ./...` 通过。
 - **回归测试**：`logger/logger_test.go` 新增 `TestDailyRotationOnDateChange` 与 `TestDailyRotationAfterRestartNextDay`，覆盖同日不分割、跨日写入归档、午夜回调幂等与次日重启归档；保留既有 `TestRotate` 的 size rotation/goroutine stop 测试。
 - **验收结果**：2026-12-18 执行 `go test -race ./logger -count=1`、`go test ./bootstrap ./config ./scaffold -short -count=1`、`go build ./...`、`go vet ./...`、`git diff --check` 全部通过；`TestDailyRotationOnDateChange`/`TestDailyRotationAfterRestartNextDay` 覆盖跨日与重启次日轮转。
+- **状态**：已实现
+
+### T159 修复 `axon build --version` 旧模板静默失效（P2）
+
+- **来源**：2026-12-18 使用反馈「注入 version 好像不生效，发现项目 main.go 仍是旧模板的字面量版本号；已按 v0.2.9 模板改为 `var version = "0.1.0"` 并传给 bootstrap.Options.Version」。
+- **行为**：`axon build --version` 在构建前解析项目根目录 package main 的 `.go` 源码，要求存在可注入的 string 变量 `var version = "..."`（或 `var version string`）且被实际引用；缺失（v0.2.9 之前模板的字面量 `Version: "0.1.0"`）、类型非 string、初始化非字符串字面量、变量未被使用时直接返回带修复指引的错误，且不创建 `dist/`；不传 `--version` 时旧项目仍可正常构建。当前默认/minimal 模板已内置该变量；文档补充旧项目迁移说明与模板 README 提示。
+- **文件**：`cmd/internal/axoncli/{build.go,build_test.go}`、`scaffold/integration_test.go`、`docs/manual/cli-scaffold.md`、`scaffold/templates/README.md.tmpl`、`docs/project/tasks.md`、`docs/README.md`
+- **验收线**：`go test ./cmd/internal/axoncli -run 'TestBuildCommand' -count=1` 覆盖旧模板 `--version` 报错且不产生产物、变量未使用报错、正常模板注入并运行二进制输出注入版本；`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 中生成项目 `go build -ldflags "-X main.version=9.9.9"` 后 `version` 子命令输出 `demo version 9.9.9`；`go build ./...`、`go vet ./...` 通过。
+- **回归测试**：`cmd/internal/axoncli/build_test.go` 新增 `TestBuildCommandVersionRequiresInjectableVar`、`TestBuildCommandVersionRequiresUsage`；`scaffold/integration_test.go` 新增生成项目 version 命令注入断言。
+- **验收结果**：2026-12-18 执行 `go test ./cmd/internal/axoncli -run 'TestBuildCommand' -count=1`、`go test ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...`、`git diff --check` 全部通过；生成项目注入测试输出 `demo version 9.9.9`。
+- **状态**：已实现
+
+### T160 补全生成项目默认 `.gitignore`（P2）
+
+- **来源**：2026-12-18 使用反馈「new 项目的时候 git 默认忽略文件没有吧，是不是也要创建好」。
+- **行为**：默认模板与 minimal 模板原本已生成 `.gitignore`，但仅包含 `/storage/` 与 `.env` 两条；本次补全为：`/dist/`、`/bin/`、二进制/测试覆盖率（`*.exe`/`*.dll`/`*.so`/`*.dylib`/`*.test`/`*.out`）、`/storage/`、`*.log`、`.env`/`.env.*`（用 `!.env.example` 保留示例文件可提交）、`/vendor/`、`go.work`/`go.work.sum`、IDE/OS 文件（`.idea/`、`.vscode/`、`*.swp`、`.DS_Store`、`Thumbs.db`）。生成项目 README、项目结构手册与脚手架架构文档同步说明。
+- **文件**：`scaffold/templates/dot-gitignore.tmpl`、`scaffold/templates_minimal/dot-gitignore.tmpl`、`scaffold/scaffold_test.go`、`scaffold/minimal_test.go`、`scaffold/templates/README.md.tmpl`、`scaffold/templates_minimal/README.md.tmpl`、`docs/manual/project-structure.md`、`docs/architecture/scaffold.md`、`docs/project/tasks.md`、`docs/README.md`
+- **验收线**：`go test ./scaffold -run 'TestGenerate|TestGenerateMinimalTemplate' -count=1 -v` 通过；对生成项目 `git init` 后 `git check-ignore` 验证 `.env`、`.env.local`、`storage/app.db`、`dist/demo`、`bin/demo`、二进制/测试/覆盖率、IDE/OS、`go.work` 被忽略，而 `.env.example`、`main.go`、`config.toml`、`.axon.json` 不被忽略（测试在无 git 环境自动跳过 git 行为校验）。
+- **回归测试**：`scaffold/scaffold_test.go` 新增 `assertGeneratedGitignore`，`TestGenerate` 与 `TestGenerateMinimalTemplate` 共同调用。
+- **验收结果**：2026-12-18 执行 `go test ./scaffold -run 'TestGenerate|TestGenerateMinimalTemplate' -count=1`（含 `git init` + `git check-ignore` 行为断言）、`go test ./cmd/internal/axoncli -count=1`、`go build ./...`、`go vet ./...`、`git diff --check` 全部通过。
+- **状态**：已实现
+
+### T161 美化为 GitHub 展示优化的框架根 README（P2）
+
+- **来源**：2026-12-18 使用反馈「readme 格式美化，重新写下文档吧；指的是框架项目根 README，用来在 GitHub 上显示」。
+- **行为**：重写根 `README.md`：增加 shields 徽章、目录导航、特性概览表、环境要求、CLI 安装（发布版/源码本地构建）、模块依赖接入、快速开始（初始化、验证接口、构建）、生成项目结构树、`axon build` 与多实例部署、配置说明、框架/项目 CLI 命令表、文档地图、框架仓库验证与许可证；同步 SQLite/CGO 可选、`--version` 预检、生成项目 `.gitignore`、路由组 `Auth/Guard` 继承与可选驱动标签等当前行为。生成项目 README 模板保持原结构，仅保留 T159/T160 的小幅说明更新。
+- **文件**：`README.md`、`docs/project/tasks.md`、`docs/README.md`
+- **验收线**：根 README 所有相对链接均指向存在的文件；Markdown 结构无损坏；`git diff --check` 通过；`go test ./scaffold -run 'TestFrameworkDependencyResolution|TestGenerate$|TestGenerateMinimalTemplate' -count=1` 通过。
+- **回归测试**：文档改动不影响编译；生成项目模板单测在恢复 T161 无关的模板重写后重新执行通过。
+- **验收结果**：2026-12-18 执行相对链接存在性检查、`go test ./scaffold -run 'TestFrameworkDependencyResolution|TestGenerate$|TestGenerateMinimalTemplate' -count=1`、`git diff --check` 全部通过。
 - **状态**：已实现

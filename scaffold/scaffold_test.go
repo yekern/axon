@@ -3,6 +3,7 @@ package scaffold
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,6 +25,41 @@ func TestGeneratedConfigProductionLogPreset(t *testing.T) {
 	cfg.ApplyProductionLogPreset()
 	if cfg.Log.Format != "json" || cfg.Log.Output != "file" {
 		t.Fatalf("production log preset = %q/%q, want json/file", cfg.Log.Format, cfg.Log.Output)
+	}
+}
+
+func assertGeneratedGitignore(t *testing.T, dir string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read generated .gitignore: %v", err)
+	}
+	content := string(b)
+	for _, want := range []string{"/dist/", "/storage/", ".env", "!.env.example", "*.exe", "*.test", ".idea/", ".DS_Store"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("generated .gitignore missing %q:\n%s", want, content)
+		}
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return
+	}
+	if out, err := exec.Command(git, "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	for _, ignored := range []string{
+		".env", ".env.local", "storage/app.db", "storage/logs/app.log",
+		"dist/demo", "bin/demo", "demo.exe", "demo.test", "coverage.out",
+		".idea/workspace.xml", ".vscode/settings.json", ".DS_Store", "go.work",
+	} {
+		if err := exec.Command(git, "-C", dir, "check-ignore", "-q", "--no-index", ignored).Run(); err != nil {
+			t.Errorf("generated .gitignore should ignore %q", ignored)
+		}
+	}
+	for _, kept := range []string{".env.example", "main.go", "config.toml", ".axon.json"} {
+		if err := exec.Command(git, "-C", dir, "check-ignore", "-q", "--no-index", kept).Run(); err == nil {
+			t.Errorf("generated .gitignore should not ignore %q", kept)
+		}
 	}
 }
 
@@ -140,6 +176,7 @@ func TestGenerate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "migrations")); !os.IsNotExist(err) {
 		t.Errorf("top-level migrations/ should not be generated: %v", err)
 	}
+	assertGeneratedGitignore(t, dir)
 
 	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
