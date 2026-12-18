@@ -61,7 +61,7 @@ type RotateWriter struct {
 func newRotateWriter(f config.LogFileConfig) (io.Writer, func(), error)
 ```
 
-- `MaxSize`(MB) 触发按大小分割；`MaxAge`/`MaxBackups` 控制保留；`Daily=true` 时午夜调用 `lumberjack.Rotate()` 把当前文件归档成带时间戳备份并新建当日文件——两种策略叠加，满足「按日记录 + 大小分割」。
+- `MaxSize`(MB) 触发按大小分割；`MaxAge`/`MaxBackups` 控制保留；`Daily=true` 时按本地自然日轮转：午夜定时器和跨天首次写入都会调用幂等的 `lumberjack.Rotate()`，启动时若已有活动文件属于更早日期，首次写入前也会先归档并新建当前文件（覆盖进程跨午夜、重启、跨天停机等场景）。活动文件始终为配置的 `path`，旧文件归档成带时间戳备份（`compress=true` 时压缩）；两种轮转策略叠加，满足「按日记录 + 大小分割」。
 - `Output=stdout|file|both`：dev 默认 stdout（console 格式），prod 默认 file（json 格式）。
 - `Compress=true` 压缩历史备份。
 

@@ -110,6 +110,115 @@ func TestRotate(t *testing.T) {
 	close2() // must not hang
 }
 
+func TestDailyRotationOnDateChange(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	now := time.Now()
+	clock := func() time.Time { return now }
+	w, closeFn, err := newRotateWriterWithClock(config.LogFileConfig{
+		Path: path, MaxSize: 100, MaxBackups: 10, Daily: true, LocalTime: true, Compress: false,
+	}, clock)
+	if err != nil {
+		t.Fatalf("newRotateWriterWithClock: %v", err)
+	}
+	defer closeFn()
+	rw := w.(*RotateWriter)
+
+	if _, err := w.Write([]byte("day-1-first\n")); err != nil {
+		t.Fatalf("write day1: %v", err)
+	}
+	if _, err := w.Write([]byte("day-1-second\n")); err != nil {
+		t.Fatalf("write day1 second: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("same-day daily writer entries = %v, err=%v, want only active file", entries, err)
+	}
+
+	now = now.AddDate(0, 0, 1)
+	if _, err := w.Write([]byte("day-2\n")); err != nil {
+		t.Fatalf("write day2: %v", err)
+	}
+	// The midnight callback must be idempotent after Write already rotated.
+	rw.rotateAtMidnight()
+	closeFn()
+	closeFn() // idempotent close must not panic or hang
+
+	got := readLog(t, path)
+	if !strings.Contains(got, "day-2") || strings.Contains(got, "day-1") {
+		t.Fatalf("active log after daily rotation = %q, want day-2 only", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries after one daily rotation = %v, want active + one backup", entries)
+	}
+	var backup string
+	for _, e := range entries {
+		if e.Name() == "app.log" {
+			continue
+		}
+		backup = filepath.Join(dir, e.Name())
+	}
+	if backup == "" || !strings.Contains(readLog(t, backup), "day-1") {
+		t.Fatalf("backup %q does not contain day-1 logs", backup)
+	}
+}
+
+func TestDailyRotationAfterRestartNextDay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	now := time.Now()
+	clock := func() time.Time { return now }
+	cfg := config.LogFileConfig{
+		Path: path, MaxSize: 100, MaxBackups: 10, Daily: true, LocalTime: true, Compress: false,
+	}
+	w1, close1, err := newRotateWriterWithClock(cfg, clock)
+	if err != nil {
+		t.Fatalf("writer day1: %v", err)
+	}
+	if _, err := w1.Write([]byte("before-restart\n")); err != nil {
+		t.Fatalf("write day1: %v", err)
+	}
+	close1()
+
+	now = now.AddDate(0, 0, 1)
+	w2, close2, err := newRotateWriterWithClock(cfg, clock)
+	if err != nil {
+		t.Fatalf("writer day2: %v", err)
+	}
+	defer close2()
+	if _, err := w2.Write([]byte("after-restart\n")); err != nil {
+		t.Fatalf("write day2: %v", err)
+	}
+	close2()
+
+	got := readLog(t, path)
+	if !strings.Contains(got, "after-restart") || strings.Contains(got, "before-restart") {
+		t.Fatalf("active log after next-day restart = %q, want only new day", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) < 2 {
+		t.Fatalf("entries after next-day restart = %v, want archived previous file", entries)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name() == "app.log" {
+			continue
+		}
+		if strings.Contains(readLog(t, filepath.Join(dir, e.Name())), "before-restart") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("previous day's log was not archived after restart: %v", entries)
+	}
+}
+
 func TestGormAdapter(t *testing.T) {
 	cfg := testFileConfig(t)
 	if err := Init(cfg); err != nil {

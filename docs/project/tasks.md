@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T157）
+## 阶段 13 · 增量功能（T149–T158）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1936,4 +1936,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go test ./cmd/internal/axoncli -count=1` 覆盖当前平台构建与 `--version` 注入、Linux/Windows 交叉构建与 ELF/MZ 头、`--cgo` 切换、参数校验；`go test ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...` 通过；生成项目 `CGO_ENABLED=0` 交叉编译到 linux/amd64 可产出 ELF。
 - **回归测试**：`cmd/internal/axoncli/build_test.go` 覆盖 `axon build` 各参数与 build info 中 GOOS/GOARCH/CGO_ENABLED；`scaffold` 模板测试断言默认/minimal main 的版本变量；生成项目集成测试验证无 CGO 交叉构建与 sqlite 排除。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./cmd/internal/axoncli ./database ./bootstrap ./scaffold -short -count=1`、`CGO_ENABLED=0 go build ./...`、`CGO_ENABLED=0 go test ./database -run '^TestSQLiteRequiresCGO$' -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v`、`go test ./scaffold -run '^TestGeneratedMinimalProjectBuilds$' -count=1 -v` 全部通过；`CGO_ENABLED=0 go list -deps ./...` 无 sqlite/cgo 依赖；生成项目 CGO_ENABLED=0 linux/amd64 交叉构建产出 ELF。
+- **状态**：已实现
+
+### T158 修复 daily 日志跨天/重启不轮转（P2）
+
+- **来源**：2026-12-18 使用反馈「检查 daily 模式是不是每天自动创建日志，而不是只创建一个文件、第二天不会自动创建对应的日志」。
+- **行为**：`RotateWriter` 新增本地自然日跟踪；`Write` 写入前检查日期变化并调用 `lumberjack.Rotate()`，午夜定时器复用同一幂等检查；创建 writer 时读取已有活动文件 mtime，若属于更早自然日，则在下一次写入前归档并新建当前文件（覆盖进程跨午夜、跨天停机后重启等场景）。保持现有语义：活动文件仍为配置的 `path`，旧文件归档为带时间戳备份（`compress` 时压缩），按大小轮转策略叠加；新增 `newRotateWriterWithClock` 供确定性测试。
+- **文件**：`logger/rotate.go`、`logger/logger_test.go`、`docs/architecture/logger.md`、`docs/manual/configuration.md`、`docs/architecture/framework-overview.md`、`docs/project/tasks.md`、`docs/README.md`
+- **验收线**：`go test -race ./logger -count=1` 通过；同日多次写入不产生额外文件；跨日首次写入、重启次日首次写入都会归档旧文件并新建当天的活动日志；午夜回调幂等；`go build ./...`、`go vet ./...` 通过。
+- **回归测试**：`logger/logger_test.go` 新增 `TestDailyRotationOnDateChange` 与 `TestDailyRotationAfterRestartNextDay`，覆盖同日不分割、跨日写入归档、午夜回调幂等与次日重启归档；保留既有 `TestRotate` 的 size rotation/goroutine stop 测试。
+- **验收结果**：2026-12-18 执行 `go test -race ./logger -count=1`、`go test ./bootstrap ./config ./scaffold -short -count=1`、`go build ./...`、`go vet ./...`、`git diff --check` 全部通过；`TestDailyRotationOnDateChange`/`TestDailyRotationAfterRestartNextDay` 覆盖跨日与重启次日轮转。
 - **状态**：已实现

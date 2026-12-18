@@ -39,7 +39,7 @@
 | 缓存 | 自有 `cache.CacheInterface` | 缓存抽象，内置 memory/redis/ristretto/database 后端 |
 | Redis | `github.com/redis/go-redis/v9` | 缓存/队列/会话后端 |
 | 日志 | `go.uber.org/zap` | 结构化日志 |
-| 日志轮转 | `gopkg.in/natefinch/lumberjack.v2` | 按大小/保留天数/备份 + 午夜按日分割 |
+| 日志轮转 | `gopkg.in/natefinch/lumberjack.v2` | 按大小/保留天数/备份 + 按本地自然日分割（定时器 + 跨天写入检测） |
 | CLI | `github.com/spf13/cobra` | 命令入口（serve/migrate/…） |
 | WebSocket | `github.com/gorilla/websocket` | 长连接 |
 | 文件存储 | 自有 `Storage` 接口 + 多驱动 | 本地 / S3 / OSS / COS / OBS / Kodo |

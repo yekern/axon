@@ -312,7 +312,7 @@ Redis 被 cache（redis 驱动）、queue（redis/rocketmq? 默认队列）、�
 | `slow_sql` | `200` | 慢 SQL 阈值（毫秒） |
 | `file.path` | `./storage/logs/app.log` | 日志文件（`output=file/both` 时） |
 | `file.max_size` / `max_age` / `max_backups` | `100` / `30` / `30` | 轮转：单文件 MB、保留天数、保留份数 |
-| `file.daily` / `local_time` / `compress` | `true`/`true`/`true` | 按天轮转、使用本地时间、gzip 压缩 |
+| `file.daily` / `local_time` / `compress` | `true`/`true`/`true` | 按本地自然日轮转（午夜/跨天首次写入/重启次日首写均会归档并新建当前文件）、使用本地时间、gzip 压缩 |
 
 日志脱敏（密码/token/手机号/SQL 参数）与 GORM 桥接见 [logger-tracing.md](logger-tracing.md)。
 
