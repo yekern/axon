@@ -148,11 +148,19 @@ func containsName(names []string, want string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
+	cleanBaseEnv := stripEnv(os.Environ(),
+		"APP_ENV", "AXON_APP_ENV",
+		"REDIS_ADDR", "AXON_REDIS_ADDR",
+		"SERVER_HOST", "AXON_SERVER_HOST",
+		"SERVER_PORT", "AXON_SERVER_PORT",
+		"APP_KEY", "AXON_APP_KEY",
+		"JWT_SECRET", "AXON_JWT_GUARDS_DEFAULT_SECRET",
+	)
 	run := func(name string, env []string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		cmd.Env = append(append([]string(nil), cleanBaseEnv...), "GOWORK=off", "GOFLAGS=")
 		cmd.Env = append(cmd.Env, env...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -225,9 +233,9 @@ func containsName(names []string, want string) bool {
 	appBin := filepath.Join(t.TempDir(), "verify-app")
 	run("go", nil, "build", "-o", appBin, ".")
 	baseEnv := []string{
-		"AXON_APP_ENV=local",
-		"AXON_REDIS_ADDR=" + redisAddr,
-		"AXON_SERVER_HOST=127.0.0.1",
+		"APP_ENV=local",
+		"REDIS_ADDR=" + redisAddr,
+		"SERVER_HOST=127.0.0.1",
 	}
 	run(appBin, baseEnv, "migrate")
 	run(appBin, baseEnv, "seed")
@@ -239,7 +247,7 @@ func containsName(names []string, want string) bool {
 	}
 	serve := exec.Command(appBin, "serve")
 	serve.Dir = dir
-	serve.Env = append(append(os.Environ(), baseEnv...), "AXON_SERVER_PORT="+strconv.Itoa(port))
+	serve.Env = append(append(append([]string(nil), cleanBaseEnv...), baseEnv...), "SERVER_PORT="+strconv.Itoa(port))
 	serve.Stdout = logFile
 	serve.Stderr = logFile
 	if err := serve.Start(); err != nil {
@@ -294,6 +302,22 @@ func containsName(names []string, want string) bool {
 		t.Fatalf("serve did not exit within 10s after SIGTERM\n%s", logs)
 	}
 	_ = logFile.Close()
+}
+
+func stripEnv(env []string, keys ...string) []string {
+	drop := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		drop[key] = struct{}{}
+	}
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, ok := drop[key]; ok {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func withEnv(env []string, kv ...string) []string {

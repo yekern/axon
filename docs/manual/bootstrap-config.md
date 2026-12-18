@@ -14,7 +14,7 @@
 name = "demo"
 env = "local"                    # local | dev | production
 url = "https://example.com"      # 对外 base URL(签名 URL/绝对 URL)
-key = "${AXON_APP_KEY}"          # 必需,base64 32 字节
+key = "${APP_KEY}"               # 必需,base64 32 字节;来自 .env(旧模板兼容 AXON_APP_KEY)
 timezone = "UTC"                 # 全局时区
 id_strategy = "snowflake"        # snowflake | auto
 snowflake_node = 1               # 0..1023,多实例必须不同
@@ -31,8 +31,8 @@ max_body_bytes = 8388608
 trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 ```
 
-- 配置加载顺序:默认值 → `config.toml` → `AXON_*` 环境变量;`.env` 会在单次 `config.Load` 期间临时应用于进程环境(已有环境变量优先)并在 Load 返回/报错前精确恢复,不会泄漏到后续 Application 或子进程。并发配置加载已串行化避免临时环境串扰。
-- 字符串配置支持 `${VAR}` 占位符展开(仅 `${NAME}` 语法,其它 `$` 字符原样保留)。
+- 配置加载顺序:默认值 → `config.toml`(含`${VAR:-default}`/`${VAR}`占位符) → `.env`/环境变量(占位符变量 + `AXON_*` 自动映射);`.env` 会在单次 `config.Load` 期间临时应用于进程环境(已有环境变量优先)并在 Load 返回/报错前精确恢复,不会泄漏到后续 Application 或子进程。并发配置加载已串行化避免临时环境串扰。
+- 字符串配置支持 `${VAR:-default}` 与 `${VAR}` 占位符展开:`${VAR:-default}` 在变量未设置/为空时用默认值,`${VAR}` 无默认值;普通 `$`/`$VAR` 原样保留。生成模板使用短名(如 `APP_KEY`/`JWT_SECRET`/`DB_HOST`),`.env.example` 列出推荐变量;未用占位符的键仍可用 `AXON_*` 覆盖。
 - `app.env=production` 时:bootstrap 自动将日志 preset 设为 `json/file`(除非显式设置 `log.format`/`log.output`),禁用 `database.AutoMigrate`,拒绝 `sms/mail driver=log`;启动校验强制 `session.secure=true`、`cookie.secure=true`、拒绝 `api_docs.enabled=true`(local/dev only),并检查 `app.key`、CORS `*`+credentials、`server.trusted_proxies` 不允许 `*`/`0.0.0.0/0`/`::/0` 等全网范围、session `SameSite=None`+Secure 等。
 
 ## 2. 启动入口

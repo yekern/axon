@@ -9,12 +9,12 @@
 
 ```toml
 [app]
-key = "${AXON_APP_KEY}"          # base64(32 字节),必需;生产缺失则拒绝启动
-# previous_key = "base64:..."    # 单代旧密钥(兼容);也可用环境变量 AXON_APP_PREVIOUS_KEY
-# previous_keys = ["base64:...", "base64:..."] # 多代旧密钥,顺序:新→旧
+key = "${APP_KEY}"               # base64(32 字节),必需;生产缺失则拒绝启动(旧模板兼容 AXON_APP_KEY)
+# previous_key = "${APP_PREVIOUS_KEY}"       # 单代旧密钥(模板中默认注释,启用后从 .env 读取;兼容 AXON_APP_PREVIOUS_KEY)
+# previous_keys = "${APP_PREVIOUS_KEYS:-}"   # 多代旧密钥,逗号分隔、新→旧(模板中默认注释;兼容 AXON_APP_PREVIOUS_KEYS)
 ```
-- 环境变量兼容覆盖:`AXON_APP_PREVIOUS_KEY`(单代)与 `AXON_APP_PREVIOUS_KEYS`(逗号分隔,新→旧);配置/环境合并后按 key 内容去重。任何非法 previous key 都会使启动失败(invalid base64/长度不是 32 字节)。
-- 用 `axon key:generate` 生成 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`。
+- 环境变量覆盖:生成模板使用短占位符 `APP_PREVIOUS_KEY`(单代)/`APP_PREVIOUS_KEYS`(逗号分隔,新→旧)，需先取消对应 `config.toml` 行注释；未启用占位符时仍可用自动映射 `AXON_APP_PREVIOUS_KEY` / `AXON_APP_PREVIOUS_KEYS`;配置/环境合并后按 key 内容去重。任何非法 previous key 都会使启动失败(invalid base64/长度不是 32 字节)。
+- 用 `axon key:generate` 按 `config.toml` 活跃占位符生成 `.env` 兼容的 `APP_KEY=base64:...` 与 `JWT_SECRET=...`（支持自定义占位符名；旧模板或无法解析配置时回退 `AXON_*` 名称）。
 - `app.key` 用于 `crypt.Cipher`(业务加解密、`crypt.Encrypted` 字段、cookie 加密/签名验证);JWT secret 独立,不要复用。
 - **格式与元数据(T82)**:新密文格式 `v3:<key-id>:base64(nonce||ciphertext||tag)`,AES-256-GCM;`key-id` 为当前 32 字节密钥 SHA-256 前 8 字节的 16 位 hex(`c.KeyID()`)。解密 `v3` 时按 key-id 精确选择密钥,缺失返回 `crypt.ErrMissingKey`;旧 `v1:`/`v2:`/无前缀密文继续兼容,按 keyring 顺序(当前→previous 新→旧)在 GCM 认证保护下尝试解密,全部失败返回 `ErrMissingKey`。未知版本前缀返回 `crypt.ErrUnknownVersion`。二进制 `EncryptBytes`/`DecryptBytes` 无元数据,写入使用当前 key,读取依次尝试 keyring 全部密钥。
 - `keyring` 顺序:`KeyIDs()` 返回当前 + previous(新→旧);重复 previous 跳过;空项忽略。
@@ -67,7 +67,7 @@ _ = db.First(&got, u.ID).Error // 读取后解密;NULL 安全(Scan(nil) 将值�
 ## 5. 注意
 
 - **密钥轮换流程(T82)**:
-1. 离线备份旧 key;新 key 配置为 `app.key`,旧 key 放入 `previous_keys`(新→旧;旧单代环境变量 `AXON_APP_PREVIOUS_KEY` 仍兼容;多代可用 `AXON_APP_PREVIOUS_KEYS` 逗号分隔)。
+1. 离线备份旧 key;新 key 配置为 `app.key`,旧 key 放入 `previous_keys`(新→旧;生成模板可用短占位符 `APP_PREVIOUS_KEYS` / 单代 `APP_PREVIOUS_KEY`,需取消 `config.toml` 对应行注释;`AXON_APP_PREVIOUS_KEY` / `AXON_APP_PREVIOUS_KEYS` 为兼容自动映射名)。
 2. 先执行 dry-run 校验:`go run . crypt:reencrypt --table users --column secret --dry-run`(只校验/统计,不写库、不生成备份)。
 3. 执行重加密并保留回滚日志与失败记录:`go run . crypt:reencrypt --table users --column secret --backup-file reencrypt-backup.jsonl --error-file reencrypt-errors.jsonl`。已使用当前 key-id 的 `v3` 行自动跳过(幂等);每批事务提交前先写入并 fsync 该批回滚日志(提交失败时截断回滚日志到原偏移),避免"DB 已提交但备份未落盘"的崩溃窗口;失败批整批回滚并记录失败行;修复后重跑自动续跑。可重复指定 `--column` 或多个表执行。
 4. 失败时可回滚已提交批次:`go run . crypt:reencrypt --rollback-file reencrypt-backup.jsonl`(校验当前值等于 journal 的 new 值才恢复;已恢复的行跳过;并发修改冲突会拒绝并回滚该批;校验 JSONL 损坏、`table`/`id_column` 混用、old/new 列字段不一致和完全重复记录);加 `--dry-run` 可先演练。

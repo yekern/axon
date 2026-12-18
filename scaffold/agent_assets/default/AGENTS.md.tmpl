@@ -39,7 +39,7 @@ go test ./...
 - `internal/{events,listeners,jobs,tasks}` 通过包内注册表 + 对应 Provider 显式绑定；`internal/policies`、`database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式 `Bind(app)` 到 Application-scoped registry；不要依赖全局 registry 或 blank import。
 - 构建：`axon build` 在项目根目录构建到 `dist/`；默认 `CGO_ENABLED=0`，交叉编译用 `--os linux --arch amd64` 或 `--targets os/arch,...`，可加 `--version`/`--tags`/`--ldflags`。SQLite 驱动依赖 CGO，需要 SQLite 时使用 `axon build --cgo` 或设置 `CGO_ENABLED=1`；MySQL/PostgreSQL 不需要 CGO。
 - 生产环境禁止 `AutoMigrate`：模型变更写 `database/migrations/*.sql`（goose Up/Down）并运行 `go run . migrate`。
-- 配置：`config.toml` 为参考配置；业务类型化配置段放 `config/*.go`（结构体 + 默认值 + 校验 + `init()` 注册），优先级为代码默认 < `config.toml [section]` < 同目录 `<section>.toml` < `AXON_<SECTION>_<FIELD>` < 运行时 `Section.Set/SetTemp`；密钥放 `.env`/环境变量，不要提交 `.env`。
+- 配置：`config.toml` 定义键与默认值，环境相关项使用短名占位符（`${VAR:-default}` / `${VAR}`，推荐短名列在 `.env.example`，如 `DB_HOST`、`REDIS_ADDR`、`APP_KEY`、`JWT_SECRET`）；未使用占位符的键仍可用 `AXON_<SECTION>_<FIELD>` 覆盖。业务类型化配置段放 `config/*.go`（结构体 + 默认值 + 校验 + `init()` 注册），优先级为代码默认 < `config.toml [section]` < 同目录 `<section>.toml` < 环境变量 < 运行时 `Section.Set/SetTemp`；密钥放 `.env`/环境变量，不要提交 `.env`。
 - 业务代码按 `internal/` 分层组织；`examples/` 是随 `go build ./...` 编译校验的能力示例，可复制用法但不要在其中注册路由或启动逻辑。
 - 业务扩展通过 Provider/路由/配置/服务完成；框架缺陷应升级框架依赖或到框架仓库修复，不要修改模块缓存中的框架内部代码。
 - 完整能力说明见框架仓库 `docs/manual/` 与 `docs/architecture/`；本文件只列项目级约束。

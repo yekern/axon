@@ -76,7 +76,7 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 ### 配置总则
 
 - 完整全局配置说明见 [configuration.md](configuration.md)(加载优先级、环境变量映射、全部配置段、production 安全校验、多实例清单)。
-- 密钥类配置推荐放 `.env`(已 gitignore),模板用 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用。
+- 配置环境值推荐用短名占位符:`.env`(已 gitignore)提供变量,`config.toml` 用 `${VAR:-default}` / `${VAR}` 引用(如 `${APP_KEY}`、`${JWT_SECRET}`、`${DB_HOST:-127.0.0.1}`);推荐短名见生成项目 `.env.example`;`AXON_*` 自动映射仍兼容。
 - 逐键总契约见 [framework-overview.md](../architecture/framework-overview.md) §6;各能力文档给出常用键。
 - 业务配置段(`config/*.go` 类型化定义)与 `config.toml [section]` / `<section>.toml` / 环境变量合并加载;需要在线修改的开关/阈值/TTL 覆盖在同一个段上用 `Section.Set/SetTemp/Watch`,详见 [configuration.md](configuration.md)。
 

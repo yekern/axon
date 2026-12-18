@@ -47,7 +47,7 @@ func (m *JWTManager) RevokeAll(userID string) error           // 撤销该用户
 - **身份放 JWT**（用户 ID、租户、可选角色）；权限码不在 JWT 里，请求时经 Authorizer 解析（§5）。
 - **算法白名单**：`algo` 只允许 HS256/HS384/HS512；禁止 `none`，解析时固定用配置算法、不信任 header 的 `alg`（防 HS/RS 混淆）。
 - **校验**：签名 → `exp` → `iss`/`aud` → token 类型（access/refresh 分离）；租户/账号状态（封号、禁用）不由 `Parse` 查询，业务需在鉴权后/Authorizer 中校验。任一失败返回 401。
-- **密钥来源**：多 guard 配置在 `[jwt.guards.<name>] secret`（HS，32+ 字节）；`key:generate` 生成 `.env` 兼容的 `AXON_APP_KEY`（[crypt.md](crypt.md)）与 `AXON_JWT_GUARDS_DEFAULT_SECRET` 两个独立密钥，不混用；未配置 `guards` 时顶层 `jwt.secret`（`AXON_JWT_SECRET`）作为 `jwt.default` 指向 guard 的兼容简写。首版仅 HS256/HS384/HS512，不支持 RS。
+- **密钥来源**：多 guard 配置在 `[jwt.guards.<name>] secret`（HS，32+ 字节）；`key:generate` 按 `config.toml` 活跃占位符输出同名变量（默认 `APP_KEY`（[crypt.md](crypt.md)）/ `JWT_SECRET`，旧模板或无法解析配置时回退 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`）两个独立密钥，不混用。未配置 `guards` 时顶层 `jwt.secret`（`AXON_JWT_SECRET`）作为 `jwt.default` 指向 guard 的兼容简写；新增 `[jwt.guards.<name>]` 需先在 TOML 声明**表和目标字段**，再以 `${VAR}` 或 `AXON_JWT_GUARDS_<NAME>_*` 覆盖已声明字段。首版仅 HS256/HS384/HS512，不支持 RS。
 
 ## 4. refresh token 与撤销 / 登出
 

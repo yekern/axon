@@ -130,7 +130,7 @@ axon build --os linux --arch amd64  # 交叉编译 -> dist/demo-linux-amd64（�
 axon build --cgo                    # 需要 SQLite 时开启 CGO
 ```
 
-生成项目自带 `.env`（随机 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`，已加入 `.gitignore`）、`.env.example`、`config.toml`、`.gitignore`、`AGENTS.md`，以及 starter 页面、API、鉴权、WebSocket、数据库、事件和任务示例。生成器**拒绝覆盖非空目录或已有文件**。
+生成项目自带 `.env`（随机 `APP_KEY` / `JWT_SECRET`，已加入 `.gitignore`）、`.env.example`（列出全部推荐短名环境变量）、`config.toml`（环境相关项使用 `${VAR:-default}` 短名占位符）、`.gitignore`、`AGENTS.md`，以及 starter 页面、API、鉴权、WebSocket、数据库、事件和任务示例。生成器**拒绝覆盖非空目录或已有文件**。
 
 ## 生成项目结构
 
@@ -195,10 +195,11 @@ axon build --cgo                          # 开启 CGO（SQLite 必需）
 
 ## 配置说明
 
-- **加载顺序（低 → 高）**：代码默认值 → `config.toml` → `.env` / 进程环境变量 `AXON_*` → `bootstrap.Options.Configure`。
-- **业务配置段**：`config/*.go` 默认值 → `config.toml [<section>]` → 同目录 `<section>.toml` → `AXON_<SECTION>_<FIELD>` → 运行时 `Section.Set/SetTemp`。
-- **环境变量映射**：`AXON_` + 配置路径大写、`.` 替换为 `_`。示例：`app.env` → `AXON_APP_ENV`，`server.port` → `AXON_SERVER_PORT`，`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`。
-- **密钥管理**：`.env` 启动时自动加载（不覆盖已有进程环境变量）；`config.toml` 通过 `${AXON_APP_KEY}` / `${AXON_JWT_GUARDS_DEFAULT_SECRET}` 引用，`.env` 不提交。
+- **加载顺序（低 → 高）**：代码默认值 → `config.toml` → `.env` / 进程环境变量 → `bootstrap.Options.Configure`。
+- **显式占位符（推荐）**：`config.toml` 使用短名占位符 `${VAR:-default}`（变量未设置或为空时用默认值）与 `${VAR}`（无默认值）。生成模板与 `.env.example` 统一使用 `APP_*`、`SERVER_*`、`DB_*`、`REDIS_*`、`JWT_*`、`LOG_*` 等短名；新增动态项（额外数据库连接、存储盘、JWT guard）需先在 TOML 声明结构，再通过占位符或 env 赋值。
+- **自动映射（兼容层）**：未使用占位符的键仍可用 `AXON_` + 配置路径大写、`.` 替换为 `_` 覆盖，例如 `server.read_timeout` → `AXON_SERVER_READ_TIMEOUT`；该机制要求键已在默认值或 TOML 中声明。
+- **业务配置段**：`config/*.go` 默认值 → `config.toml [<section>]` → 同目录 `<section>.toml` → `${VAR:-default}` 展开 / `AXON_<SECTION>_<FIELD>` → 运行时 `Section.Set/SetTemp`。
+- **密钥管理**：`.env` 启动时自动加载（不覆盖已有进程环境变量）；`config.toml` 通过 `${APP_KEY}` / `${JWT_SECRET}` 引用，生成器同时写入随机值到 gitignored `.env`；旧项目的 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET` 仍兼容。
 - **配置文件路径**：`--config <path>` 覆盖默认 `./config.toml`。
 - **常用配置段**：`[app]`、`[server]`、`[database.connections.<name>]`、`[redis]`、`[cache]`、`[jwt.guards.<name>]`、`[log]`、`[http_client]`、`[queue.*]`、`[cron]`、`[storage.disks.<name>]`、`[session]`、`[cookie]`、`[csrf]`、`[cors]`、`[ratelimit]`、`[i18n]`、`[view]`、`[vite]`、`[ws]`、`[captcha]`、`[sms]`、`[mail]`、`[tracing]`、`[api_docs]`；业务自定义段（如 `[payment]`）由生成项目 `config/*.go` 注册。
 
@@ -226,7 +227,7 @@ axon build --cgo                          # 开启 CGO（SQLite 必需）
 | `routes:list` | 路由 / 权限 / 命名路由清单 |
 | `docs:generate --out docs/openapi.json` | 生成 OpenAPI 3 文档 |
 | `token:issue <user-id> [--roles admin]` | 签发演示 JWT（production 需 `--force`） |
-| `key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY` 与默认 JWT secret |
+| `key:generate` | 输出 `.env` 兼容的 `APP_KEY` 与 `JWT_SECRET`（旧模板项目沿用 `AXON_*` 名称） |
 | `version` / `--version` | 输出应用版本（含 `axon build --version` 注入值） |
 
 更多生成器、子目录与注册约定见 [`docs/manual/cli-scaffold.md`](docs/manual/cli-scaffold.md)。

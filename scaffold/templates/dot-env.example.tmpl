@@ -1,8 +1,191 @@
-# Environment overrides use the AXON_ prefix. Copy to .env (loaded automatically
-# at startup; gitignored), or export these before running the server.
-AXON_APP_ENV=local
-# AXON_APP_KEY=base64:...   # required; real value lives in the gitignored .env
-# AXON_APP_PREVIOUS_KEY=base64:...   # temporary, single previous key for rotation
-# AXON_APP_PREVIOUS_KEYS=base64:...,base64:... # ordered previous keyring keys (newest first)
-# AXON_SERVER_PORT=8080
-# AXON_JWT_GUARDS_DEFAULT_SECRET=your-secret
+# Copy to .env (loaded automatically at startup; gitignored), or export before
+# running the server. config.toml uses short placeholders with defaults, e.g.
+#   host = "${DB_HOST:-127.0.0.1}"
+# A non-empty environment value overrides the default; empty/unset uses default.
+
+APP_ENV=local
+APP_URL=
+# APP_KEY=base64:...   # required; axon new writes it to .env, key:generate prints paste-ready lines
+# APP_PREVIOUS_KEY=base64:...   # uncomment app.previous_key in config.toml first (or use AXON_APP_PREVIOUS_KEY)
+# APP_PREVIOUS_KEYS=base64:...,base64:...   # comma-separated, newest first; uncomment app.previous_keys first (or use AXON_APP_PREVIOUS_KEYS)
+# APP_NAME={{.AppName}}
+# APP_TIMEZONE=UTC
+# APP_ID_STRATEGY=snowflake
+# APP_SNOWFLAKE_NODE=1
+
+# SERVER_HOST=0.0.0.0
+# SERVER_PORT=8080
+# SERVER_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+# For other server tuning keys use AXON_SERVER_<FIELD>, e.g. AXON_SERVER_READ_TIMEOUT=10
+
+# DB_DEFAULT=main
+# DB_DRIVER=sqlite            # sqlite | mysql | postgres
+# DB_DATABASE=storage/app.db
+# DB_HOST=127.0.0.1
+# DB_PORT=0                   # 0 = driver default (mysql 3306 / postgres 5432)
+# DB_USERNAME=root
+# DB_PASSWORD=
+# DB_MAX_OPEN_CONNS=100
+# DB_MAX_IDLE_CONNS=10
+# DB_CONN_MAX_LIFETIME=3600
+# DB_LOG_LEVEL=              # empty inherits LOG_GORM_LEVEL
+# DB_PARAMS_CHARSET=utf8mb4  # declare [database.connections.main.params] and charset key in config.toml first
+# REPORTING_DB_DRIVER=postgres # declare [database.connections.reporting] and fields in config.toml first
+# REPORTING_DB_HOST=127.0.0.1
+# REPORTING_DB_PORT=5432
+# REPORTING_DB_DATABASE=reporting
+# REPORTING_DB_USERNAME=root
+# REPORTING_DB_PASSWORD=
+
+# REDIS_ADDR=127.0.0.1:6379
+# REDIS_PASSWORD=
+# REDIS_DB=0
+# REDIS_POOL_SIZE=100
+
+# CACHE_DRIVER=memory         # memory | redis | ristretto | database
+# CACHE_DEFAULT_TTL=5m
+
+# COOKIE_PATH=/
+# COOKIE_DOMAIN=
+# COOKIE_SECURE=false
+# COOKIE_HTTP_ONLY=true
+# COOKIE_SAME_SITE=lax
+# COOKIE_MAX_AGE=0
+
+# JWT_DEFAULT=default
+# JWT_SECRET=                 # axon new writes it to .env, key:generate prints paste-ready lines
+# JWT_ISSUER={{.AppName}}
+# JWT_ALGO=HS256
+# JWT_AUDIENCE=
+# JWT_TTL=2h
+# JWT_REFRESH_TTL=720h
+# ADMIN_JWT_SECRET=            # declare [jwt.guards.admin] and fields in config.toml first
+# ADMIN_JWT_ISSUER={{.AppName}}
+# ADMIN_JWT_ALGO=HS256
+# ADMIN_JWT_TTL=2h
+
+# LOG_LEVEL=info
+# LOG_FORMAT=console           # uncomment config.toml format to use
+# LOG_OUTPUT=stdout            # uncomment config.toml output to use
+# LOG_GORM_LEVEL=warn
+# LOG_SLOW_SQL=200
+# LOG_FILE_PATH=./storage/logs/app.log
+# LOG_FILE_MAX_SIZE=100
+# LOG_FILE_MAX_AGE=30
+# LOG_FILE_MAX_BACKUPS=30
+# LOG_FILE_DAILY=true
+# LOG_FILE_LOCAL_TIME=true
+# LOG_FILE_COMPRESS=true
+
+# QUEUE_DRIVER=redis           # redis | database | sync | rocketmq | rabbitmq | nsq
+# QUEUE_CONCURRENCY=10
+# QUEUE_RETRY_MAX=3
+# QUEUE_REDIS_STREAM=events
+# QUEUE_REDIS_GROUP=app-consumer
+# QUEUE_REDIS_STREAM_MAX_LEN=10000
+# QUEUE_DATABASE_TABLE=queue_jobs
+# QUEUE_DATABASE_POLL_INTERVAL=100ms
+# ROCKETMQ_ENDPOINT=127.0.0.1:9876   # declare [queue.rocketmq] and fields in config.toml first
+# ROCKETMQ_ACCESS_KEY=
+# ROCKETMQ_SECRET_KEY=
+# ROCKETMQ_PRODUCER_GROUP=
+# ROCKETMQ_CONSUMER_GROUP=
+# ROCKETMQ_PROBE_MODE=unverified
+# NSQ_NSQD=127.0.0.1:4150             # comma-separated; declare [queue.nsq] and fields first
+# NSQ_LOOKUPD=127.0.0.1:4161
+
+# CRON_ENABLED=true
+# CRON_TIMEZONE=
+# CRON_LOCK_TTL=60
+
+# STORAGE_DEFAULT=local
+# STORAGE_LOCAL_DRIVER=local
+# STORAGE_LOCAL_PATH=/storage
+# S3_ENDPOINT=s3.amazonaws.com # declare [storage.disks.s3] and fields in config.toml first
+# S3_REGION=us-east-1
+# S3_BUCKET=my-bucket
+# S3_ACCESS_KEY=
+# S3_SECRET_KEY=
+# S3_USE_SSL=true
+
+# I18N_DEFAULT=zh
+# I18N_LANGUAGES=zh,en
+# I18N_DIR=./locales
+
+# VIEW_DIR=./views
+
+# VITE_ENABLED=false
+# VITE_PUBLIC_DIR=./public
+# VITE_BUILD_DIR=build
+# VITE_HOT_FILE=hot
+
+# WS_PATH=/ws
+# WS_HANDSHAKE_TIMEOUT=10
+# WS_HEARTBEAT=30
+# WS_BUS_ENABLED=true
+# WS_BUS_CHANNEL=             # uncomment ws.bus_channel in config.toml first
+# WS_ALLOWED_ORIGINS=
+
+# SMS_DRIVER=log              # aliyun | tencent | huawei | log
+# SMS_DEFAULT_SIGN=
+# SMS_ALIYUN_ACCESS_KEY_ID=   # declare [sms.aliyun] and fields in config.toml first
+# SMS_ALIYUN_ACCESS_SECRET=
+# SMS_ALIYUN_SIGN_NAME=
+
+# MAIL_DRIVER=log             # smtp | aliyun | tencent | sendcloud | log
+# MAIL_FROM=
+# MAIL_SMTP_HOST=smtp.example.com # declare [mail.smtp] and fields in config.toml first
+# MAIL_SMTP_PORT=465
+# MAIL_SMTP_USERNAME=
+# MAIL_SMTP_PASSWORD=
+# MAIL_SMTP_SSL=true
+
+# SESSION_COOKIE_NAME=axon_session
+# SESSION_TTL=7200
+# SESSION_HTTP_ONLY=true
+# SESSION_SECURE=false
+# SESSION_SAME_SITE=lax
+# SESSION_DOMAIN=
+# SESSION_PATH=/
+
+# CSRF_ENABLED=true
+# CSRF_HEADER_NAME=X-CSRF-Token
+# CSRF_FIELD_NAME=_csrf
+# CSRF_SAFE_METHODS=GET,HEAD,OPTIONS,TRACE
+
+# CORS_ALLOWED_ORIGINS=
+# CORS_ALLOWED_METHODS=GET,POST,PUT,PATCH,DELETE,OPTIONS
+# CORS_ALLOWED_HEADERS=Authorization,Content-Type
+# CORS_EXPOSED_HEADERS=
+# CORS_ALLOW_CREDENTIALS=false
+# CORS_MAX_AGE=3600
+
+# RATELIMIT_ENABLED=true
+# RATELIMIT_DRIVER=memory     # memory | redis
+# RATELIMIT_REQUESTS=100
+# RATELIMIT_WINDOW=1m
+# RATELIMIT_KEY_BY=ip         # ip | user | ip+user
+# RATELIMIT_TRUST_PROXY=false
+
+# TRACING_ENABLED=false
+# TRACING_ENDPOINT=localhost:4317
+# TRACING_SERVICE_NAME=
+# TRACING_SAMPLE_RATIO=0.1
+
+# API_DOCS_ENABLED=true        # disable in production
+# API_DOCS_PATH=/docs
+# API_DOCS_SPEC_PATH=/openapi.json
+# API_DOCS_UI=scalar          # scalar | none
+# API_DOCS_SCALAR_JS_URL=https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js
+# API_DOCS_TITLE=
+# API_DOCS_DESCRIPTION=
+
+# Business section example (declare [payment] in config.toml or payment.toml first):
+# PAYMENT_ENABLED=false
+# PAYMENT_DRIVER=alipay
+# PAYMENT_APP_ID=
+# PAYMENT_PRIVATE_KEY=
+# PAYMENT_NOTIFY_URL=https://example.com/payment/notify
+# PAYMENT_TIMEOUT=15s
+# PAYMENT_RETRY_MAX=3
+# PAYMENT_RETRY_BACKOFF_MS=250

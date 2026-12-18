@@ -55,10 +55,14 @@ func TestGeneratedMinimalProjectBuilds(t *testing.T) {
 	defer logFile.Close()
 	svc := exec.Command(bin)
 	svc.Dir = dir
-	svc.Env = append(os.Environ(),
-		"AXON_SERVER_HOST=127.0.0.1",
-		"AXON_SERVER_PORT="+strconv.Itoa(port),
-	)
+	svc.Env = append(stripEnv(os.Environ(),
+		"APP_ENV", "AXON_APP_ENV",
+		"SERVER_HOST", "AXON_SERVER_HOST",
+		"SERVER_PORT", "AXON_SERVER_PORT",
+		"LOG_LEVEL", "AXON_LOG_LEVEL",
+		"LOG_FORMAT", "AXON_LOG_FORMAT",
+		"LOG_OUTPUT", "AXON_LOG_OUTPUT",
+	), "SERVER_HOST=127.0.0.1", "SERVER_PORT="+strconv.Itoa(port))
 	svc.Stdout = logFile
 	svc.Stderr = logFile
 	if err := svc.Start(); err != nil {

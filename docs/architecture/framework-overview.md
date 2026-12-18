@@ -122,7 +122,7 @@
 
 ## 6. 配置契约
 
-- **统一配置加载管线（T84）**：`config.Load` 先创建一份不可共享的 `configSnapshot`（主 TOML 的规范化 raw、`${VAR}` 展开副本和后续 section 文件缓存）；内置 `Config` 经 Viper 从该快照解码，`Section[T]` 经 `loadSectionsFromSnapshot` 复用同一快照与动态 key/未知 section 校验。优先级保持内置 `defaults → TOML → AXON_* env`、Section `defaults → [section] → section.toml → ${VAR} → AXON_<SECTION>_* → runtime Set/SetTemp`；`.env` 临时注入/恢复与并发 Load 互斥不变。
+- **统一配置加载管线（T84）**：`config.Load` 先创建一份不可共享的 `configSnapshot`（主 TOML 的规范化 raw、`${VAR:-default}` / `${VAR}` 展开副本和后续 section 文件缓存）；内置 `Config` 经 Viper 从该快照解码，`Section[T]` 经 `loadSectionsFromSnapshot` 复用同一快照与动态 key/未知 section 校验。优先级保持内置 `defaults → TOML → env（显式占位符 + AXON_* 自动映射）`、Section `defaults → [section] → section.toml → 占位符展开 → AXON_<SECTION>_* → runtime Set/SetTemp`；`.env` 临时注入/恢复与并发 Load 互斥不变。生成项目模板推荐短名占位符（如 `${DB_HOST:-127.0.0.1}`、`${APP_KEY}`），短名列表见 `.env.example`。
 
 顶层 `Config` 结构（各子结构字段语义见对应能力文档）：
 
@@ -241,9 +241,9 @@ type JWTGuardConfig struct {
 - 派生关系：`local`/`dev` → `gin.SetMode(DebugMode)`；`production` → `ReleaseMode`。日志 preset、AutoMigrate、log 驱动是否放行按此表；敏感脱敏（`logger.Mask`）在各环境始终开启。
 - `app.env` 是唯一事实源，不再维护独立的 `debug/release` 开关；各能力（[logger.md](logger.md)、[database.md](database.md)、[sms.md](sms.md)、[mail.md](mail.md)）按 `app.env` 判断。
 
-**默认值机制（覆盖合并）**：框架内置默认值用**代码级**注册——`config.defaults()` 逐叶子键 `viper.SetDefault`（struct tag 兜底）；用户 `config.toml` 只写要改的键，未写的键落到代码默认值（浅合并），`AXON_` 环境变量再覆盖一层。文件里的 `${VAR}` 占位符在合并环境变量前展开，`AXON_*` 值按字面生效。业务配置段(见 [config-system.md](config-system.md))在生成项目 `config/*.go` 定义类型/默认值/校验，按 `默认值 < config.toml [section] < <section>.toml < AXON_<SECTION>_* < 运行时 Section.Set/SetTemp` 合并，未注册段/未知 key 启动报错。
+**默认值机制（覆盖合并）**：框架内置默认值用**代码级**注册——`config.defaults()` 逐叶子键 `viper.SetDefault`（struct tag 兜底）；用户 `config.toml` 只写要改的键，未写的键落到代码默认值（浅合并）；文件里的 `${VAR:-default}` / `${VAR}` 占位符按 `.env`/进程环境展开，随后 `AXON_` 环境变量再覆盖一层（`AXON_*` 值按字面生效）。生成模板对常用项使用短名占位符并把推荐变量列入 `.env.example`。业务配置段(见 [config-system.md](config-system.md))在生成项目 `config/*.go` 定义类型/默认值/校验，按 `默认值 < config.toml [section] < <section>.toml < 占位符展开 / AXON_<SECTION>_* < 运行时 Section.Set/SetTemp` 合并，未注册段/未知 key 启动报错。
 
-加载顺序（优先级低→高）：代码默认值 → `config.toml`（`--config` 指定路径）→ `.env`/进程环境 `AXON_*` → `bootstrap.Options.Configure` → 业务配置段合并/运行时覆盖。
+加载顺序（优先级低→高）：代码默认值 → `config.toml`（`--config` 指定路径）→ `.env`/进程环境（显式 `${VAR:-default}`/`${VAR}` 占位符变量 + `AXON_*` 自动映射）→ `bootstrap.Options.Configure` → 业务配置段合并/运行时覆盖。
 
 > 注意：部分覆盖仅对**叶子键**生效——用户只写 `[storage.disks.local] driver = "local"` 时，该盘其它字段由代码默认值兜底；默认值必须逐叶子键 `SetDefault`，否则会被零值覆盖。
 
@@ -260,7 +260,7 @@ type JWTGuardConfig struct {
 name = "myapp"
 env = "production"
 url = "https://api.example.com"   # 对外 base URL，绝对/签名 URL 用
-key = "base64:..."      # key:generate 生成，勿硬编码；生产用 AXON_APP_KEY
+key = "base64:..."      # key:generate 生成，勿硬编码；生产用 ${APP_KEY} 占位符（自动映射兼容 AXON_APP_KEY）
 timezone = "UTC"        # 全局时区，保存到 Application.Location()(不再修改全局 time.Local)
 id_strategy = "snowflake"  # snowflake | auto（Model 基类主键策略）
 snowflake_node = 1         # 雪花节点号 0..1023；多实例部署每个实例必须不同

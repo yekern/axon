@@ -1,94 +1,122 @@
 # Axon configuration (TOML).
-# Every key is optional: framework defaults fill the rest and AXON_* env vars
-# override values at runtime. Uncomment/adjust the sections you need.
+# TOML defines configuration keys and defaults; environment variables provide
+# per-machine/per-deployment values.
+#
+# Placeholder syntax in string values:
+#   ${VAR:-default}  use VAR when set and non-empty, otherwise default
+#   ${VAR}           use VAR literally (expands to empty when unset)
+# Short names are recommended and listed in .env.example. Keys without a
+# placeholder can still be overridden with AXON_<PATH>, e.g.
+# AXON_SERVER_READ_TIMEOUT=10. Dynamic entries (extra JWT guards, database
+# connections, storage disks) must declare both the table and the target fields
+# in TOML first; those declared fields can then use placeholders or AXON_*
+# env overrides (fields omitted from TOML are not discoverable by AXON_*).
 
 [app]
-name = "{{.AppName}}"
-env = "local"                    # local | dev | production
-url = ""                         # public base URL, used by URL generator / signatures
-key = "${AXON_APP_KEY}" # required; injected from gitignored .env
-# previous_key = "base64:..." # legacy one-generation rotation key (or AXON_APP_PREVIOUS_KEY)
-# previous_keys = ["base64:..."] # ordered previous keyring generations, newest first (or AXON_APP_PREVIOUS_KEYS)
-timezone = "UTC" # global timezone
-id_strategy = "snowflake"        # snowflake | auto (database.Model primary key)
-snowflake_node = 1               # 0..1023; use a unique value per instance
+name = "${APP_NAME:-{{.AppName}}}"
+env = "${APP_ENV:-local}"                       # local | dev | production
+url = "${APP_URL:-}"                            # public base URL, used by URL generator / signatures
+key = "${APP_KEY}"                              # required; axon new writes it to .env, key:generate prints it
+# previous_key = "${APP_PREVIOUS_KEY}"            # uncomment to enable; legacy one-generation rotation key
+# previous_keys = "${APP_PREVIOUS_KEYS:-}"        # uncomment to enable; comma-separated previous keyring (newest first)
+timezone = "${APP_TIMEZONE:-UTC}"                # global timezone
+id_strategy = "${APP_ID_STRATEGY:-snowflake}"    # snowflake | auto (database.Model primary key)
+snowflake_node = "${APP_SNOWFLAKE_NODE:-1}"      # 0..1023; use a unique value per instance
 
 [server]
-host = "0.0.0.0"
-port = 8080
-read_timeout = 10                # seconds
+host = "${SERVER_HOST:-0.0.0.0}"
+port = "${SERVER_PORT:-8080}"
+read_timeout = 10                # seconds (AXON_SERVER_READ_TIMEOUT)
 write_timeout = 10
 read_header_timeout = 5
 idle_timeout = 60
 shutdown_timeout = 10
 max_body_bytes = 8388608
-trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+trusted_proxies = "${SERVER_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
 
 [database]
-default = "main"
+default = "${DB_DEFAULT:-main}"
 
 [database.connections.main]
-driver = "sqlite"                # sqlite (requires CGO; use `axon build --cgo` or CGO_ENABLED=1) | mysql | postgres
-database = "storage/app.db"
-# MySQL/PostgreSQL example:
-# driver = "mysql"
-# host = "127.0.0.1"
-# port = 3306
-# database = "app"
-# username = "root"
-# password = "secret"
-# max_open_conns = 100
-# max_idle_conns = 10
-# conn_max_lifetime = 3600
-# log_level = "warn"
+driver = "${DB_DRIVER:-sqlite}"          # sqlite (requires CGO; build with --cgo) | mysql | postgres
+database = "${DB_DATABASE:-storage/app.db}"
+# host/port/username/password apply to mysql/postgres; sqlite ignores them.
+host = "${DB_HOST:-127.0.0.1}"
+port = "${DB_PORT:-0}"                   # 0 = driver default (mysql 3306 / postgres 5432)
+username = "${DB_USERNAME:-root}"
+password = "${DB_PASSWORD:-}"
+max_open_conns = "${DB_MAX_OPEN_CONNS:-100}"
+max_idle_conns = "${DB_MAX_IDLE_CONNS:-10}"
+conn_max_lifetime = "${DB_CONN_MAX_LIFETIME:-3600}"
+log_level = "${DB_LOG_LEVEL:-}"          # empty inherits log.gorm_level
+
+# Driver-specific params (declare both the table and keys in TOML; values may use placeholders):
+# [database.connections.main.params]
+# charset = "${DB_PARAMS_CHARSET:-utf8mb4}"
+
+# Extra connections: declare the table and target fields first, then override via env.
+# [database.connections.reporting]
+# driver = "${REPORTING_DB_DRIVER:-postgres}"
+# database = "${REPORTING_DB_DATABASE:-reporting}"
+# host = "${REPORTING_DB_HOST:-127.0.0.1}"
+# port = "${REPORTING_DB_PORT:-5432}"
+# username = "${REPORTING_DB_USERNAME:-root}"
+# password = "${REPORTING_DB_PASSWORD:-}"
 
 [redis]
-addr = "127.0.0.1:6379"
-password = ""
-db = 0
-pool_size = 100
+addr = "${REDIS_ADDR:-127.0.0.1:6379}"
+password = "${REDIS_PASSWORD:-}"
+db = "${REDIS_DB:-0}"
+pool_size = "${REDIS_POOL_SIZE:-100}"
 
 [cache]
-driver = "memory"                # memory | redis | ristretto | database
-default_ttl = "5m"
+driver = "${CACHE_DRIVER:-memory}"              # memory | redis | ristretto | database
+default_ttl = "${CACHE_DEFAULT_TTL:-5m}"
 
 [cookie]
-path = "/"
-domain = ""
-secure = false                   # set true behind HTTPS in production
-http_only = true
-same_site = "lax"                # lax | strict | none
-max_age = 0                      # seconds; 0 = session cookie
+path = "${COOKIE_PATH:-/}"
+domain = "${COOKIE_DOMAIN:-}"
+secure = "${COOKIE_SECURE:-false}"              # set true behind HTTPS in production
+http_only = "${COOKIE_HTTP_ONLY:-true}"
+same_site = "${COOKIE_SAME_SITE:-lax}"          # lax | strict | none
+max_age = "${COOKIE_MAX_AGE:-0}"                # seconds; 0 = session cookie
 
 [jwt]
-default = "default"
+default = "${JWT_DEFAULT:-default}"
 
 [jwt.guards.default]
-secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"   # required; injected from gitignored .env
-issuer = "{{.AppName}}"
-# algo = "HS256"                 # HS256 | HS384 | HS512
-# audience = ""
-# ttl = "2h"
-# refresh_ttl = "720h"
+secret = "${JWT_SECRET}"                        # required; axon new writes it to .env, key:generate prints it
+issuer = "${JWT_ISSUER:-{{.AppName}}}"
+algo = "${JWT_ALGO:-HS256}"                     # HS256 | HS384 | HS512
+audience = "${JWT_AUDIENCE:-}"
+ttl = "${JWT_TTL:-2h}"
+refresh_ttl = "${JWT_REFRESH_TTL:-720h}"
+
+# Extra guards: declare the table and target fields first, then override via env.
+# [jwt.guards.admin]
+# secret = "${ADMIN_JWT_SECRET}"
+# issuer = "${ADMIN_JWT_ISSUER:-{{.AppName}}}"
+# algo = "${ADMIN_JWT_ALGO:-HS256}"
+# ttl = "${ADMIN_JWT_TTL:-2h}"
 
 [log]
-level = "info"                   # debug | info | warn | error
-# format = "console"             # unset to follow env preset: console (local/dev) / json (production)
-# output = "stdout"              # unset to follow env preset: stdout (local/dev) / file (production)
-gorm_level = "warn"              # silent | error | warn | info
-slow_sql = 200                   # ms
+level = "${LOG_LEVEL:-info}"                    # debug | info | warn | error
+# format = "${LOG_FORMAT:-console}"             # leave commented to follow env preset: console (local/dev) / json (production)
+# output = "${LOG_OUTPUT:-stdout}"              # leave commented to follow env preset: stdout (local/dev) / file (production)
+gorm_level = "${LOG_GORM_LEVEL:-warn}"          # silent | error | warn | info
+slow_sql = "${LOG_SLOW_SQL:-200}"               # ms
 
 [log.file]
-path = "./storage/logs/app.log"
-max_size = 100                   # MB
-max_age = 30                     # days
-max_backups = 30
-daily = true
-local_time = true
-compress = true
+path = "${LOG_FILE_PATH:-./storage/logs/app.log}"
+max_size = "${LOG_FILE_MAX_SIZE:-100}"          # MB
+max_age = "${LOG_FILE_MAX_AGE:-30}"             # days
+max_backups = "${LOG_FILE_MAX_BACKUPS:-30}"
+daily = "${LOG_FILE_DAILY:-true}"
+local_time = "${LOG_FILE_LOCAL_TIME:-true}"
+compress = "${LOG_FILE_COMPRESS:-true}"
 
 [http_client]
-timeout = 10                     # seconds
+timeout = 10                     # seconds (AXON_HTTP_CLIENT_TIMEOUT)
 connect_timeout = 3
 retry = 2
 retry_wait = "200ms"
@@ -105,18 +133,18 @@ max_redirects = 10
 skip_verify = false
 
 [queue]
-driver = "redis"                 # redis | database | sync | rocketmq | rabbitmq | nsq
-concurrency = 10
-retry_max = 3
+driver = "${QUEUE_DRIVER:-redis}"               # redis | database | sync | rocketmq | rabbitmq | nsq
+concurrency = "${QUEUE_CONCURRENCY:-10}"
+retry_max = "${QUEUE_RETRY_MAX:-3}"
 
 [queue.redis]
-stream = "events"
-group = "app-consumer"
-stream_max_len = 10000           # per-stream MAXLEN retention (<=0 uses default 10000)
+stream = "${QUEUE_REDIS_STREAM:-events}"
+group = "${QUEUE_REDIS_GROUP:-app-consumer}"
+stream_max_len = "${QUEUE_REDIS_STREAM_MAX_LEN:-10000}"   # per-stream MAXLEN retention (<=0 uses default 10000)
 
 [queue.database]
-table = "queue_jobs"
-poll_interval = "100ms"
+table = "${QUEUE_DATABASE_TABLE:-queue_jobs}"
+poll_interval = "${QUEUE_DATABASE_POLL_INTERVAL:-100ms}"
 
 # Experimental drivers (local real-broker regression passed; cross-host fault
 # injection and long-term production stability require independent acceptance):
@@ -125,59 +153,61 @@ poll_interval = "100ms"
 #   to fail-closed "unverified"; "nameserver" opts into TCP nameserver reachability.
 # - NSQ: requires a non-empty valid nsqd host:port list; Probe checks all nsqd
 #   producer connections, but not consumer/lookupd/batch ack/failover semantics.
+# Declare the table and target fields first, then override values with placeholders/env.
 # [queue.rocketmq]
-# endpoint = "127.0.0.1:9876"
-# access_key = ""
-# secret_key = ""
-# producer_group = ""
-# consumer_group = ""
-# probe_mode = "unverified"
+# endpoint = "${ROCKETMQ_ENDPOINT:-127.0.0.1:9876}"
+# access_key = "${ROCKETMQ_ACCESS_KEY:-}"
+# secret_key = "${ROCKETMQ_SECRET_KEY:-}"
+# producer_group = "${ROCKETMQ_PRODUCER_GROUP:-}"
+# consumer_group = "${ROCKETMQ_CONSUMER_GROUP:-}"
+# probe_mode = "${ROCKETMQ_PROBE_MODE:-unverified}"
 # [queue.nsq]
-# nsqd = ["127.0.0.1:4150"]
-# lookupd = ["127.0.0.1:4161"]
+# nsqd = "${NSQ_NSQD:-127.0.0.1:4150}"          # comma-separated host:port list
+# lookupd = "${NSQ_LOOKUPD:-127.0.0.1:4161}"    # comma-separated host:port list
 
 [cron]
-enabled = true
-timezone = ""                    # empty follows app.timezone
-lock_ttl = 60                    # seconds; >0 enables per-job leader lease (requires shared cache redis/database for multi-instance)
+enabled = "${CRON_ENABLED:-true}"
+timezone = "${CRON_TIMEZONE:-}"                  # empty follows app.timezone
+lock_ttl = "${CRON_LOCK_TTL:-60}"                # seconds; >0 enables per-job leader lease
 
 [storage]
-default = "local"
+default = "${STORAGE_DEFAULT:-local}"
 
 [storage.disks.local]
-driver = "local"
-path = "/storage"                # URL prefix; files live under ./storage/objects
+driver = "${STORAGE_LOCAL_DRIVER:-local}"
+path = "${STORAGE_LOCAL_PATH:-/storage}"         # URL prefix; files live under ./storage/objects
 
+# Extra disks: declare the table and target fields first, then override via env.
 # [storage.disks.s3]
 # driver = "s3"
-# endpoint = "s3.amazonaws.com"
-# region = "us-east-1"
-# bucket = "my-bucket"
-# access_key = "..."
-# secret_key = "..."
-# use_ssl = true
+# endpoint = "${S3_ENDPOINT:-s3.amazonaws.com}"
+# region = "${S3_REGION:-us-east-1}"
+# bucket = "${S3_BUCKET:-my-bucket}"
+# access_key = "${S3_ACCESS_KEY:-}"
+# secret_key = "${S3_SECRET_KEY:-}"
+# use_ssl = "${S3_USE_SSL:-true}"
 
 [i18n]
-default = "zh"
-languages = ["zh", "en"]
-dir = "./locales"
+default = "${I18N_DEFAULT:-zh}"
+languages = "${I18N_LANGUAGES:-zh,en}"
+dir = "${I18N_DIR:-./locales}"
 
 [view]
-dir = "./views"
+dir = "${VIEW_DIR:-./views}"
 
 [vite]
-enabled = false
-public_dir = "./public"
-build_dir = "build"
-hot_file = "hot"
+enabled = "${VITE_ENABLED:-false}"
+public_dir = "${VITE_PUBLIC_DIR:-./public}"
+build_dir = "${VITE_BUILD_DIR:-build}"
+hot_file = "${VITE_HOT_FILE:-hot}"
 
 [ws]
-path = "/ws"
-handshake_timeout = 10
-heartbeat = 30
-bus_enabled = true
-# bus_channel = "" # optional Redis pub/sub channel override; empty derives from app name/env
-allowed_origins = []
+path = "${WS_PATH:-/ws}"
+handshake_timeout = "${WS_HANDSHAKE_TIMEOUT:-10}"
+heartbeat = "${WS_HEARTBEAT:-30}"
+bus_enabled = "${WS_BUS_ENABLED:-true}"
+# bus_channel = "${WS_BUS_CHANNEL}"              # uncomment to enable; optional Redis pub/sub channel override
+allowed_origins = "${WS_ALLOWED_ORIGINS:-}"
 
 [captcha]
 mode = "image"                   # image | behavior
@@ -187,85 +217,84 @@ width = 120
 height = 40
 behavior_type = "slide"          # slide | drag | click | rotate
 tolerance = 5
-ttl = 120                        # seconds
+ttl = 120
 
 [sms]
-driver = "log"                   # aliyun | tencent | huawei | log
-default_sign = ""
+driver = "${SMS_DRIVER:-log}"                    # aliyun | tencent | huawei | log
+default_sign = "${SMS_DEFAULT_SIGN:-}"
 # [sms.aliyun]
-# access_key_id = ""
-# access_secret = ""
-# sign_name = ""
+# access_key_id = "${SMS_ALIYUN_ACCESS_KEY_ID:-}"
+# access_secret = "${SMS_ALIYUN_ACCESS_SECRET:-}"
+# sign_name = "${SMS_ALIYUN_SIGN_NAME:-}"
 
 [mail]
-driver = "log"                   # smtp | aliyun | tencent | sendcloud | log
-from = ""
+driver = "${MAIL_DRIVER:-log}"                   # smtp | aliyun | tencent | sendcloud | log
+from = "${MAIL_FROM:-}"
 # [mail.smtp]
-# host = "smtp.example.com"
-# port = 465
-# username = "noreply@example.com"
-# password = "..."
-# ssl = true
+# host = "${MAIL_SMTP_HOST:-smtp.example.com}"
+# port = "${MAIL_SMTP_PORT:-465}"
+# username = "${MAIL_SMTP_USERNAME:-}"
+# password = "${MAIL_SMTP_PASSWORD:-}"
+# ssl = "${MAIL_SMTP_SSL:-true}"
 
 [session]
-cookie_name = "axon_session"
-ttl = 7200                       # seconds
-http_only = true
-secure = false
-same_site = "lax"
-domain = ""
-path = "/"
+cookie_name = "${SESSION_COOKIE_NAME:-axon_session}"
+ttl = "${SESSION_TTL:-7200}"                     # seconds
+http_only = "${SESSION_HTTP_ONLY:-true}"
+secure = "${SESSION_SECURE:-false}"
+same_site = "${SESSION_SAME_SITE:-lax}"
+domain = "${SESSION_DOMAIN:-}"
+path = "${SESSION_PATH:-/}"
 
 [csrf]
-enabled = true
-header_name = "X-CSRF-Token"
-field_name = "_csrf"
-safe_methods = ["GET", "HEAD", "OPTIONS", "TRACE"]
+enabled = "${CSRF_ENABLED:-true}"
+header_name = "${CSRF_HEADER_NAME:-X-CSRF-Token}"
+field_name = "${CSRF_FIELD_NAME:-_csrf}"
+safe_methods = "${CSRF_SAFE_METHODS:-GET,HEAD,OPTIONS,TRACE}"
 
 [cors]
-allowed_origins = []
-allowed_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-allowed_headers = ["Authorization", "Content-Type"]
-exposed_headers = []
-allow_credentials = false
-max_age = 3600
+allowed_origins = "${CORS_ALLOWED_ORIGINS:-}"
+allowed_methods = "${CORS_ALLOWED_METHODS:-GET,POST,PUT,PATCH,DELETE,OPTIONS}"
+allowed_headers = "${CORS_ALLOWED_HEADERS:-Authorization,Content-Type}"
+exposed_headers = "${CORS_EXPOSED_HEADERS:-}"
+allow_credentials = "${CORS_ALLOW_CREDENTIALS:-false}"
+max_age = "${CORS_MAX_AGE:-3600}"
 
 [ratelimit]
-enabled = true
-driver = "memory"                # memory | redis
-requests = 100
-window = "1m"
-key_by = "ip"                    # ip | user | ip+user
-trust_proxy = false
+enabled = "${RATELIMIT_ENABLED:-true}"
+driver = "${RATELIMIT_DRIVER:-memory}"           # memory | redis
+requests = "${RATELIMIT_REQUESTS:-100}"
+window = "${RATELIMIT_WINDOW:-1m}"
+key_by = "${RATELIMIT_KEY_BY:-ip}"               # ip | user | ip+user
+trust_proxy = "${RATELIMIT_TRUST_PROXY:-false}"
 
 [tracing]
-enabled = false
-endpoint = "localhost:4317"
-service_name = ""                # empty = app.name
-sample_ratio = 0.1
+enabled = "${TRACING_ENABLED:-false}"
+endpoint = "${TRACING_ENDPOINT:-localhost:4317}"
+service_name = "${TRACING_SERVICE_NAME:-}"       # empty = app.name
+sample_ratio = "${TRACING_SAMPLE_RATIO:-0.1}"
 
-# 业务配置段示例:payment 的类型/默认值/校验定义在 config/payment.go。
-# 同名文件 payment.toml(与 config.toml 同目录,或 config/payment.toml)会覆盖本文件,
-# AXON_PAYMENT_* 环境变量优先级最高(运行时可通过 PaymentSection.Set/SetTemp 临时覆盖)。
-# 密钥放 .env/环境变量,用 ${VAR} 引用。
+# Business config example: payment types/defaults/validation live in config/payment.go.
+# Same-name payment.toml (same directory as config.toml, or config/payment.toml)
+# overrides this file; values may use short placeholders. Keep secrets in .env.
 # [payment]
-# enabled = false
-# driver = "alipay"
-# app_id = "2026..."
+# enabled = "${PAYMENT_ENABLED:-false}"
+# driver = "${PAYMENT_DRIVER:-alipay}"
+# app_id = "${PAYMENT_APP_ID:-2026...}"
 # private_key = "${PAYMENT_PRIVATE_KEY}"
-# notify_url = "https://example.com/payment/notify"
-# timeout = "15s"
+# notify_url = "${PAYMENT_NOTIFY_URL:-https://example.com/payment/notify}"
+# timeout = "${PAYMENT_TIMEOUT:-15s}"
 # [payment.retry]
-# max = 3
-# backoff_ms = 250
+# max = "${PAYMENT_RETRY_MAX:-3}"
+# backoff_ms = "${PAYMENT_RETRY_BACKOFF_MS:-250}"
 
 [api_docs]
-enabled = true # local/dev only; disable or protect in production
-path = "/docs"                   # Scalar UI
-spec_path = "/openapi.json"      # OpenAPI 3.0 JSON
-ui = "scalar"                    # scalar | none
+enabled = "${API_DOCS_ENABLED:-true}"            # local/dev only; disable or protect in production
+path = "${API_DOCS_PATH:-/docs}"                 # Scalar UI
+spec_path = "${API_DOCS_SPEC_PATH:-/openapi.json}" # OpenAPI 3.0 JSON
+ui = "${API_DOCS_UI:-scalar}"                    # scalar | none
 # Pinned Scalar standalone bundle. For offline/production self-hosting, download
 # this asset into public/scalar/standalone.js and set scalar_js_url="/scalar/standalone.js".
-scalar_js_url = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js"
-title = ""                       # empty = "<app.name> API"
-description = ""
+scalar_js_url = "${API_DOCS_SCALAR_JS_URL:-https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js}"
+title = "${API_DOCS_TITLE:-}"                    # empty = "<app.name> API"
+description = "${API_DOCS_DESCRIPTION:-}"

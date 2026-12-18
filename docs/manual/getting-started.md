@@ -110,8 +110,8 @@ go mod tidy
 生成结果包括：
 
 - `main.go`：`bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure, ConfigSections: appconfig.Sections()})`
-- `.env` 与 `.env.example`：`axon new` 自动生成随机 `AXON_APP_KEY` 和 `AXON_JWT_GUARDS_DEFAULT_SECRET`；`.env` 已 gitignore
-- `config.toml`：完整注释版配置（默认值可运行）
+- `.env` 与 `.env.example`：`axon new` 自动生成随机 `APP_KEY` 和 `JWT_SECRET`；`.env` 已 gitignore，`.env.example` 列出推荐短名（`APP_ENV`、`SERVER_PORT`、`DB_*`、`REDIS_ADDR`、`JWT_*` 等）
+- `config.toml`：完整注释版配置（默认值可运行），环境相关项使用 `${VAR:-default}` 短名占位符
 - `config/`（`config.go` 注册表 + `payment.go` 示例类型化配置段）、`app/`（ServiceProvider/路由/命令/中间件/代码级配置）、`internal/`（handler/service/model/repository/事件/任务等）、`database/{factories,seeders,migrations}`、`views/`、`locales/`、`public/`、`examples/`
 - `README.md`：生成项目自己的命令与 `axon make` 速查
 
@@ -220,14 +220,14 @@ go run . key:generate
 
 | 现象 | 原因/处理 |
 |---|---|
-| `bootstrap: app.key is required` 或 `crypt: invalid key` | 缺少/错误 `AXON_APP_KEY`。生成项目检查 `.env` 是否存在；已有项目运行 `go run . key:generate` 生成 `.env` 兼容的两行输出（`AXON_APP_KEY=...` / `AXON_JWT_GUARDS_DEFAULT_SECRET=...`），命令只打印到 stdout，需把输出写入 `.env`（例如覆盖写入 `go run . key:generate > .env`）后重启。`app.key` 必须是 base64 编码的 32 字节（`base64:...`）。 |
+| `bootstrap: app.key is required` 或 `crypt: invalid key` | 缺少/错误 `APP_KEY`（旧模板为 `AXON_APP_KEY`）。生成项目检查 `.env` 是否存在；已有项目运行 `go run . key:generate` 生成 `.env` 兼容的两行输出（新项目 `APP_KEY=...` / `JWT_SECRET=...`，旧模板项目沿用 `AXON_*` 名称），命令只打印到 stdout，需把输出写入 `.env`（例如覆盖写入 `go run . key:generate > .env`）后重启。`app.key` 必须是 base64 编码的 32 字节（`base64:...`）。 |
 | `bootstrap: redis ... connection refused` | `serve`/`worker`/业务命令会校验 Redis 连通性，请启动本地 Redis 或把 `[redis] addr` 指向可用实例；`migrate`/`migrate:*`/`seed`/`routes:list` 使用最小 boot profile，不受 Redis 不可达影响。 |
 | `cron: distributed lock requires a multi-instance cache backend...` | `app.env=production` 且 `[cron] enabled=true`、`lock_ttl>0` 时，`[cache] driver` 必须是共享的 `redis` 或 `database`；`memory`/`ristretto` 只支持单实例。 |
 | 双机部署定时任务重复执行 | 检查两台是否共享 `[cache] driver=redis`（同一 Redis addr/db）或 `database`、`lock_ttl>0`、`app.env` 是否为 production；默认模板 `cache=memory` 不适合多实例。详见 [cron.md](cron.md)。 |
 | `go mod tidy` 下载 `github.com/yekern/axon` 失败 | 检查 `GOPROXY`、Go 版本(>=1.27.3)和版本标签是否正确；若使用本地源码开发，添加 `go mod edit -replace github.com/yekern/axon=/path/to/axon-framework && go mod tidy`；或从本地源码构建 `axon` 后执行 `axon new`（会自动写入 replace）。 |
 | `database ... table cache_entries/queue_jobs does not exist` | 使用了 database 驱动但未迁移；执行 `go run . migrate`（production 不自动建表）。 |
 | `sms: driver "log" is not allowed in production` / `mail: ...` | production 禁止 `log` 驱动；在 `config.toml` 配置真实厂商配置。 |
-| 端口被占用 | 改 `config.toml` 的 `[server] port`，或临时 `AXON_SERVER_PORT=18080 go run . serve`。 |
+| 端口被占用 | 在 `.env` 设置 `SERVER_PORT=18080`（或临时 `SERVER_PORT=18080 go run . serve`）；兼容 `AXON_SERVER_PORT`。 |
 | 修改了配置但未生效 | 静态配置不是热加载；重启进程。确认 `--config` 路径、当前工作目录的 `.env` 与环境变量优先级（见 [configuration.md](configuration.md)）；业务配置段可在线覆盖 `Section.Set/SetTemp`。 |
 | `axon new` 拒绝生成 | 目标目录已存在且非空；换目录名或清理目标目录（生成器不会覆盖）。 |
 | `make` 拒绝生成 | 目标文件已存在；确认名称合法（字母/数字/下划线，不以 `_`/数字开头），`migration` 会自动生成新版本号。 |

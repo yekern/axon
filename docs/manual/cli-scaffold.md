@@ -15,7 +15,7 @@
  | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
  | `axon build [--os os] [--arch arch] [--targets os/arch,...] [--output dir] [--tags tags] [--ldflags flags] [--version version] [--cgo]` | 在生成项目根目录构建可执行文件（默认当前平台，输出 `dist/<app>[.exe]`；交叉目标自动附加 `-<os>-<arch>`）；默认 `CGO_ENABLED=0`，`--cgo` 或环境 `CGO_ENABLED=1` 开启 CGO（SQLite 必需）；`--version` 注入 `main.version` |
 | `axon agent:init [--skill] [--force] [--skill-dir dir]` | 在当前 Axon 项目根目录生成/更新 `AGENTS.md`;`--skill` 额外生成 `SKILL.md`(默认 `.claude/skills/axon/SKILL.md`);目标已存在默认拒绝,`--force` 覆盖 |
-| `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
+| `axon key:generate` | 读取 `--config` 路径（默认 `./config.toml`）中 `app.key` / 默认 JWT secret 的活跃 `${VAR}` 占位符，输出同名 `.env` 变量（新模板 `APP_KEY=base64:...` / `JWT_SECRET=...`，支持自定义占位符；注释忽略、混合同时输出；旧模板/无法解析配置回退 `AXON_*`）。独立命令，不 boot 配置/DB；也可在项目内 `go run . key:generate` |
 | `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--force`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
 | `axon --version` / `axon -v` / `axon version` | 输出版本号；`go install ...@latest` 安装的二进制从 build info 读取对应 tag，本地源码构建读取本地 VCS 版本，缺少版本信息时输出 `dev` |
 

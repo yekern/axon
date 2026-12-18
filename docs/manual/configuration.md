@@ -9,34 +9,46 @@
 
 ## 1. 配置来源与优先级
 
-> **统一加载管线（T84）**：内置 `config.Config` 与业务 `Section[T]` 现在共享同一份 `configSnapshot`——主 `config.toml` 只读取、规范化、动态 map key 校验和 `${VAR}` 展开一次，Section 复用该快照和同一 `.env`/环境变量隔离边界，并缓存同目录 `<section>.toml`/`config/<section>.toml` 读取结果。错误路径（显式路径缺失、非法 TOML、未知顶层 section、Section 重名/非法名、不支持的环境变量覆盖、动态 key 大写）保持兼容；`loadSections(path, specs)` 仅保留为内部兼容包装。两条配置的最终优先级仍是同一模型：
+> **统一加载管线（T84）**：内置 `config.Config` 与业务 `Section[T]` 现在共享同一份 `configSnapshot`——主 `config.toml` 只读取、规范化、动态 map key 校验和 `${VAR:-default}` / `${VAR}` 占位符展开一次，Section 复用该快照和同一 `.env`/环境变量隔离边界，并缓存同目录 `<section>.toml`/`config/<section>.toml` 读取结果。错误路径（显式路径缺失、非法 TOML、未知顶层 section、Section 重名/非法名、不支持的环境变量覆盖、动态 key 大写）保持兼容；`loadSections(path, specs)` 仅保留为内部兼容包装。两条配置的最终优先级仍是同一模型：
 >
-> - **内置 Config**：代码默认值 → `config.toml`（含 `${VAR}` 展开）→ `AXON_*` 环境变量（字面值）/ `.env`
-> - **Section[T]**：`NewSection` 默认值 → `config.toml [section]` → 同目录 `<section>.toml`（或 `config/<section>.toml`）→ `${VAR}` 展开 → `AXON_<SECTION>_*` 环境变量（字面值）→ 运行时 `Section.SetTemp` > `Section.Set`
+> - **内置 Config**：代码默认值 → `config.toml`（含 `${VAR:-default}` / `${VAR}` 展开）→ `.env`/进程环境（显式占位符变量 + `AXON_*` 自动映射）
+> - **Section[T]**：`NewSection` 默认值 → `config.toml [section]` → 同目录 `<section>.toml`（或 `config/<section>.toml`）→ `${VAR:-default}` / `${VAR}` 展开 → `AXON_<SECTION>_*` 环境变量（字面值）→ 运行时 `Section.SetTemp` > `Section.Set`
 > - `.env` 只在本次 `Load` 期间临时进入环境并精确恢复；并发 `Load` 通过互斥保护，每个返回的 `Config` 保留独立快照，Section 运行时覆盖互不串扰。
 
 生成项目的配置由三层数据合并（低 → 高）：
 
 1. **代码默认值**（`config/defaults.go`，所有 leaf key 都有默认值，保证 `AXON_*` 环境变量可被发现）
 2. **`config.toml`**（固定 TOML 格式；默认路径 `./config.toml`，可用 `--config <path>` 指定；显式指定的文件不存在会启动报错，默认路径不存在时仅使用默认值/环境变量）
-3. **`.env` / 进程环境变量 `AXON_*`**（启动时自动 `godotenv.Load()` 当前目录 `.env`，不覆盖已存在的进程环境变量；然后 viper `AutomaticEnv` 读取）
+3. **`.env` / 进程环境变量**（启动时自动 `godotenv.Load()` 当前目录 `.env`，不覆盖已存在的进程环境变量；占位符按变量名读取，`AXON_*` 自动映射由 viper `AutomaticEnv` 读取）
 
 **代码级覆盖**：`bootstrap.Options.Configure func(*config.Config) error` 在文件/环境加载之后执行，适合动态 `storage.disks` / `database.connections` / 环境逻辑；`app/configure.go` 即生成项目的 Configure 入口。production 的日志 preset 会在 Configure 之后基于最终 `app.env` 重新应用（显式设置过 `log.format`/`log.output` 的字段不会被覆盖）。
 
-### 环境变量映射
+### 环境变量与占位符
 
-- 前缀 `AXON_`，配置路径大写并把 `.` 替换为 `_`：`app.env` → `AXON_APP_ENV`，`server.port` → `AXON_SERVER_PORT`，`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`。
-- 环境变量值按目标字段类型解析（bool/int/float/string/duration/list）；**复杂嵌套 map（如 `database.connections.*`、`storage.disks.*`）建议写在 TOML 或 `Options.Configure`**，环境变量主要覆盖标量。
-- **内置动态 map key 契约**：`database.connections.<name>`、`storage.disks.<name>`、`jwt.guards.<name>` 以及 `database.connections.<name>.params.<key>` 必须全小写且无首尾空白；TOML 中出现大写/混合大小写会在 `config.Load` 启动期明确报错，不会被 Viper 静默转成小写（业务项目应使用 `main` / `images` / `api` 等小写名）。自定义 Section 的嵌套 map 不由 Viper 处理，保留原始 key 大小写。
-- `config.toml` 字符串值支持 `${VAR}` 占位符（仅明确 `${NAME}` 语法；普通 `$` 或 `$VAR` 原样保留），生成项目默认：
+生成项目推荐用**短名占位符**（类似 Laravel `config/*.php` 中的 `env('KEY', default)`）：TOML 定义键与默认值，环境变量提供部署值；`.env.example` 列出全部推荐短名。
+
+- **`${VAR:-default}`**：`VAR` 非空时取环境变量，未设置或为空时取 `default`（默认值可包含任意字符，除 `}` 外）。
+- **`${VAR}`**：直接取环境变量，未设置/为空时展开为空字符串（适合必填密钥）。
+- 普通 `$` 或 `$VAR` 原样保留；占位符展开在 `.env` 加载后、`AXON_*` 覆盖前执行。进程环境变量优先于 `.env`，`.env` 不提交且生成项目 `.gitignore` 已忽略；`.env.example` 可提交。
+- 生成模板常用短名：`APP_ENV`、`APP_URL`、`APP_KEY`、`SERVER_HOST`、`SERVER_PORT`、`DB_DRIVER`、`DB_DATABASE`、`DB_HOST`、`DB_PORT`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_ADDR`、`JWT_SECRET`、`LOG_LEVEL` 等，完整列表见生成项目 `.env.example`。
+- 生成模板示例：
   ```toml
   [app]
-  key = "${AXON_APP_KEY}"
+  key = "${APP_KEY}"
+  [server]
+  port = "${SERVER_PORT:-8080}"
+  [database.connections.main]
+  driver = "${DB_DRIVER:-sqlite}"
+  host = "${DB_HOST:-127.0.0.1}"
   [jwt.guards.default]
-  secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"
+  secret = "${JWT_SECRET}"
   ```
-- `.env` 不提交（生成项目 `.gitignore` 已忽略）；`.env.example` 可提交。
-- `go run . key:generate` 输出可直接粘贴到 `.env` 的两行：`AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`。
+- 新增动态项（额外数据库连接、存储盘、JWT guard）需**先在 TOML 声明表和目标字段**，再写占位符或 `AXON_*`；例如 `[jwt.guards.admin] secret = "${ADMIN_JWT_SECRET}"`（仅声明表但未写 `algo` 等字段时，`AXON_JWT_GUARDS_ADMIN_ALGO` 不会被自动映射发现；需写占位符字段才能覆盖）。
+- `go run . key:generate` 按 `config.toml` 中 `app.key` 与默认 guard secret 的活跃占位符输出同名变量（新模板为 `APP_KEY=base64:...` / `JWT_SECRET=...`；旧模板或无法解析配置时回退 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`，也支持用户自定义占位符名）。命令会读取 `--config` 指定路径（默认 `./config.toml`）。
+
+**自动 `AXON_*` 映射（兼容层）**：未使用占位符的键仍可被 `AXON_` + 配置路径大写、`.` 替换为 `_` 覆盖（`app.env` → `AXON_APP_ENV`、`server.port` → `AXON_SERVER_PORT`、`jwt.guards.default.secret` → `AXON_JWT_GUARDS_DEFAULT_SECRET`）；值按目标字段类型解析（bool/int/float/string/duration/list，数组逗号分隔）。内建默认键在 TOML 中被注释时仍可通过 `AXON_*` 覆盖（如 `AXON_LOG_FORMAT`）；未注册默认值的动态 map 字段必须先声明键（并写值/占位符）才会被发现——仅声明表而省略字段时 `AXON_*` 覆盖会被忽略；短占位符变量则只在对应占位符写进 `config.toml` 时生效。
+
+**内置动态 map key 契约**：`database.connections.<name>`、`storage.disks.<name>`、`jwt.guards.<name>` 以及 `database.connections.<name>.params.<key>` 必须全小写且无首尾空白；TOML 中出现大写/混合大小写会在 `config.Load` 启动期明确报错，不会被 Viper 静默转成小写（业务项目应使用 `main` / `images` / `api` 等小写名）。自定义 Section 的嵌套 map 不由 Viper 处理，保留原始 key 大小写。
 
 > 静态框架配置不是热替换的：`config.toml` / `.env` / 环境变量的结构性变更需要重启。业务配置段需要在线调整时使用同一段上的 `Section.Set` / `Section.SetTemp`（原子快照 + TTL，见下文「类型化业务配置段」），而不是重建整个 `Config`。
 
@@ -115,7 +127,7 @@ backoff_ms = 300
 1. `NewSection` 的 Go 默认值
 2. `config.toml` 的 `[payment]`
 3. 同目录 `payment.toml`（或 `config/payment.toml`）
-4. `${VAR}` 占位符展开 + `AXON_PAYMENT_*` 环境变量（如 `AXON_PAYMENT_DRIVER`、`AXON_PAYMENT_RETRY_MAX`）
+4. `${VAR:-default}` / `${VAR}` 占位符展开 + `AXON_PAYMENT_*` 环境变量（如 `AXON_PAYMENT_DRIVER`、`AXON_PAYMENT_RETRY_MAX`）；短占位符同理（如 `${PAYMENT_DRIVER:-alipay}`、`${PAYMENT_PRIVATE_KEY}`）
 5. 运行时 `PaymentSection.SetTemp` > `PaymentSection.Set`（可选，见下文）
 
 `.env`（已 gitignore）或部署环境提供密钥：
@@ -152,7 +164,7 @@ if err != nil {
 - 字段使用 `mapstructure` tag（小写 snake_case）；decoder 严格校验未知 key（如 `privte_key` 启动报错），未经校验的 key 不会静默生效；确需保留额外字段可在结构体中用 `mapstructure:",remain"`。
 - 段名必须小写 `[a-z][a-z0-9_]*`，不能与内置段重名/重复注册；`config.toml` 中出现未注册的顶层段（例如写了 `[payment]` 但没建 `config/payment.go`）启动直接报错。
 - `config/payment.go` 的 validator 在启动加载/每次运行时覆盖时都会执行；校验失败不会替换当前值。
-- `${VAR}` 仅作用于 Go 默认值/TOML 字符串（未设置变量展开为空，普通 `$`/`$VAR` 原样保留）；`AXON_*` 环境变量值按字面覆盖并按字段类型解码。
+- `${VAR:-default}` / `${VAR}` 仅作用于 Go 默认值/TOML 字符串（`:-default` 在变量未设置或为空时生效；无默认值时展开为空；普通 `$`/`$VAR` 原样保留）；`AXON_*` 环境变量值按字面覆盖并按字段类型解码。
 - Section 环境变量仅支持由 Go 默认值类型可发现的标量、切片/数组和嵌套 struct 路径（例如 `driver`、`retry.max`、`tags`）；**map 字段（包括空 map 与动态 key）不能被 `AXON_<SECTION>_*` 覆盖**。若进程环境中出现已注册 Section 前缀下无法匹配这些路径的 `AXON_<SECTION>_*` 变量，`config.Load` 会明确报错；动态 map 请写 `config.toml`/`<section>.toml` 或使用运行时 `Section.Set/SetTemp`。Section 嵌套 map 的 TOML key 保留原大小写。
 
 4）运行时动态覆盖（同一类型化段，不需要额外配置框架）：
@@ -195,29 +207,33 @@ Viper 本身提供 `WatchConfig`/`OnConfigChange`，但框架当前**不启用�
 
 ```toml
 [app]
-name = "demo"
-env = "local"                       # local | dev | production
-key = "${AXON_APP_KEY}"             # base64(32 bytes)，来自 .env；所有环境启动必填
-timezone = "UTC"
-id_strategy = "snowflake"           # snowflake | auto
-snowflake_node = 1                  # 0..1023；多实例必须不同
+name = "${APP_NAME:-demo}"
+env = "${APP_ENV:-local}"                       # local | dev | production
+key = "${APP_KEY}"                              # base64(32 bytes)，来自 .env；所有环境启动必填
+timezone = "${APP_TIMEZONE:-UTC}"
+id_strategy = "${APP_ID_STRATEGY:-snowflake}"   # snowflake | auto
+snowflake_node = "${APP_SNOWFLAKE_NODE:-1}"     # 0..1023；多实例必须不同
 
 [server]
-host = "0.0.0.0"
-port = 8080
+host = "${SERVER_HOST:-0.0.0.0}"
+port = "${SERVER_PORT:-8080}"
 
 [database.connections.main]
-driver = "sqlite"
-database = "storage/app.db"
+driver = "${DB_DRIVER:-sqlite}"
+database = "${DB_DATABASE:-storage/app.db}"
+host = "${DB_HOST:-127.0.0.1}"                  # mysql/postgres 使用；sqlite 忽略
+port = "${DB_PORT:-0}"                          # 0 = driver default (mysql 3306 / postgres 5432)
+username = "${DB_USERNAME:-root}"
+password = "${DB_PASSWORD:-}"
 
 [redis]
-addr = "127.0.0.1:6379"             # 当前 bootstrap 启动会 Ping 校验
+addr = "${REDIS_ADDR:-127.0.0.1:6379}"          # 当前 bootstrap 启动会 Ping 校验
 
 [jwt]
-default = "default"
+default = "${JWT_DEFAULT:-default}"
 
 [jwt.guards.default]
-secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
+secret = "${JWT_SECRET}"                        # 32+ 字节;来自 .env
 ```
 
 ## 3. 配置段总览
@@ -229,7 +245,7 @@ secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
 | `name` | `axon` | 应用名；日志/worker group/默认 tracer service_name 等使用 |
 | `env` | `local` | `local` / `dev` / `production`；production 触发日志 preset 与安全校验 |
 | `url` | `""` | 对外 base URL（URL 生成器、绝对 URL、签名 URL）；建议生产显式设置 |
-| `key` | `""` | 加密主密钥，`base64:` + 32 字节；生成项目从 `${AXON_APP_KEY}` 注入；**所有环境启动必填** |
+| `key` | `""` | 加密主密钥，`base64:` + 32 字节；生成项目从 `${APP_KEY}` 注入；**所有环境启动必填** |
 | `timezone` | `UTC` | 进程时区（启动时应用）；`cron.timezone` 为空时 cron 跟随它 |
 | `id_strategy` | `snowflake` | `snowflake`（`database.Model` 雪花 ID）或 `auto`（数据库自增） |
 | `snowflake_node` | `1` | 0..1023；**多实例必须唯一**（同一毫秒/节点会碰撞） |
@@ -530,7 +546,7 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 
 - HTTPS 下设置 `session.secure=true`、`cookie.secure=true`（`production` 启动校验强制要求），并配置正确的 `app.url` 与 `server.trusted_proxies`；生产环境需保持 `api_docs.enabled=false`。
 - `http_client.skip_verify` 保持 `false`（production 启动校验强制拒绝 `true`）；`csrf.enabled=true` 且 `csrf.safe_methods` 只包含 `GET/HEAD/OPTIONS/TRACE`。
-- 不要把 `.env` 提交到仓库；定期轮换密钥时使用 `AXON_APP_PREVIOUS_KEY` 保留旧密钥解密历史密文。
+- 不要把 `.env` 提交到仓库；定期轮换密钥时在 `config.toml` 启用 `previous_key = "${APP_PREVIOUS_KEY}"` / `previous_keys = "${APP_PREVIOUS_KEYS:-}"`（或使用兼容自动映射 `AXON_APP_PREVIOUS_KEY` / `AXON_APP_PREVIOUS_KEYS`）保留旧密钥解密历史密文。
 - 数据库迁移、cloud 凭据、日志输出路径由部署配置注入（环境变量/secret manager）。
 
 ## 5. 多实例部署配置清单
@@ -551,9 +567,9 @@ HTTPS 生产环境建议 `session.secure=true` 与 `cookie.secure=true`（`SameS
 
 | 问题 | 处理 |
 |---|---|
-| 改了 `.env` 不生效 | 进程环境变量优先于 `.env`；检查是否已有同名 `AXON_*`；重启进程 |
-| `AXON_JWT_SECRET` 不生效 | 简写 `jwt.secret` 仅在未配置 `guards` 时使用；默认守卫名由 `jwt.default` 决定（默认 `default`），生成项目用 `AXON_JWT_GUARDS_DEFAULT_SECRET` |
-| `database.connections` 的 map 环境变量不生效 | 嵌套 map 用 `config.toml`/`Options.Configure`；环境变量优先覆盖标量 |
+| 改了 `.env` 不生效 | 进程环境变量优先于 `.env`；检查是否已有同名短占位符变量（对应 `${...}` 须写在 `config.toml` 中）或 `AXON_*`（内建默认键即使注释也可覆盖；未注册的动态字段需先在 TOML 声明键）；重启进程 |
+| `AXON_JWT_SECRET` 不生效 | 简写 `jwt.secret` 仅在未配置 `guards` 时使用；默认守卫名由 `jwt.default` 决定（默认 `default`），生成项目用 `${JWT_SECRET}`（旧项目兼容 `AXON_JWT_GUARDS_DEFAULT_SECRET`） |
+| `DB_HOST` 等数据库连接环境变量不生效 | 生成模板已声明 `[database.connections.main]` 全部常用字段；额外连接/params 等动态 map 必须先在 TOML 声明表和目标字段，再使用占位符或 `AXON_*`；注释掉的动态键不算已声明 |
 | 配置里写了 `[database.connections.Main]` / `[storage.disks.Images]` / `[jwt.guards.Admin]` 启动报错 | 内置动态 map key 必须小写；框架拒绝静默小写化，改为 `main` / `images` / `admin` |
 | Section 的 `AXON_<SECTION>_...` 覆盖报错 | 环境变量只支持 Go 默认值可发现的标量/struct/slice 路径；map/动态 key 用 TOML 文件或 `Section.Set/SetTemp` |
 | Redis 连不上导致启动失败 | 当前 bootstrap 启动会 Ping Redis；先启动 Redis 或修正 `[redis] addr` |

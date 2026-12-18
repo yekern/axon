@@ -64,7 +64,7 @@ func (a *Assembler) setupCipherCookie() error {
 		return err
 	}
 	if cipher == nil {
-		return errors.New("bootstrap: app.key is required (run key:generate, or set AXON_APP_KEY)")
+		return errors.New("bootstrap: app.key is required (run key:generate, or set APP_KEY; legacy configs use AXON_APP_KEY)")
 	}
 	if err := installCipher(app, cipher); err != nil {
 		return err

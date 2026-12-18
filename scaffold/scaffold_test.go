@@ -5,11 +5,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/yekern/axon/config"
 )
+
+func clearTestEnv(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		key := key
+		old, ok := os.LookupEnv(key)
+		t.Cleanup(func() {
+			if ok {
+				_ = os.Setenv(key, old)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+		_ = os.Unsetenv(key)
+	}
+}
 
 func TestGeneratedConfigProductionLogPreset(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -17,6 +34,7 @@ func TestGeneratedConfigProductionLogPreset(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	t.Chdir(dir)
+	clearTestEnv(t, "APP_ENV", "AXON_APP_ENV", "LOG_FORMAT", "AXON_LOG_FORMAT", "LOG_OUTPUT", "AXON_LOG_OUTPUT")
 	t.Setenv("AXON_APP_ENV", "production")
 	cfg, err := config.Load("config.toml")
 	if err != nil {
@@ -25,6 +43,88 @@ func TestGeneratedConfigProductionLogPreset(t *testing.T) {
 	cfg.ApplyProductionLogPreset()
 	if cfg.Log.Format != "json" || cfg.Log.Output != "file" {
 		t.Fatalf("production log preset = %q/%q, want json/file", cfg.Log.Format, cfg.Log.Output)
+	}
+}
+
+func TestGeneratedConfigShortEnvPlaceholders(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	if err := Generate(dir, "example.com/demo", ""); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	t.Chdir(dir)
+	clearTestEnv(t,
+		"APP_NAME", "APP_ENV", "APP_KEY", "APP_URL",
+		"SERVER_HOST", "SERVER_PORT", "SERVER_TRUSTED_PROXIES",
+		"DB_DRIVER", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD", "DB_LOG_LEVEL",
+		"REDIS_ADDR", "JWT_SECRET", "JWT_ALGO", "LOG_FILE_DAILY", "CORS_ALLOWED_ORIGINS",
+		"AXON_APP_NAME", "AXON_APP_ENV", "AXON_APP_KEY", "AXON_APP_URL",
+		"AXON_SERVER_HOST", "AXON_SERVER_PORT", "AXON_SERVER_TRUSTED_PROXIES",
+		"AXON_DATABASE_CONNECTIONS_MAIN_DRIVER", "AXON_DATABASE_CONNECTIONS_MAIN_DATABASE",
+		"AXON_DATABASE_CONNECTIONS_MAIN_HOST", "AXON_DATABASE_CONNECTIONS_MAIN_PORT",
+		"AXON_DATABASE_CONNECTIONS_MAIN_USERNAME", "AXON_DATABASE_CONNECTIONS_MAIN_PASSWORD",
+		"AXON_DATABASE_CONNECTIONS_MAIN_LOG_LEVEL",
+		"AXON_REDIS_ADDR", "AXON_JWT_GUARDS_DEFAULT_SECRET", "AXON_JWT_GUARDS_DEFAULT_ALGO",
+		"AXON_LOG_FILE_DAILY", "AXON_CORS_ALLOWED_ORIGINS",
+	)
+	defaults, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("config.Load defaults: %v", err)
+	}
+	if defaults.App.Name != "demo" || defaults.App.Env != "local" || defaults.Server.Port != 8080 {
+		t.Fatalf("generated defaults = app=%+v server=%+v", defaults.App, defaults.Server)
+	}
+	if !strings.HasPrefix(defaults.App.Key, "base64:") {
+		t.Fatalf("generated app.key = %q, want generated .env base64 key", defaults.App.Key)
+	}
+	conn := defaults.Database.Connections["main"]
+	if conn.Driver != "sqlite" || conn.Database != "storage/app.db" || conn.Port != 0 || conn.LogLevel != "" {
+		t.Fatalf("generated database defaults = %+v", conn)
+	}
+	if defaults.JWT.Guards["default"].Secret == "" || defaults.JWT.Guards["default"].Algo != "HS256" {
+		t.Fatalf("generated jwt defaults = %+v", defaults.JWT.Guards)
+	}
+	wantOrigins := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	if len(defaults.Server.TrustedProxies) != len(wantOrigins) {
+		t.Fatalf("trusted_proxies = %v", defaults.Server.TrustedProxies)
+	}
+	for i, want := range wantOrigins {
+		if defaults.Server.TrustedProxies[i] != want {
+			t.Fatalf("trusted_proxies = %v, want %v", defaults.Server.TrustedProxies, wantOrigins)
+		}
+	}
+
+	t.Setenv("APP_ENV", "dev")
+	t.Setenv("SERVER_PORT", "9999")
+	t.Setenv("DB_DRIVER", "mysql")
+	t.Setenv("DB_HOST", "db.internal")
+	t.Setenv("DB_PORT", "3307")
+	t.Setenv("DB_LOG_LEVEL", "info")
+	t.Setenv("LOG_GORM_LEVEL", "debug")
+	t.Setenv("REDIS_ADDR", "127.0.0.1:6380")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://a.com,https://b.com")
+	t.Setenv("LOG_FILE_DAILY", "false")
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("config.Load overrides: %v", err)
+	}
+	if cfg.App.Env != "dev" || cfg.Server.Port != 9999 {
+		t.Fatalf("app.env/server.port = %q/%d", cfg.App.Env, cfg.Server.Port)
+	}
+	if cfg.Log.GormLevel != "debug" {
+		t.Fatalf("log.gorm_level = %q, want debug", cfg.Log.GormLevel)
+	}
+	conn = cfg.Database.Connections["main"]
+	if conn.Driver != "mysql" || conn.Host != "db.internal" || conn.Port != 3307 || conn.Database != "storage/app.db" || conn.LogLevel != "info" {
+		t.Fatalf("database connection = %+v", conn)
+	}
+	if cfg.Redis.Addr != "127.0.0.1:6380" {
+		t.Fatalf("redis.addr = %q", cfg.Redis.Addr)
+	}
+	if len(cfg.Cors.AllowedOrigins) != 2 || cfg.Cors.AllowedOrigins[0] != "https://a.com" || cfg.Cors.AllowedOrigins[1] != "https://b.com" {
+		t.Fatalf("cors.allowed_origins = %v", cfg.Cors.AllowedOrigins)
+	}
+	if cfg.Log.File.Daily {
+		t.Fatal("log.file.daily = true, want false")
 	}
 }
 
@@ -397,8 +497,8 @@ func TestGenerate(t *testing.T) {
 	// secrets live in the gitignored .env, not the tracked config.toml
 	b, _ = os.ReadFile(filepath.Join(dir, "config.toml"))
 	cfg := string(b)
-	if !strings.Contains(cfg, `key = "${AXON_APP_KEY}"`) || !strings.Contains(cfg, `secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"`) {
-		t.Errorf("config.toml must reference secrets via env placeholders:\n%s", cfg)
+	if !strings.Contains(cfg, `key = "${APP_KEY}"`) || !strings.Contains(cfg, `secret = "${JWT_SECRET}"`) {
+		t.Errorf("config.toml must reference secrets via short env placeholders:\n%s", cfg)
 	}
 	for _, want := range []string{"[queue]", "[cron]", "[storage]", "[mail]", "[sms]", "[session]", "[csrf]", "[cors]", "[ratelimit]", "[tracing]", "[cookie]", "[api_docs]"} {
 		if !strings.Contains(cfg, want) {
@@ -406,9 +506,41 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 	// Runtime data stays outside the local object root (./storage/objects).
-	for _, want := range []string{`database = "storage/app.db"`, `path = "./storage/logs/app.log"`} {
+	for _, want := range []string{`database = "${DB_DATABASE:-storage/app.db}"`, `path = "${LOG_FILE_PATH:-./storage/logs/app.log}"`} {
 		if !strings.Contains(cfg, want) {
-			t.Errorf("config.toml missing runtime path %q", want)
+			t.Errorf("config.toml missing runtime path placeholder %q", want)
+		}
+	}
+	envExampleBytes, err := os.ReadFile(filepath.Join(dir, ".env.example"))
+	if err != nil {
+		t.Fatalf("missing .env.example: %v", err)
+	}
+	envExample := string(envExampleBytes)
+	for _, want := range []string{"# APP_NAME=demo", "# JWT_ISSUER=demo", "# ADMIN_JWT_ISSUER=demo", "# DB_PORT=0", "# DB_LOG_LEVEL="} {
+		if !strings.Contains(envExample, want) {
+			t.Errorf(".env.example missing %q", want)
+		}
+	}
+	if strings.Contains(envExample, "{{") {
+		t.Errorf(".env.example contains unrendered template action:\n%s", envExample)
+	}
+	envKeys := map[string]bool{}
+	for _, line := range strings.Split(envExample, "\n") {
+		trimmed := strings.TrimSpace(line)
+		trimmed = strings.TrimPrefix(trimmed, "#")
+		trimmed = strings.TrimSpace(trimmed)
+		if key, _, ok := strings.Cut(trimmed, "="); ok {
+			envKeys[key] = true
+		}
+	}
+	placeholderRe := regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
+	for _, m := range placeholderRe.FindAllStringSubmatch(cfg, -1) {
+		name := m[1]
+		if name == "VAR" {
+			continue
+		}
+		if !envKeys[name] {
+			t.Errorf("config.toml placeholder %q is not listed in .env.example", name)
 		}
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "README.md"))
@@ -454,7 +586,7 @@ func TestGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing .env: %v", err)
 	}
-	for _, want := range []string{"AXON_APP_KEY=base64:", "AXON_JWT_GUARDS_DEFAULT_SECRET="} {
+	for _, want := range []string{"APP_KEY=base64:", "JWT_SECRET="} {
 		if !strings.Contains(string(env), want) {
 			t.Errorf(".env missing %q:\n%s", want, env)
 		}

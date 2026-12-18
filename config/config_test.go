@@ -436,6 +436,114 @@ func TestExpandEnv(t *testing.T) {
 	}
 }
 
+func TestExpandEnvPlaceholderDefaultsAndShortNames(t *testing.T) {
+	t.Setenv("TEST_APP_NAME", "") // set-but-empty falls back to the default
+	t.Setenv("TEST_APP_URL", "literal-${TEST_APP_NAME}")
+	t.Setenv("TEST_DB_DRIVER", "mysql")
+	t.Setenv("TEST_DB_HOST", "db.internal")
+	t.Setenv("TEST_DB_PORT", "3307")
+	t.Setenv("TEST_SERVER_PORT", "9999")
+	t.Setenv("TEST_CORS_ORIGINS", "https://a.com,https://b.com")
+	t.Setenv("TEST_LOG_DAILY", "false")
+	if old, ok := os.LookupEnv("TEST_MISSING_PLACEHOLDER"); ok {
+		t.Cleanup(func() { _ = os.Setenv("TEST_MISSING_PLACEHOLDER", old) })
+	} else {
+		t.Cleanup(func() { _ = os.Unsetenv("TEST_MISSING_PLACEHOLDER") })
+	}
+	_ = os.Unsetenv("TEST_MISSING_PLACEHOLDER")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	content := `
+[app]
+name = "${TEST_APP_NAME:-fallback-app}"
+url = "${TEST_APP_URL}"
+[database.connections.main]
+driver = "${TEST_MISSING_PLACEHOLDER:-sqlite}"
+host = "${TEST_DB_HOST:-127.0.0.1}"
+port = "${TEST_DB_PORT:-3306}"
+database = "${TEST_MISSING_PLACEHOLDER:-storage/app.db}"
+[server]
+port = "${TEST_SERVER_PORT:-8080}"
+[cors]
+allowed_origins = "${TEST_CORS_ORIGINS:-https://default.example}"
+[log.file]
+daily = "${TEST_LOG_DAILY:-true}"
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Name != "fallback-app" {
+		t.Fatalf("app.name = %q, want fallback default", cfg.App.Name)
+	}
+	if cfg.App.URL != "literal-${TEST_APP_NAME}" {
+		t.Fatalf("env literal value was expanded: %q", cfg.App.URL)
+	}
+	conn := cfg.Database.Connections["main"]
+	if conn.Driver != "sqlite" || conn.Host != "db.internal" || conn.Port != 3307 || conn.Database != "storage/app.db" {
+		t.Fatalf("database connection = %+v", conn)
+	}
+	if cfg.Server.Port != 9999 {
+		t.Fatalf("server.port = %d, want 9999", cfg.Server.Port)
+	}
+	if len(cfg.Cors.AllowedOrigins) != 2 || cfg.Cors.AllowedOrigins[0] != "https://a.com" || cfg.Cors.AllowedOrigins[1] != "https://b.com" {
+		t.Fatalf("cors.allowed_origins = %v", cfg.Cors.AllowedOrigins)
+	}
+	if cfg.Log.File.Daily {
+		t.Fatal("log.file.daily = true, want false from placeholder env")
+	}
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	old, ok := os.LookupEnv(key)
+	t.Cleanup(func() {
+		if ok {
+			_ = os.Setenv(key, old)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+	_ = os.Unsetenv(key)
+}
+
+func TestExpandEnvPlaceholderEdgeCases(t *testing.T) {
+	t.Setenv("EDGE_EMPTY", "")
+	t.Setenv("EDGE_SET", "debug")
+	unsetEnvForTest(t, "EDGE_UNSET")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	content := `
+[app]
+name = "${EDGE_UNSET}"
+url = "${EDGE_UNSET:-}"
+previous_key = "${EDGE_UNSET:-a:-b}"
+[server]
+host = "${EDGE_EMPTY:-fallback-host}"
+[log]
+level = "${EDGE_SET:-info}"
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.App.Name != "" || cfg.App.URL != "" || cfg.App.PreviousKey != "a:-b" {
+		t.Fatalf("app edge placeholders = name:%q url:%q previous_key:%q", cfg.App.Name, cfg.App.URL, cfg.App.PreviousKey)
+	}
+	if cfg.Server.Host != "fallback-host" {
+		t.Fatalf("server.host = %q, want fallback for empty env", cfg.Server.Host)
+	}
+	if cfg.Log.Level != "debug" {
+		t.Fatalf("log.level = %q, want debug", cfg.Log.Level)
+	}
+}
+
 func TestEnv(t *testing.T) {
 	t.Setenv("AXON_TEST_KEY", "hello")
 	if got := config.Env("AXON_TEST_KEY", "def"); got != "hello" {

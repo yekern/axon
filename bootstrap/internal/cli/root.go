@@ -97,7 +97,7 @@ func NewRootCommand(p Params) (*cobra.Command, error) {
 		newMigrateFreshCmd(minimalBoot),
 		newRoutesCmd(minimalBoot),
 		newDocsGenerateCmd(docsBoot),
-		newKeygenCmd(),
+		newKeygenCmd(func() string { return configPath }),
 		newSeedCmd(minimalBoot),
 		reencrypt.NewCommand(minimalBoot),
 		newVersionCmd(p.Name, version),

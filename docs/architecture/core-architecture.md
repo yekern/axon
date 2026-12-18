@@ -427,7 +427,7 @@ type CommandProvider interface {
 | `migrate` / `migrate:rollback` | T8（迁移引擎 T3） | 版本化迁移（database.md） |
 | `routes:list` | T8 | 打印路由/权限清单 |
 | `docs:generate` | T8 | 根据路由文档元数据与 DTO 生成 OpenAPI 3.0 JSON(`--out`/`--format json`) |
-| `key:generate` | T8 | 输出 `.env` 兼容的 `AXON_APP_KEY` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET` 两个独立密钥 |
+| `key:generate` | T8 | 输出 `.env` 兼容的 `APP_KEY` 与 `JWT_SECRET` 两个独立密钥（旧模板 `config.toml` 仍引用 `${AXON_*}` 时沿用旧名称） |
 | `new` | T9 | 脚手架骨架生成 |
 | `make` | T9b | 文件生成（18 类构件，见 scaffold.md） |
 | `seed` | T28 | 数据填充（factory/seeder） |

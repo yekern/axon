@@ -16,7 +16,7 @@ import (
 //	Go defaults in NewSection
 //	< config.toml [payment]
 //	< payment.toml (same directory as config.toml, or config/payment.toml)
-//	< AXON_PAYMENT_* environment variables (and ${VAR} placeholders)
+//	< AXON_PAYMENT_* environment variables (and ${VAR:-default} / ${VAR} placeholders)
 //	< runtime PaymentSection.Set / SetTemp overrides
 type Payment struct {
 	Driver     string       `mapstructure:"driver"`      // alipay | wechat | stripe | log

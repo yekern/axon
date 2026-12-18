@@ -12,7 +12,7 @@
 default = "default"
 
 [jwt.guards.default]
-secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"   # HS 签名密钥,32+ 字节
+secret = "${JWT_SECRET}"   # HS 签名密钥,32+ 字节(来自 .env;旧模板兼容 AXON_JWT_GUARDS_DEFAULT_SECRET)
 issuer = "demo"
 # algo = "HS256"             # HS256 | HS384 | HS512(白名单,禁止 none)
 # audience = "demo"
@@ -26,7 +26,7 @@ issuer = "demo"
 # ttl = "8h"
 ```
 
-- 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret`(`AXON_JWT_SECRET`)作为 `jwt.default` 指向的 guard 密钥;`key:generate` 输出 `.env` 兼容的 `AXON_APP_KEY` / `AXON_JWT_GUARDS_DEFAULT_SECRET`。
+- 未配置 `[jwt.guards.*]` 时可用简写 `jwt.secret`(`AXON_JWT_SECRET`)作为 `jwt.default` 指向的 guard 密钥;`key:generate` 按 `config.toml` 中 `app.key` / 默认 guard secret 的活跃占位符输出同名变量（默认 `APP_KEY` / `JWT_SECRET`，旧模板或无法解析配置时回退 `AXON_*`）。新增 `[jwt.guards.<name>]` 需先在 TOML 声明**表和目标字段**，再用 `${VAR}` 占位符或 `AXON_JWT_GUARDS_<NAME>_*` 覆盖已声明字段（未在 TOML 出现的字段不会被自动映射发现）。
 - Refresh token 存在共享 cache 中(按 `axon:refresh:<guard>:<user>:<family>` 命名空间);每个登录/设备链有独立 family,多实例需共享 cache。
 
 ## 2. 身份与 token 流程

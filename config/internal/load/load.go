@@ -15,11 +15,19 @@ import (
 	"github.com/mitchellh/mapstructure"
 )
 
-var envPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+var envPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}`)
 
 func expandEnvString(s string) string {
 	return envPlaceholderRe.ReplaceAllStringFunc(s, func(match string) string {
-		return os.Getenv(match[2 : len(match)-1])
+		body := match[2 : len(match)-1]
+		name, fallback, hasFallback := strings.Cut(body, ":-")
+		if value := os.Getenv(name); value != "" {
+			return value
+		}
+		if hasFallback {
+			return fallback
+		}
+		return ""
 	})
 }
 
@@ -191,7 +199,10 @@ func DeepMergeMap(dst, src map[string]any) {
 	}
 }
 
-// ExpandRawStrings expands ${VAR} placeholders in strings recursively.
+// ExpandRawStrings expands ${VAR} and ${VAR:-default} placeholders in strings
+// recursively. A non-empty environment value always wins; ${VAR} expands to an
+// empty string when unset/empty, while ${VAR:-default} uses default. Placeholder
+// defaults may contain any character except '}'.
 func ExpandRawStrings(v any) any {
 	switch x := v.(type) {
 	case string:

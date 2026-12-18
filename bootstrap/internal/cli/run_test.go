@@ -398,15 +398,163 @@ func TestMigrateProductionGuard(t *testing.T) {
 	}
 }
 
-func TestKeygenCmdStandalone(t *testing.T) {
+func keygenAssignments(t *testing.T, out string) (map[string]string, []string) {
+	t.Helper()
+	values := map[string]string{}
+	var order []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			t.Fatalf("malformed keygen line %q", line)
+		}
+		if _, dup := values[key]; dup {
+			t.Fatalf("duplicate keygen key %q in %q", key, out)
+		}
+		values[key] = value
+		order = append(order, key)
+	}
+	return values, order
+}
+
+func runKeygenAt(t *testing.T, path string) string {
+	t.Helper()
+	cmd := newKeygenCmd(func() string { return path })
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	return buf.String()
+}
+
+func writeKeygenConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestKeygenCmdFallbackWithoutConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
 	cmd := newKeygenCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatalf("keygen: %v", err)
 	}
-	out := buf.String()
-	if !strings.Contains(out, "AXON_APP_KEY=base64:") || !strings.Contains(out, "AXON_JWT_GUARDS_DEFAULT_SECRET=") {
-		t.Fatalf("unexpected keygen output: %q", out)
+	values, order := keygenAssignments(t, buf.String())
+	if len(order) != 2 || order[0] != "AXON_APP_KEY" || order[1] != "AXON_JWT_GUARDS_DEFAULT_SECRET" {
+		t.Fatalf("fallback keys = %v, output = %q", order, buf.String())
+	}
+	if !strings.HasPrefix(values["AXON_APP_KEY"], "base64:") || len(values["AXON_JWT_GUARDS_DEFAULT_SECRET"]) != 64 {
+		t.Fatalf("fallback values = %v", values)
+	}
+}
+
+func TestKeygenCmdShortPlaceholderNames(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${APP_KEY}"
+[jwt.guards.default]
+secret = "${JWT_SECRET}"
+`)
+	values, order := keygenAssignments(t, runKeygenAt(t, path))
+	if len(order) != 2 || order[0] != "APP_KEY" || order[1] != "JWT_SECRET" {
+		t.Fatalf("short keys = %v", order)
+	}
+	if !strings.HasPrefix(values["APP_KEY"], "base64:") || len(values["JWT_SECRET"]) != 64 {
+		t.Fatalf("short values = %v", values)
+	}
+}
+
+func TestKeygenCmdLegacyPlaceholderNames(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${AXON_APP_KEY}"
+[jwt.guards.default]
+secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"
+`)
+	values, order := keygenAssignments(t, runKeygenAt(t, path))
+	if len(order) != 2 || order[0] != "AXON_APP_KEY" || order[1] != "AXON_JWT_GUARDS_DEFAULT_SECRET" {
+		t.Fatalf("legacy keys = %v", order)
+	}
+	if !strings.HasPrefix(values["AXON_APP_KEY"], "base64:") || len(values["AXON_JWT_GUARDS_DEFAULT_SECRET"]) != 64 {
+		t.Fatalf("legacy values = %v", values)
+	}
+}
+
+func TestKeygenCmdIgnoresCommentedLegacyPlaceholders(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${APP_KEY}"
+# key = "${AXON_APP_KEY}"
+[jwt.guards.default]
+secret = "${JWT_SECRET}"
+# secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}"
+`)
+	_, order := keygenAssignments(t, runKeygenAt(t, path))
+	if len(order) != 2 || order[0] != "APP_KEY" || order[1] != "JWT_SECRET" {
+		t.Fatalf("commented placeholders leaked into keygen keys: %v", order)
+	}
+}
+
+func TestKeygenCmdMixedPlaceholders(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${APP_KEY}${AXON_APP_KEY}"
+[jwt.guards.default]
+secret = "${JWT_SECRET}${AXON_JWT_GUARDS_DEFAULT_SECRET}"
+`)
+	values, order := keygenAssignments(t, runKeygenAt(t, path))
+	if len(order) != 4 {
+		t.Fatalf("mixed keys = %v", order)
+	}
+	if values["APP_KEY"] != values["AXON_APP_KEY"] || values["APP_KEY"] == "" {
+		t.Fatalf("mixed app keys differ: %v", values)
+	}
+	if values["JWT_SECRET"] != values["AXON_JWT_GUARDS_DEFAULT_SECRET"] || values["JWT_SECRET"] == "" {
+		t.Fatalf("mixed jwt keys differ: %v", values)
+	}
+}
+
+func TestKeygenCmdCustomPlaceholderNames(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${MY_APP_KEY}"
+[jwt]
+secret = "${MY_JWT_SECRET}"
+`)
+	_, order := keygenAssignments(t, runKeygenAt(t, path))
+	if len(order) != 2 || order[0] != "MY_APP_KEY" || order[1] != "MY_JWT_SECRET" {
+		t.Fatalf("custom keys = %v", order)
+	}
+}
+
+func TestKeygenCmdUsesRootConfigFlag(t *testing.T) {
+	path := writeKeygenConfig(t, `
+[app]
+key = "${APP_KEY}"
+[jwt.guards.default]
+secret = "${JWT_SECRET}"
+`)
+	root, err := NewRootCommand(Params{Name: "test"})
+	if err != nil {
+		t.Fatalf("NewRootCommand: %v", err)
+	}
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"key:generate", "--config", path})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("root key:generate --config: %v", err)
+	}
+	_, order := keygenAssignments(t, buf.String())
+	if len(order) != 2 || order[0] != "APP_KEY" || order[1] != "JWT_SECRET" {
+		t.Fatalf("--config keygen keys = %v, output = %q", order, buf.String())
 	}
 }

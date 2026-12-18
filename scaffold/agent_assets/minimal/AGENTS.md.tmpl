@@ -29,7 +29,7 @@ curl http://127.0.0.1:8080/api/ping
 
 ## 约定
 
-- 配置来自 `config.toml`，可用 `AXON_*` 环境变量覆盖；不要提交 `.env`。
+- 配置来自 `config.toml`，推荐使用短名占位符（`${VAR:-default}` / `${VAR}`，见 `.env.example`，如 `SERVER_PORT`、`LOG_LEVEL`）；未使用占位符的键仍可用 `AXON_*` 环境变量覆盖；不要提交 `.env`。
 - 路由和处理器直接写在 `main.go` 的 `Register` 回调中，保持最小依赖。
 - 修改后执行 `go build ./... && go test ./...`。
 - 需要数据库、队列、缓存、鉴权、i18n、通知等完整能力时，创建默认模板项目（`axon new <module>`）或参考 Axon 文档；不要在本项目中假装这些能力存在。

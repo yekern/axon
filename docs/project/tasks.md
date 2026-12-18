@@ -1602,7 +1602,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 | WebSocket `Send` 满缓冲静默丢弃（第二轮 C-12） | **未来版本再考虑** | 当前非阻塞发送是刻意慢客户端保护;未来统一增加 metrics/背压策略时单独实现,避免本轮为观测性引入新公开 API。 |
 | `Lease.Acquire` 未套操作超时、默认 Fencer 仅进程内（第一轮 P3-02） | **暂时不需要修改** | Renew/Release 已有界,Acquire 当前由调用方 ctx 控制;默认 fencing token 文档已说明为进程内,跨实例由 database queue `locked_epoch` 等持久层字段承担;未来若统一分布式 Fencer 再单独立项。 |
 | StaticHandler/raw route 绕过 Router 访问日志与全局安全中间件（第一轮 P3-03） | **暂时不需要修改** | 静态资源与 `/healthz`/`/readyz` raw 路由为明确设计边界,避免探针/静态资源触发 session/限流;当前文档已记录,未来需要统一安全头/访问日志时再设计外层适配。 |
-| 多 guard 的 `AXON_JWT_GUARDS_<NAME>_*` 环境变量覆盖能力（第一轮 P3-04） | **暂时不需要修改** | 当前文档与 `key:generate` 只承诺 default guard 显式环境变量;多 guard env 绑定涉及配置加载扩展,留待未来配置版本评估,不与本轮安全修复混合。 |
+| 多 guard 的 env-only 新建 / 未声明字段覆盖（第一轮 P3-04） | **暂时不需要修改** | env-only 新增 guard 仍不支持;TOML 已声明的 `[jwt.guards.<name>]` 字段可通过占位符或 `AXON_JWT_GUARDS_<NAME>_*` 覆盖（T162 明确字段级声明要求）；env-only 动态创建留待未来配置版本评估。 |
 | `bootstrap/internal/cli` 强制 drain 超时后的活跃 handler 资源竞争（第二轮 P-08） | **建议修复（T138）** | 已拆为 T138 单独任务,不与 T125/T129 混合。 |
 
 ---
@@ -1840,11 +1840,11 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 | F-19 | `Route.Raw()` 允许非 GET | **非问题（设计边界）** | 显式逃生口且已禁止 Raw+Auth/权限/中间件；由调用方负责 |
 | F-20 | refresh 锁失权 orphan refresh key | **非问题（待验证，未纳入计划）** | 仅理论时序、未复现；若后续出现可重复现象再作为新问题处理 |
 
-> 说明：既有暂缓事项（access token 无服务端撤销窗口、Session fixation 自动轮换、scaffold upgrade、`Migrator.Fresh` 公共 API guard、`trusted_proxies` 默认收紧、memory rate limiter 硬上限、CSRF Bearer 豁免细化、全局 fallback registry 隔离、`.env` 环境可见性、WebSocket Send 背压、Lease.Acquire 超时/Fencer、StaticHandler/raw 外层中间件、多 guard env 覆盖、T138 强制 drain 强保证）继续保留在文末《暂缓 / 不修改清单》的原因说明中，不重复编号，也不自动转为待办；只有提出明确版本需求时再重新立项。
+> 说明：既有暂缓事项（access token 无服务端撤销窗口、Session fixation 自动轮换、scaffold upgrade、`Migrator.Fresh` 公共 API guard、`trusted_proxies` 默认收紧、memory rate limiter 硬上限、CSRF Bearer 豁免细化、全局 fallback registry 隔离、`.env` 环境可见性、WebSocket Send 背压、Lease.Acquire 超时/Fencer、StaticHandler/raw 外层中间件、多 guard env-only 新建/未声明字段覆盖、T138 强制 drain 强保证）继续保留在文末《暂缓 / 不修改清单》的原因说明中，不重复编号，也不自动转为待办；只有提出明确版本需求时再重新立项。
 
 ---
 
-## 阶段 13 · 增量功能（T149–T161）
+## 阶段 13 · 增量功能（T149–T162）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1976,4 +1976,18 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：根 README 所有相对链接均指向存在的文件；Markdown 结构无损坏；`git diff --check` 通过；`go test ./scaffold -run 'TestFrameworkDependencyResolution|TestGenerate$|TestGenerateMinimalTemplate' -count=1` 通过。
 - **回归测试**：文档改动不影响编译；生成项目模板单测在恢复 T161 无关的模板重写后重新执行通过。
 - **验收结果**：2026-12-18 执行相对链接存在性检查、`go test ./scaffold -run 'TestFrameworkDependencyResolution|TestGenerate$|TestGenerateMinimalTemplate' -count=1`、`git diff --check` 全部通过。
+- **状态**：已实现
+
+### T162 模板配置改用短名占位符与 `${VAR:-default}`（P2）
+
+- **来源**：2026-12-18 使用反馈「用短名吧，这样更直观；占位符由用户自己定义、自己写 env 更好理解，注释掉的配置不好理解」。
+- **行为**：
+  - `config/internal/load` 占位符语法扩展为 `${VAR:-default}` 与 `${VAR}`：非空环境变量优先；`${VAR:-default}` 在变量未设置或为空时使用默认值；`${VAR}` 未设置/为空仍展开为空；默认值支持除 `}` 外的任意字符；普通 `$`/`$VAR` 仍原样保留；`.env` 仍在 Load 期间临时注入、进程环境优先。
+  - 默认与 minimal 模板的 `config.toml` 改为短名占位符并保留默认值（`APP_ENV`、`SERVER_HOST`、`SERVER_PORT`、`DB_DRIVER`、`DB_HOST`、`DB_PORT`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_ADDR`、`JWT_SECRET`、`LOG_LEVEL` 等）；`[database.connections.main]` 补全 host/port/username/password/连接池字段并默认带占位符，切换 MySQL/PostgreSQL 可仅改 `.env`。`DB_PORT` 默认 `0`（沿用 mysql 3306 / postgres 5432 驱动默认），`DB_LOG_LEVEL` 默认空（继承 `log.gorm_level`）；NSQ `nsqd`/`lookupd` 使用逗号分隔字符串占位符。额外连接/存储盘/JWT guard/业务段 map 仍要求先在 TOML 声明表和目标字段。生成项目 `.env` 写 `APP_KEY`/`JWT_SECRET`，`.env.example` 列出全部推荐短名并注明兼容自动 `AXON_*` 映射；minimal 模板移除未接线的 `APP_NAME` 占位符。
+  - `key:generate` 读取解析后的 `--config` 路径（默认 `config.toml`），按 `app.key` 与默认 guard secret 的活跃 `${VAR}` 占位符输出同名变量（默认 `APP_KEY`/`JWT_SECRET`，支持自定义占位符名；注释占位符被忽略，混合占位符同时输出，旧模板沿用 `AXON_*` 名称）；配置不可读/无法解析/无占位符时回退 `AXON_APP_KEY`/`AXON_JWT_GUARDS_DEFAULT_SECRET`（经 Viper 自动映射仍可覆盖）。`app.key` 缺失错误提示兼容旧模板 `AXON_APP_KEY`。自动 `AXON_*` 兼容层保持不变。
+  - 同步生成项目 README/AGENTS/SKILL、根 README、配置/鉴权/加解密/排错/架构文档。
+- **文件**：`config/internal/load/load.go`、`config/config_test.go`、`bootstrap/internal/cli/{root.go,keygen.go,run_test.go}`、`bootstrap/internal/assemble/cipher_cookie.go`、`scaffold/templates/{config.toml.tmpl,dot-env.example.tmpl,dot-env.tmpl,README.md.tmpl,config/payment.go.tmpl}`、`scaffold/templates_minimal/{config.toml.tmpl,dot-env.example.tmpl,README.md.tmpl}`、`scaffold/agent_assets/default/AGENTS.md.tmpl`、`scaffold/agent_assets/minimal/{AGENTS.md,SKILL.md}.tmpl`、`scaffold/{scaffold_test.go,minimal_test.go,integration_test.go,integration_minimal_test.go}`、`README.md`、`docs/manual/{README.md,configuration.md,getting-started.md,auth.md,crypt.md,bootstrap-config.md,cli-scaffold.md}`、`docs/architecture/{config-system.md,framework-overview.md,auth.md,crypt.md,core-architecture.md}`、`docs/project/tasks.md`、`docs/README.md`
+- **验收线**：`go test ./config ./bootstrap/... ./cmd/internal/axoncli ./scaffold -short -count=1` 通过；生成项目 `config.Load` 默认值正确（含 `DB_PORT=0`、`DB_LOG_LEVEL=""`、`APP_KEY` 来自 `.env`）且短名变量可覆盖；`key:generate` 覆盖新/旧/注释/混合/自定义占位符、`--config` 路径与无配置回退；生成默认/minimal 项目集成测试隔离宿主 `AXON_*` 后通过；`go build ./...`、`go vet ./...`、`git diff --check` 通过。
+- **回归测试**：`TestExpandEnvPlaceholderDefaultsAndShortNames` 覆盖 `${VAR:-default}` 的未设置/为空/已设置与类型转换（int/bool/slice），`TestExpandEnvPlaceholderEdgeCases` 覆盖 `${UNSET}`/`${UNSET:-}`/默认值含 `:-`，普通 `$`/`$VAR` 保留由既有 `TestExpandEnvPreservesLiteralDollar` 与 `TestEnvOverrideLiteralAndDurationPlaceholder` 覆盖；`TestGeneratedConfigShortEnvPlaceholders` 覆盖生成模板默认值（含 trusted proxies 元素、app.key、DB port/log level 默认）与短名 env 覆盖；`TestKeygenCmd*` 覆盖无配置回退、短/旧/注释/混合/自定义占位符与 `--config`；生成项目集成测试隔离宿主环境后使用短名 env 启动/迁移/seed。
+- **验收结果**：2026-12-18 执行 `go test ./config ./bootstrap/... ./cmd/internal/axoncli ./scaffold -short -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$|^TestGeneratedMinimalProjectBuilds$' -count=1 -v`、`go build ./...`、`go vet ./...`、`git diff --check` 全部通过；评审整改后生成项目默认值（`DB_PORT=0`、`DB_LOG_LEVEL=""`、`APP_KEY` 来自 `.env`、trusted proxies/app key 断言）与短名 env 覆盖通过，`key:generate` 新/旧/注释/混合/自定义占位符及 `--config` 路径均验证通过，集成测试已隔离宿主 `AXON_*` 环境变量。
 - **状态**：已实现
