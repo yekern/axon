@@ -115,12 +115,13 @@ func authProvider(app *axon.Application) error {
 
 - 权限结果按 `(tenant, version, user, guard)` 缓存;`InvalidateUser(tenantID, userID)` 按用户失效全部 guard 缓存;`BumpVersion()` 或 `InvalidateAll()` 提供全量失效(`InvalidateAll` 递增 version 并删除权限前缀,缓存删除错误会返回)。`Version()` 可读取当前版本。
 - 权限检查默认单次 provider 调用超时 2s,可用 `authz.SetProviderTimeout(d)`(非正值恢复默认)调整,并尊重请求 context 的取消/更短 deadline。`Check(id, perms)` 为兼容入口;需要错误语义时使用 `CheckContext(ctx, id, perms) (bool, error)`。
+- provider 调用受内部并发上限(32)保护:provider 忽略 ctx 阻塞时不会持续累积 goroutine,最多占用上限个槽位,后续检查在超时内等待并在超时后返回 503 不可用;provider 返回/panic 后释放槽位恢复。**provider 必须尊重 `ctx.Done()` 并尽快返回**,不要在 provider 内无限阻塞。
 - `.Perm(...)` 中间件区分:权限不足返回 **403**;provider 超时/取消/错误/panic 返回 **503**(`permission check unavailable`,不泄漏底层错误)且不进入 handler;旧自定义 `Authorizer`(仅实现 `Check`)仍可用。
 - 规则:all-of;单个权限码内 `a|b` 为 any-of;`*` 超级管理员短路。
 
 ## 5. 资源级 Policy
 
-Policy 叠加在 RBAC 之上:先按资源 Go 类型名 canonical 化(小写并去掉下划线/连字符/空格,如 `UserProfile`/`user_profile` → `userprofile`)查找已注册 Policy,命中则用 Policy 决策(即使返回 false 也不回退 RBAC),否则回退 RBAC。`axon make policy UserProfile` 自动注册 `userprofile`。
+Policy 叠加在 RBAC 之上:先按资源 Go 类型名 canonical 化(小写并去掉下划线/连字符/空格,如 `UserProfile`/`user_profile` → `userprofile`)查找已注册 Policy,命中则用 Policy 决策(即使返回 false 也不回退 RBAC),否则回退 RBAC。生成项目由 `AppServiceProvider` 显式 `policies.Bind(app)` 装配 `internal/policies` 收集的 policy。
 
 ```go
 // internal/policies/post.go(或 axon make policy Post 生成)
@@ -138,19 +139,18 @@ func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any
     }
 }
 
-func init() {
-    auth.RegisterPolicy("post", &PostPolicy{})
-}
+// 生成文件使用包内收集（由 AppServiceProvider 调用 policies.Bind(app) 装配）：
+// var _ = register("post", &PostPolicy{})
 ```
 
-Handler 内:`c.Can("update", post)`(provider 不可用时 fail-closed 返回 false),需要观察错误时用 `c.CanContext(ctx, "update", post) (bool, error)`;或直接 `auth.Can` / `auth.CanContext`。`internal/policies` 在生成项目 `app/providers.go` 已 blank import,新增 policy 文件无需改接线。
+Handler 内:`c.Can("update", post)`(provider 不可用时 fail-closed 返回 false),需要观察错误时用 `c.CanContext(ctx, "update", post) (bool, error)`;或直接 `auth.Can` / `auth.CanContext`。`internal/policies` 由 `AppServiceProvider.Register` 显式 `policies.Bind(app)` 装配到 Application-scoped registry,新增 policy 文件无需改接线。
 
 ## 6. 示例与验证
 
 生成项目已带:
 - `GET /api/me`(`app/routes/api.go` + `internal/handlers/auth.go`):`.Auth()` 保护,返回 `c.Identity()` JSON;无 token 401。
 - `app/console/token.go`:`token:issue <user-id> [--tenant t1] [--roles admin,user]` 为 default guard 签发 access/refresh token;production 默认拒绝(需 `--force`)。
-- `examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies`(`axon make policy Post` 自动注册)。
+- `examples/auth.go`(`IssueToken`、`CanUpdate`)、`internal/policies`(`axon make policy Post` 生成并由 `policies.Bind(app)` 装配)。
 
 本地验证(先在另一终端启动 `go run . serve`,且 Redis 可达):
 ```bash

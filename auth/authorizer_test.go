@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -86,6 +87,55 @@ func TestAuthorizerProviderTimeoutAndCancellation(t *testing.T) {
 		t.Fatalf("cancelled provider check took %s, want bounded", elapsed)
 	}
 	close(release)
+}
+
+func TestAuthorizerProviderConcurrencyBoundedAndRecovers(t *testing.T) {
+	var blocked atomic.Bool
+	blocked.Store(true)
+	release := make(chan struct{})
+	provider := func(context.Context, *support.Identity) ([]string, error) {
+		if blocked.Load() {
+			<-release // deliberately ignores ctx
+		}
+		return []string{"a:read"}, nil
+	}
+	runtime.GC()
+	baseline := runtime.NumGoroutine()
+	a := auth.NewRBACAuthorizer(nil, provider, 0, time.Minute)
+	a.SetProviderTimeout(5 * time.Millisecond)
+	id := &support.Identity{UserID: "u1"}
+	const calls = 120
+	for i := 0; i < calls; i++ {
+		ok, err := a.CheckContext(context.Background(), id, []string{"a:read"})
+		if ok || !errors.Is(err, auth.ErrAuthorizerUnavailable) {
+			t.Fatalf("blocked call %d = %v, %v; want false + ErrAuthorizerUnavailable", i, ok, err)
+		}
+	}
+	if got := runtime.NumGoroutine(); got > baseline+64 {
+		t.Fatalf("provider goroutines grew linearly: baseline=%d now=%d after %d timeouts", baseline, got, calls)
+	}
+
+	blocked.Store(false)
+	close(release)
+	a.SetProviderTimeout(200 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ok, err := a.CheckContext(context.Background(), id, []string{"a:read"})
+		if err == nil && ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("provider did not recover: ok=%v err=%v", ok, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline+8 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := runtime.NumGoroutine(); got > baseline+8 {
+		t.Fatalf("provider goroutines leaked: baseline=%d now=%d", baseline, got)
+	}
 }
 
 func TestAuthorizerCacheFailureFallbackAndProviderError(t *testing.T) {

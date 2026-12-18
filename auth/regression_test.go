@@ -184,6 +184,33 @@ func TestRevokeAllAndInvalidateUserPropagateCacheErrors(t *testing.T) {
 	}
 }
 
+func TestProviderTimeoutDoesNotPoisonPermissionCache(t *testing.T) {
+	c := newCache(t)
+	var calls atomic.Int32
+	var fail atomic.Bool
+	fail.Store(true)
+	a := auth.NewRBACAuthorizer(c, func(context.Context, *support.Identity) ([]string, error) {
+		calls.Add(1)
+		if fail.Load() {
+			return nil, errors.New("transient provider failure")
+		}
+		return []string{"user:read"}, nil
+	}, 0, time.Minute)
+	id := &support.Identity{UserID: "u1"}
+	if ok, err := a.CheckContext(context.Background(), id, []string{"user:read"}); ok || !errors.Is(err, auth.ErrAuthorizerUnavailable) {
+		t.Fatalf("failed check = %v, %v; want false + ErrAuthorizerUnavailable", ok, err)
+	}
+	fail.Store(false)
+	for i := 0; i < 2; i++ {
+		if ok, err := a.CheckContext(context.Background(), id, []string{"user:read"}); err != nil || !ok {
+			t.Fatalf("recovered check %d = %v, %v; want true,nil", i, ok, err)
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("provider calls = %d, want 2 (failure not cached, success cached)", got)
+	}
+}
+
 func TestPermissionCacheReadFailureFallsBackToProvider(t *testing.T) {
 	fc := &failingAuthCache{CacheInterface: newCache(t)}
 	var providerCalls atomic.Int32

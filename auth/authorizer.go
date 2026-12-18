@@ -12,7 +12,12 @@ import (
 	"github.com/yekern/axon/support"
 )
 
-const defaultProviderTimeout = 2 * time.Second
+const (
+	defaultProviderTimeout = 2 * time.Second
+	// maxConcurrentProviderCalls bounds provider goroutines per authorizer so a
+	// provider that ignores ctx cannot accumulate unbounded leaked goroutines.
+	maxConcurrentProviderCalls = 32
+)
 
 // ErrAuthorizerUnavailable marks permission-check failures where the provider
 // or cache could not produce an authoritative decision (timeout, cancellation,
@@ -66,6 +71,7 @@ type RBACAuthorizer struct {
 	version         int64
 	ttl             time.Duration
 	providerTimeout time.Duration
+	providerSlots   chan struct{}
 }
 
 // NewRBACAuthorizer builds the authorizer. cache may be nil (no caching);
@@ -77,6 +83,7 @@ func NewRBACAuthorizer(c cache.CacheInterface, provider PermissionProvider, vers
 		version:         int64(version),
 		ttl:             ttl,
 		providerTimeout: defaultProviderTimeout,
+		providerSlots:   make(chan struct{}, maxConcurrentProviderCalls),
 	}
 }
 
@@ -189,6 +196,7 @@ func (a *RBACAuthorizer) CheckContext(ctx context.Context, id *support.Identity,
 	version := a.version
 	ttl := a.ttl
 	timeout := a.providerTimeout
+	slots := a.providerSlots
 	a.mu.RUnlock()
 	if provider == nil {
 		return false, nil
@@ -203,7 +211,7 @@ func (a *RBACAuthorizer) CheckContext(ctx context.Context, id *support.Identity,
 			}
 		}
 	}
-	perms, err := callPermissionProvider(ctx, provider, id, timeout)
+	perms, err := callPermissionProvider(ctx, provider, id, timeout, slots)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrAuthorizerUnavailable, err)
 	}
@@ -218,7 +226,7 @@ type providerResult struct {
 	err   error
 }
 
-func callPermissionProvider(ctx context.Context, provider PermissionProvider, id *support.Identity, timeout time.Duration) ([]string, error) {
+func callPermissionProvider(ctx context.Context, provider PermissionProvider, id *support.Identity, timeout time.Duration, slots chan struct{}) ([]string, error) {
 	if timeout <= 0 {
 		timeout = defaultProviderTimeout
 	}
@@ -227,16 +235,28 @@ func callPermissionProvider(ctx context.Context, provider PermissionProvider, id
 	if err := callCtx.Err(); err != nil {
 		return nil, err
 	}
+	// Acquire a bounded concurrency slot before spawning the provider
+	// goroutine. A provider that ignores ctx can pin at most
+	// maxConcurrentProviderCalls goroutines; further calls fail closed once
+	// their provider timeout expires instead of accumulating goroutines.
+	select {
+	case slots <- struct{}{}:
+	case <-callCtx.Done():
+		return nil, callCtx.Err()
+	}
 	results := make(chan providerResult, 1)
 	go func() {
 		var res providerResult
-		defer func() {
-			if r := recover(); r != nil {
-				res = providerResult{err: fmt.Errorf("permission provider panic: %v", r)}
-			}
-			results <- res
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					res = providerResult{err: fmt.Errorf("permission provider panic: %v", r)}
+				}
+			}()
+			res.perms, res.err = provider(callCtx, id)
 		}()
-		res.perms, res.err = provider(callCtx, id)
+		<-slots
+		results <- res
 	}()
 	select {
 	case <-callCtx.Done():
