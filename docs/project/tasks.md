@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T128 已完成,T129-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129 已完成,T130-T138 待实施。
 
 ### 任务分类总览
 
@@ -1497,10 +1497,10 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 ### T129 `Application.OnClose` 关闭后/并发注册 hook 安全（建议修复 · P2）
 - **来源**：第二轮审查 C-05；第一轮关闭生命周期风险。
 - **行为**：关闭状态与 hook 注册在同一锁下判定；`Close` 后不再静默接受不会执行的 hook（按现有风格记录明确拒绝/错误日志，不改变 `OnClose` 公开签名）；并发 `Close`/`OnClose` 不允许 hook 遗留或执行两次；现有 hook LIFO、panic 隔离、重复 Close 幂等保持。
-- **文件**：`app_lifecycle.go`、新增 `app_lifecycle_test.go`、`bootstrap/bootstrap_lifecycle_test.go`
+- **文件**：`app_lifecycle.go`、新增 `app_lifecycle_test.go`、`bootstrap/bootstrap_lifecycle_test.go`、`bootstrap/internal/runtime/registry.go`
 - **依赖**：T1、T8、T107
 - **验收线**：`go test . ./bootstrap -count=1` 与 `-race` 全绿；关闭后注册不被静默丢失；并发 Close/OnClose 全部 hook 恰好执行一次或不接受；panic hook 不阻断其余 hook。
-- **回归测试**：LIFO、重复 Close、hook panic、关闭后注册、并发注册/关闭、现有 bootstrap lifecycle 隔离测试。**状态**:未开始
+- **回归测试**：LIFO、重复 Close、hook panic、关闭后注册、并发注册/关闭、现有 bootstrap lifecycle 隔离测试。**状态**:已实现
 
 ### T130 `config` Section Store Close 等待 watcher/notify drain（建议修复 · P2）
 - **来源**：第二轮审查 C-07；第一轮 P2-01。

@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -490,6 +492,60 @@ func TestPackageShimsIgnoreClosedActiveApplication(t *testing.T) {
 	failures = bootstrap.RunProbes()
 	if err := failures["closed-active-fallback-probe"]; err == nil {
 		t.Fatal("package probe shim did not fall back after active app closed")
+	}
+}
+
+func TestBootstrapLifecycleConcurrentCloseAndLateHook(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	app, err := bootstrap.Bootstrap(bootstrap.Options{
+		Name: "lifecycle-race", Version: "0.0.0", ConfigPath: testConfig(t, mr.Addr()),
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	t.Cleanup(func() { app.Close(); bootstrap.RunCloseHooks() })
+
+	var preRuns atomic.Int32
+	app.OnClose(func() { preRuns.Add(1) })
+	const hooks = 16
+	var total atomic.Int64
+	var duplicates atomic.Int32
+	perHook := make([]atomic.Int32, hooks)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(hooks + 3)
+	for i := range hooks {
+		go func() {
+			defer wg.Done()
+			<-start
+			app.OnClose(func() {
+				if perHook[i].Add(1) != 1 {
+					duplicates.Add(1)
+				}
+				total.Add(1)
+			})
+		}()
+	}
+	for range 3 {
+		go func() { defer wg.Done(); <-start; app.Close() }()
+	}
+	close(start)
+	wg.Wait()
+	if preRuns.Load() != 1 || duplicates.Load() != 0 || total.Load() > hooks {
+		t.Fatalf("hook results pre=%d duplicates=%d total=%d", preRuns.Load(), duplicates.Load(), total.Load())
+	}
+	before := total.Load()
+	app.Close()
+	app.Close()
+	if total.Load() != before {
+		t.Fatal("repeated Close executed hooks again")
+	}
+	var late atomic.Bool
+	app.OnClose(func() { late.Store(true) })
+	bootstrap.RunCloseHooks()
+	if late.Load() || !app.Closed() {
+		t.Fatalf("late hook ran=%v closed=%v", late.Load(), app.Closed())
 	}
 }
 

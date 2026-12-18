@@ -105,6 +105,17 @@ func LifecycleApplication() *axon.Application {
 	if app := CurrentActiveApplication(); app != nil {
 		return app
 	}
+	return fallbackApplication()
+}
+
+// fallbackApplication returns a live fallback lifecycle, replacing a closed
+// one so consecutive bootless commands each get their own close hooks.
+func fallbackApplication() *axon.Application {
+	activeMu.Lock()
+	defer activeMu.Unlock()
+	if fallbackApp.Closed() {
+		fallbackApp = axon.NewApplication("bootstrap-fallback", "")
+	}
 	return fallbackApp
 }
 
@@ -126,12 +137,22 @@ func CloseApplication(app *axon.Application) {
 }
 
 // RunCloseHooks closes the active Application (if any) and the fallback
-// lifecycle. Hooks are consumed, so repeated calls are no-ops.
+// lifecycle. Hooks are consumed, so repeated calls are no-ops; the fallback
+// lifecycle is replaced after closing so later bootless commands can register
+// hooks again.
 func RunCloseHooks() {
 	if app := CurrentActiveApplication(); app != nil {
 		CloseApplication(app)
 	}
-	fallbackApp.Close()
+	activeMu.Lock()
+	fb := fallbackApp
+	activeMu.Unlock()
+	fb.Close()
+	activeMu.Lock()
+	if fallbackApp == fb {
+		fallbackApp = axon.NewApplication("bootstrap-fallback", "")
+	}
+	activeMu.Unlock()
 }
 
 // ShutdownBooted tears down a booted app for non-serve commands: close hooks
@@ -147,5 +168,5 @@ func RunProbes() map[string]error {
 	if app := CurrentActiveApplication(); app != nil {
 		return app.RunProbes()
 	}
-	return fallbackApp.RunProbes()
+	return fallbackApplication().RunProbes()
 }

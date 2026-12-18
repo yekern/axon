@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
-	"sync/atomic"
 
 	"go.uber.org/zap"
 
@@ -18,7 +17,7 @@ type appLifecycle struct {
 	mu     sync.Mutex
 	hooks  []func()
 	probes map[string]func() error
-	closed atomic.Bool
+	closed bool
 }
 
 func (l *appLifecycle) onClose(fn func()) {
@@ -29,6 +28,11 @@ func (l *appLifecycle) onClose(fn func()) {
 		return
 	}
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		logger.Warn("app: rejecting close hook registered after Close")
+		return
+	}
 	l.hooks = append(l.hooks, fn)
 	l.mu.Unlock()
 }
@@ -53,6 +57,11 @@ func (l *appLifecycle) close() {
 		return
 	}
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	l.closed = true
 	hooks := l.hooks
 	l.hooks = nil
 	l.mu.Unlock()
@@ -101,7 +110,9 @@ func (l *appLifecycle) runProbes() map[string]error {
 }
 
 // OnClose registers a cleanup hook owned by this Application. Hooks run in
-// reverse registration order on Close, and are consumed after execution.
+// reverse registration order on Close, and are consumed after execution. A
+// hook registered after Close is rejected with a warning because it could
+// never run.
 func (a *Application) OnClose(fn func()) {
 	if a == nil {
 		return
@@ -127,12 +138,13 @@ func (a *Application) RunProbes() map[string]error {
 }
 
 // Close runs this Application's close hooks in reverse registration order.
-// Repeated calls are safe: hooks are consumed by the first Close.
+// Repeated calls are safe: hooks are consumed by the first Close. Closing is
+// atomic with OnClose: a concurrent registration either runs exactly once or
+// is rejected, never silently left behind.
 func (a *Application) Close() {
 	if a == nil {
 		return
 	}
-	a.lifecycle.closed.Store(true)
 	a.lifecycle.close()
 }
 
@@ -142,5 +154,14 @@ func (a *Application) Closed() bool {
 	if a == nil {
 		return true
 	}
-	return a.lifecycle.closed.Load()
+	return a.lifecycle.isClosed()
+}
+
+func (l *appLifecycle) isClosed() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed
 }
