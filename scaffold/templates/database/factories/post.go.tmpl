@@ -8,8 +8,8 @@ import (
 	"{{.Module}}/internal/models"
 )
 
-func init() {
-	factory.Define("posts", func(f *gofakeit.Faker) models.Post {
+var _ = register("posts", func(r *factory.Registry) {
+	factory.DefineIn(r, "posts", func(f *gofakeit.Faker) models.Post {
 		return models.Post{
 			Title: f.Sentence(4),
 			Body:  f.Paragraph(2, 4),
@@ -18,4 +18,4 @@ func init() {
 		p.Title = "Draft: " + p.Title
 		return p
 	})
-}
+})

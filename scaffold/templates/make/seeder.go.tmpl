@@ -3,6 +3,7 @@ package seeders
 import (
 	"context"
 
+	"github.com/yekern/axon"
 	"github.com/yekern/axon/seed"
 )
 
@@ -14,6 +15,6 @@ func (s *{{.TypeName}}Seeder) Run(ctx context.Context) error {
 	return nil
 }
 
-func init() {
-	seed.Register("{{.FileName}}", &{{.TypeName}}Seeder{})
-}
+var _ = register("{{.FileName}}", func(*axon.Application) seed.Seeder {
+	return &{{.TypeName}}Seeder{}
+})

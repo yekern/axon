@@ -184,11 +184,13 @@ func TestGenerate(t *testing.T) {
 		`approutes "example.com/demo/app/routes"`,
 		`appevents "example.com/demo/internal/events"`,
 		`applisteners "example.com/demo/internal/listeners"`,
-		`_ "example.com/demo/internal/policies"`,
-		`apptasks "example.com/demo/internal/tasks"`,
-		`_ "example.com/demo/database/factories"`,
+		`appfactories "example.com/demo/database/factories"`,
 		`appseeders "example.com/demo/database/seeders"`,
-		`appseeders.DB = app.DB()`,
+		`apppolicies "example.com/demo/internal/policies"`,
+		`appfactories.Bind(app)`,
+		`appseeders.Bind(app)`,
+		`apppolicies.Bind(app)`,
+		`apptasks "example.com/demo/internal/tasks"`,
 		`approutes.Register(r)`,
 		`appevents.Bind(d)`,
 		`applisteners.Bind(d)`,
@@ -197,6 +199,25 @@ func TestGenerate(t *testing.T) {
 		if !strings.Contains(providerSrc, want) {
 			t.Errorf("app providers missing %q:\n%s", want, providerSrc)
 		}
+	}
+	providersFile, err := os.ReadFile(filepath.Join(dir, "app/providers.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		`_ "example.com/demo/internal/policies"`,
+		`_ "example.com/demo/database/factories"`,
+	} {
+		if strings.Contains(string(providersFile), forbidden) {
+			t.Errorf("app/providers.go still uses blank import %q:\n%s", forbidden, providersFile)
+		}
+	}
+	providerAppFile, err := os.ReadFile(filepath.Join(dir, "app/provider_app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(providerAppFile), "appseeders.DB") || strings.Contains(string(providerAppFile), "app.DB()") {
+		t.Errorf("provider_app.go should inject app scope through seeders.Bind:\n%s", providerAppFile)
 	}
 
 	// Routes are split into a package with web/api files; the old single file is gone.
@@ -242,12 +263,37 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "database/factories/post.go"))
-	if !strings.Contains(string(b), `factory.Define("posts"`) || !strings.Contains(string(b), "models.Post") {
-		t.Errorf("starter post factory missing:\n%s", b)
+	if !strings.Contains(string(b), `register("posts"`) || !strings.Contains(string(b), `factory.DefineIn(r, "posts"`) || !strings.Contains(string(b), "models.Post") {
+		t.Errorf("starter post factory missing scoped registration:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "database/seeders/post.go"))
-	if !strings.Contains(string(b), `seed.Register("posts"`) || !strings.Contains(string(b), "factory.Count[models.Post]") {
-		t.Errorf("starter post seeder missing:\n%s", b)
+	if !strings.Contains(string(b), `register("posts"`) || !strings.Contains(string(b), "factory.CountIn[models.Post]") || !strings.Contains(string(b), "NewPostSeeder(app *axon.Application)") {
+		t.Errorf("starter post seeder missing scoped registration:\n%s", b)
+	}
+	for _, p := range []string{
+		"database/factories/factories.go", "database/factories/post.go",
+		"database/seeders/seeders.go", "database/seeders/post.go",
+		"internal/policies/policies.go",
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		if strings.Contains(string(b), "func init()") {
+			t.Errorf("%s must not use init() registration:\n%s", p, b)
+		}
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "database/factories/factories.go"))
+	if !strings.Contains(string(b), "func Bind(app *axon.Application)") || !strings.Contains(string(b), "app.Factories()") {
+		t.Errorf("factory registry missing scoped Bind:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "database/seeders/seeders.go"))
+	if !strings.Contains(string(b), "func Bind(app *axon.Application)") || !strings.Contains(string(b), "app.Seeders().Register") {
+		t.Errorf("seeder registry missing scoped Bind:\n%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "internal/policies/policies.go"))
+	if !strings.Contains(string(b), "func Bind(app *axon.Application)") || !strings.Contains(string(b), "app.RegisterPolicy") {
+		t.Errorf("policy registry missing scoped Bind:\n%s", b)
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, "migrations/00001_create_posts.sql"))
 	if !strings.Contains(string(b), "-- +goose Up") || !strings.Contains(string(b), "CREATE TABLE post (") {

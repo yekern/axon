@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T135 已完成,T130、T136-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T136 已完成,T130、T137-T138 待实施。
 
 ### 任务分类总览
 
@@ -1556,7 +1556,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`scaffold/templates/app/providers.go.tmpl`、`scaffold/templates/app/provider_app.go.tmpl`、`scaffold/templates/database/seeders/seeders.go.tmpl`、`scaffold/templates/database/factories/factories.go.tmpl`、`scaffold/templates/internal/policies/policies.go.tmpl`、`scaffold/integration_test.go`、`scaffold/integration_minimal_test.go`、`scaffold/scaffold_test.go`、`docs/architecture/scaffold.md`、`docs/manual/cli-scaffold.md`
 - **依赖**：T9、T67、T112
 - **验收线**：`go test ./scaffold -count=1` 与 `-race` 全绿；默认/最小生成项目 `go mod tidy && go build ./... && go test ./...` 通过；生成项目 serve/migrate/seed/SIGTERM 集成测试通过；不保留 init 全局注册依赖。
-- **回归测试**：默认/minimal 生成、metadata、非空目录拒绝、make 生成、生成项目 build/test/serve/migrate/seed、policy/factory/seeder 显式注册。**状态**:未开始
+- **回归测试**：默认/minimal 生成、metadata、非空目录拒绝、make 生成、生成项目 build/test/serve/migrate/seed、policy/factory/seeder 显式注册。**状态**:已实现
 
 ### T137 `auth` RBAC provider 超时并发/生命周期保护（建议修复 · P2）
 - **来源**：第一轮 P2-04；第二轮 P-05。

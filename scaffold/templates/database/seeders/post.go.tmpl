@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/yekern/axon"
 	"github.com/yekern/axon/factory"
 	"github.com/yekern/axon/seed"
 	"gorm.io/gorm"
@@ -11,21 +12,30 @@ import (
 	"{{.Module}}/internal/models"
 )
 
-// DB is injected by app/provider_app.go (AppServiceProvider) before seed runs.
-var DB *gorm.DB
+// PostSeeder seeds starter posts using Application-scoped DB and factory
+// registry dependencies injected by NewPostSeeder.
+type PostSeeder struct {
+	db        *gorm.DB
+	factories *factory.Registry
+}
 
-// PostSeeder seeds starter posts using the registered "posts" factory.
-type PostSeeder struct{}
+// NewPostSeeder builds a PostSeeder with Application-scoped dependencies.
+func NewPostSeeder(app *axon.Application) *PostSeeder {
+	return &PostSeeder{db: app.DB(), factories: app.Factories()}
+}
 
 // Run implements seed.Seeder.
 func (s *PostSeeder) Run(ctx context.Context) error {
-	if DB == nil {
+	if s.db == nil {
 		return errors.New("post seeder: DB not injected")
 	}
-	factory.Count[models.Post]("posts", 2, DB.WithContext(ctx))
+	if s.factories == nil {
+		return errors.New("post seeder: factory registry not injected")
+	}
+	factory.CountIn[models.Post](s.factories, "posts", 2, s.db.WithContext(ctx))
 	return nil
 }
 
-func init() {
-	seed.Register("posts", &PostSeeder{})
-}
+var _ = register("posts", func(app *axon.Application) seed.Seeder {
+	return NewPostSeeder(app)
+})

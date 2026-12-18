@@ -9,11 +9,11 @@ import (
 // {{.TypeName}}Factory registers the "{{.FileName}}" factory definition.
 // Replace map[string]any with your model type (e.g. internal/models.{{.TypeName}})
 // and the placeholder fields with the real ones.
-func init() {
-	factory.Define("{{.FileName}}", func(f *gofakeit.Faker) map[string]any {
+var _ = register("{{.FileName}}", func(r *factory.Registry) {
+	factory.DefineIn(r, "{{.FileName}}", func(f *gofakeit.Faker) map[string]any {
 		return map[string]any{
 			"name":  f.Name(),
 			"email": f.Email(),
 		}
 	})
-}
+})

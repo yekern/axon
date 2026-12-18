@@ -6,10 +6,12 @@ import (
 )
 
 // {{.TypeName}}Policy implements auth.Policy for the "{{.TypeName}}" resource.
-// It is registered in init under the canonical resource key "{{.ResourceKey}}"
-// via auth.RegisterPolicy; add business rules in Authorize (admin bypass,
-// ownership checks, etc.).
+// It is collected under the canonical resource key "{{.ResourceKey}}" and
+// installed into the Application-scoped policy registry by policies.Bind;
+// add business rules in Authorize (admin bypass, ownership checks, etc.).
 type {{.TypeName}}Policy struct{}
+
+var _ auth.Policy = (*{{.TypeName}}Policy)(nil)
 
 // Authorize reports whether id may perform action on resource.
 func (p *{{.TypeName}}Policy) Authorize(id *support.Identity, action string, resource any) bool {
@@ -19,6 +21,4 @@ func (p *{{.TypeName}}Policy) Authorize(id *support.Identity, action string, res
 	return false
 }
 
-func init() {
-	auth.RegisterPolicy("{{.ResourceKey}}", &{{.TypeName}}Policy{})
-}
+var _ = register("{{.ResourceKey}}", &{{.TypeName}}Policy{})

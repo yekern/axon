@@ -38,6 +38,67 @@ func TestGeneratedProjectBuilds(t *testing.T) {
 	if !strings.Contains(string(b), "replace github.com/yekern/axon =>") {
 		t.Skip("test binary was built from a published release; generated project resolves via module proxy")
 	}
+	for _, gen := range []struct{ kind, name string }{
+		{"factory", "User"},
+		{"seeder", "User"},
+		{"policy", "UserProfile"},
+	} {
+		if err := Make(dir, gen.kind, gen.name, ""); err != nil {
+			t.Fatalf("Make %s %s: %v", gen.kind, gen.name, err)
+		}
+	}
+	// Verify policies/factories/seeders land in Application-scoped registries
+	// (starter + make-generated) and do not touch the global default registries.
+	const scopedRegistrationTest = `package app
+
+import (
+	"testing"
+
+	"github.com/yekern/axon"
+	"github.com/yekern/axon/auth"
+	"github.com/yekern/axon/factory"
+	"github.com/yekern/axon/seed"
+)
+
+func TestScopedRegistrations(t *testing.T) {
+	a := axon.NewApplication("scope-check", "0.0.0")
+	if err := (AppServiceProvider{}).Register(a); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"posts", "user"} {
+		if !containsName(a.Factories().Names(), name) {
+			t.Fatalf("scoped factories = %v, missing %q", a.Factories().Names(), name)
+		}
+		if containsName(factory.DefaultRegistry().Names(), name) {
+			t.Fatalf("global factory registry unexpectedly contains %q", name)
+		}
+		if !containsName(a.Seeders().Names(), name) {
+			t.Fatalf("scoped seeders = %v, missing %q", a.Seeders().Names(), name)
+		}
+		if containsName(seed.DefaultRegistry().Names(), name) {
+			t.Fatalf("global seeder registry unexpectedly contains %q", name)
+		}
+	}
+	if !containsName(a.PolicyRegistry().Names(), "userprofile") {
+		t.Fatalf("scoped policies = %v, missing userprofile", a.PolicyRegistry().Names())
+	}
+	if containsName(auth.DefaultPolicyRegistry().Names(), "userprofile") {
+		t.Fatal("global policy registry unexpectedly contains userprofile")
+	}
+}
+
+func containsName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "app", "scoped_registration_test.go"), []byte(scopedRegistrationTest), 0o644); err != nil {
+		t.Fatalf("write scoped registration test: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
 	run := func(name string, env []string, args ...string) string {

@@ -76,7 +76,8 @@ func TestMakeFactory(t *testing.T) {
 	got := string(b)
 	for _, want := range []string{
 		"package factories",
-		"factory.Define(\"user\"",
+		`register("user"`,
+		`factory.DefineIn(r, "user"`,
 		"*gofakeit.Faker",
 		"f.Name()",
 	} {
@@ -100,7 +101,8 @@ func TestMakeSeeder(t *testing.T) {
 		"package seeders",
 		"type UserSeeder struct{}",
 		"func (s *UserSeeder) Run(ctx context.Context) error",
-		"seed.Register(\"user\", &UserSeeder{})",
+		`register("user", func(*axon.Application) seed.Seeder`,
+		"return &UserSeeder{}",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("user.go missing %q:\n%s", want, got)
@@ -293,7 +295,7 @@ func TestMakeEventingGenerators(t *testing.T) {
 	}{
 		{"listener", "OrderPaid", "internal/listeners/order_paid.go", []string{"package listeners", `Handle("order_paid"`, "func HandleOrderPaid(ctx context.Context, e event.Event) error"}},
 		{"notification", "Welcome", "internal/notifications/welcome.go", []string{"package notifications", "type Welcome struct", "var _ notification.Notification = (*Welcome)(nil)", "func (n *Welcome) Channels() []string"}},
-		{"policy", "Post", "internal/policies/post.go", []string{"package policies", "type PostPolicy struct", "func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any) bool", `auth.RegisterPolicy("post"`}},
+		{"policy", "Post", "internal/policies/post.go", []string{"package policies", "type PostPolicy struct", "func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any) bool", `register("post"`}},
 		{"job", "SendMail", "internal/jobs/send_mail.go", []string{"package jobs", "type SendMailJob struct", "func (j *SendMailJob) Handle(ctx context.Context, msg *queue.Message) error", `Register("send_mail"`}},
 		{"task", "Cleanup", "internal/tasks/cleanup.go", []string{"package tasks", `s.Add("@every 1h", "cleanup"`, "func(ctx context.Context) error"}},
 	}
@@ -328,7 +330,7 @@ func TestMakePolicyCanonicalResourceKey(t *testing.T) {
 		"package policies",
 		"type UserProfilePolicy struct",
 		"func (p *UserProfilePolicy) Authorize(id *support.Identity, action string, resource any) bool",
-		`auth.RegisterPolicy("userprofile", &UserProfilePolicy{})`,
+		`register("userprofile", &UserProfilePolicy{})`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("policy file missing %q:\n%s", want, got)

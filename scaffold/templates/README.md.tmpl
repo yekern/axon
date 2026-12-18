@@ -41,7 +41,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - `config/`: 业务类型化配置段（`payment.go` 示例：结构体 + 默认值 + 校验 + `init` 注册；`main.go` 传 `ConfigSections: config.Sections()`；可新增 `config/*.go`）
 - `internal/`: 业务代码（`handlers/` 含 `/api/me` 鉴权示例、`models/post.go` starter、`repositories/`、`services/`、`requests/`、`events/`、`listeners/`、`jobs/`、`notifications/`、`policies/`、`tasks/`）
 - `examples/`: 可直接复制的各能力示例（auth/cache/crypto/notification/queue+event/cron/storage+httpclient/captcha+ws/validation/database/mail_sms/i18n/utils）；随 `go build ./...` 编译校验，不影响运行入口
-- `database/`: `factories/` 模型工厂（starter `post`）、`seeders/` 数据填充（starter `PostSeeder`，通过 `init` 注册）
+- `database/`: `factories/` 模型工厂（starter `post`）、`seeders/` 数据填充（starter `PostSeeder`）；由 `AppServiceProvider` 通过 `Bind(app)` 显式装配到 Application-scoped 注册表
 - `migrations/`: goose 迁移文件（starter `00001_create_posts.sql` + `axon make migration` 生成）
 - `app/console/`: `hello`、`worker`、`token:issue` 业务命令示例
 - `views/`、`locales/`、`public/`: 模板、语言包、静态资源
@@ -57,6 +57,7 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 - Database: starter `internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`go run . migrate && go run . seed` 后可通过 `examples/database.go` 的 `CreatePostDemo` 读写。
 - Console: `app/console/hello.go` 演示惰性 boot；`app/console/token.go` 演示 JWT 签发；`app/console/worker.go` 演示异步消费者。
 - Event: `internal/events/user_registered.go` + `internal/listeners/user_registered.go` 已通过 `app/providers.go` 自动注册，发出 `user_registered` 事件会触发监听器。
+- Policy/Factory/Seeder: `internal/policies`、`database/factories`、`database/seeders` 不使用框架全局注册表；生成的条目由包内收集、`AppServiceProvider.Register` 显式调用 `Bind(app)` 写入当前 Application-scoped registry。新增文件后无需 blank import，重新启动即由同一 Provider 装配。
 - Job: `internal/jobs/demo.go` 已注册 topic `demo`，启动 `worker` 后会消费该 topic。
 - Notification: `internal/notifications/welcome.go` 提供 `Welcome`（`NewWelcome()`，默认 mail 通道），可直接用于 `app.Notifier().Send/SendAsync`；邮件/短信直发见 `examples/mail_sms.go`。
 - 测试: `go test ./...`；HTTP 测试可参考 `axon make test <Name>` 生成的 handler 测试与 Axon `testutil` 包。
@@ -98,16 +99,16 @@ go run . serve          # 启动 HTTP 服务（默认 :8080）
 | `axon make listener OrderPaid` | `internal/listeners/order_paid.go` | `event.Handler` 骨架 + 自动注册到 `Dispatcher.On` |
 | `axon make job SendMail` | `internal/jobs/send_mail.go` | 队列 job 处理器 + 自动注册 topic（`worker` 消费） |
 | `axon make notification OrderPaid` | `internal/notifications/order_paid.go` | `notification.Notification` 多通道通知骨架（starter 已有 `welcome.go`，避免同名） |
-| `axon make policy Post` | `internal/policies/post.go` | `auth.Policy` 资源级授权骨架 + `RegisterPolicy` |
+| `axon make policy Post` | `internal/policies/post.go` | `auth.Policy` 资源级授权骨架 + 包内收集，由 `policies.Bind(app)` 显式装配 |
 | `axon make task Cleanup` | `internal/tasks/cleanup.go` | cron 定时任务骨架 + 自动注册（`serve` 启动调度） |
 | `axon make provider User` | `app/provider_user.go` | `ServiceProvider` 骨架（实现 `Register`），加入 `app/providers.go` 的 `providerList(...)` |
 | `axon make command Sync` | `app/console/sync.go` | `CommandProvider` 骨架，追加到 `Commands` 切片 |
 | `axon make middleware Auth` | `app/middleware_auth.go` | 中间件骨架，返回 `AuthMiddleware()`，加入 `Middleware()` 切片 |
 | `axon make migration create_users` | `migrations/<ts>_create_users.sql` | goose Up/Down 迁移 |
-| `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（init 自动注册） |
-| `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（init 自动注册） |
+| `axon make factory User` | `database/factories/user.go` | 模型工厂骨架（包内收集，由 `factories.Bind(app)` 显式装配） |
+| `axon make seeder User` | `database/seeders/user.go` | Seeder 骨架（包内收集，由 `seeders.Bind(app)` 显式装配） |
 
-注册约定：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 使用 `init` 注册，已在生成项目自动接线；业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
+注册约定：`internal/{events,listeners,jobs,tasks}` 使用包内注册表并在对应 ServiceProvider/Cron/worker 显式绑定；`internal/policies` 与 `database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配由 `app/providers.go` 的 `ServiceProvider` 显式注册（`AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`），新增 provider 实现 `Register(*axon.Application) error` 后加入 `providerList(...)` 即可；`Commands`/`Middleware` 仍是显式切片。
 
 ## 能力用法速查
 

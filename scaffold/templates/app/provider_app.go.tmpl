@@ -1,16 +1,23 @@
 package app
 
 import (
+	appfactories "{{.Module}}/database/factories"
 	appseeders "{{.Module}}/database/seeders"
+	apppolicies "{{.Module}}/internal/policies"
 
 	"github.com/yekern/axon"
 )
 
-// AppServiceProvider wires application-level helpers (starter seeder DB).
+// AppServiceProvider wires application-level factories, seeders, and policies
+// into the Application-scoped registries.
 type AppServiceProvider struct{}
 
-// Register injects the default DB handle into the starter seeder.
+// Register installs generated factories, seeders (with app-scoped DB/factory
+// dependencies), and policies explicitly instead of relying on global init
+// registries or package-level database variables.
 func (AppServiceProvider) Register(app *axon.Application) error {
-	appseeders.DB = app.DB()
+	appfactories.Bind(app)
+	appseeders.Bind(app)
+	apppolicies.Bind(app)
 	return nil
 }

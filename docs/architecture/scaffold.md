@@ -30,7 +30,7 @@
 ├── README.md           # 命令、make、能力用法速查
 ├── app/
 │   ├── providers.go    # 根聚合：ServiceProvider 接口 + providerList(App/Route/Event/Cron) + Commands
-│   ├── provider_app.go     # AppServiceProvider：starter seeder DB 注入
+│   ├── provider_app.go     # AppServiceProvider：显式 Bind factories/seeders/policies 到 Application-scoped 注册表
 │   ├── provider_routes.go  # RouteServiceProvider：业务中间件 + routes.Register
 │   ├── provider_events.go  # EventServiceProvider：事件构造器 + 监听器绑定
 │   ├── provider_cron.go    # CronServiceProvider：cron 任务注册
@@ -52,11 +52,11 @@
 │   ├── listeners/      # 事件监听器 + 注册表（starter UserRegistered 监听）
 │   ├── jobs/           # 队列 job + 注册表（starter demo job + make job）
 │   ├── notifications/  # 多通道通知（starter Welcome + make notification）
-│   ├── policies/       # auth.Policy（placeholder + make policy init 注册）
+│   ├── policies/       # auth.Policy（包内收集 + make policy，由 AppServiceProvider 显式 Bind 到 scoped registry）
 │   └── tasks/          # cron 任务注册表（make task 生成）
 ├── database/
-│   ├── factories/      # 模型工厂定义（starter post + make factory，init 自动注册）
-│   └── seeders/        # 数据填充（starter post + make seeder，init 自动注册；provider 注入 DB）
+│   ├── factories/      # 模型工厂定义（starter post + make factory，包内收集，由 AppServiceProvider 显式 Bind）
+│   └── seeders/        # 数据填充（starter post + make seeder，包内收集，由 AppServiceProvider 显式 Bind；注入 Application-scoped DB/factory）
 ├── locales/            # zh.toml / en.toml
 ├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /）
 ├── views/              # html/template 模板（home.html / prefs.html）
@@ -72,11 +72,11 @@
 - **web 示例**：`GET /`（`web.home`）渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + 业务 cookie + CSRF 表单（`views/prefs.html` 含 `_csrf` 隐藏字段与 `{{csrf}}`），保存后 303 重定向。
 - **api 示例**：`/api` 组注册 `GET /api/ping`（`api.ping`，service 构造注入）、`POST /api/echo`（`api.echo`，使用 `requests.EchoRequest` + `Bind` -> `c.BindAndValidate`，失败 422 本地化字段错误；公开演示端点显式 `.NoCSRF()`，Bearer API 默认自动豁免 CSRF）与 `GET /api/me`（`api.me`，`.Auth()` JWT 保护，返回 `c.Identity()`）。
 - **auth 与 WebSocket 示例**：`app/console/token.go` 提供 `token:issue <user-id> [--tenant] [--roles]` 为 default guard 签发演示 token（production 需 `--force`）；`app/routes/ws.go` 注册 `.Auth()` 保护的 `GET /ws`（`ws.connect`），浏览器用 `["Bearer", token]` 子协议握手，连接后收到 welcome JSON。
-- **数据库链路示例**：`internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`AppServiceProvider.Register` 注入 `seeders.DB = app.DB()`；`go run . migrate && go run . seed` 可写入 starter 数据（GORM 单数表名 `post`）。`examples/database.go` 演示通过 Repository 写入。
+- **数据库链路示例**：`internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`AppServiceProvider.Register` 显式调用 `factories.Bind(app)`/`seeders.Bind(app)`，由 `NewPostSeeder(app)` 注入 Application-scoped DB 与 factory registry（无包级 `DB` 变量）；`go run . migrate && go run . seed` 可写入 starter 数据（GORM 单数表名 `post`）。`examples/database.go` 演示通过 Repository 写入。
 - **starter handler/service/request**：`internal/handlers/{home,ping,auth}.go`、`internal/services/greeter.go`、`internal/requests/echo.go` 与 `make handler`/`make service`/`make request` 风格一致。
 - **console 业务命令**：`app/console/{hello,token,worker}.go` 演示 `CommandProvider` 惰性 `boot()`;业务命令由 `bootstrap.NewRootCommand` 在注册后自动包装 `defer shutdownBooted()`(含已有父命令下的新子命令),返回或报错都会执行 close hooks + `logger.Sync()`。
 - **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`EventServiceProvider.Register` 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
-- **Policy**：`internal/policies` 被 `app/providers.go` blank import；`make policy` 生成文件在 `init` 调用 `auth.RegisterPolicy` 自动生效。
+- **Policy / Factory / Seeder 显式装配(T136)**：`app/providers.go` 不再 blank import `internal/policies`、`database/factories`；这些包也不再调用框架全局默认注册表（`auth.RegisterPolicy`/`factory.Define`/`seed.Register`）。生成文件通过包内收集器登记条目，`AppServiceProvider.Register` 显式调用 `policies.Bind(app)`/`factories.Bind(app)`/`seeders.Bind(app)`，分别写入 `app.RegisterPolicy`、`app.Factories()`、`app.Seeders()` 的 Application-scoped 注册表；`seeders.Bind` 在构造 seeder 时注入 app-scoped DB/factory。`make policy/factory/seeder` 生成的文件沿用包内收集，重新启动后自动由同一 Provider 装配；无 `init()` 全局注册副作用。
 - **定时任务**：`internal/tasks` 注册表由 `CronServiceProvider.Register` 在 bootstrap 时 `Apply(app.Cron())`；`serve` 启动调度器，`make task` 生成文件通过 `init` 自动注册。
 - **业务配置段**：`config/config.go` 提供 `Register`/`Sections()`，`config/payment.go` 示例声明 `Payment` 结构体 + `NewSection("payment", Payment{...}, WithValidator(...))` 并在 `init` 注册；`main.go` 传 `ConfigSections: config.Sections()`。同一段的默认值、`config.toml [payment]`、同目录 `payment.toml`(或 `config/payment.toml`)、`AXON_PAYMENT_*` 环境变量在启动时合并，运行时可通过 `PaymentSection.Set/SetTemp/Reset/Watch` 覆盖与监听；新增 `config/xxx.go` 仿照该模式即可。
 - **能力示例包**：`examples/*.go` 按能力提供可编译的函数级示例(auth JWT/Policy、cache+lock、crypt+GORM Encrypted、notification、queue/event、cron、storage/httpclient、captcha/websocket、validation、database、mail_sms、i18n、utils)；不注册路由、不影响启动,随 `go build ./...` 编译校验,并与 `internal/notifications/welcome.go` starter 配套；完整配置/用法见仓库 `docs/manual/README.md`(按能力拆分多篇文档;生成项目 README 列出对应文件)。
@@ -111,16 +111,16 @@
 | `axon make listener <Name>` | `internal/listeners/<name>.go` | `event.Handler` 骨架 + `init` 按事件名注册（`Handle`） |
 | `axon make job <Name>` | `internal/jobs/<name>.go` | `queue.Handler` job 骨架 + `init` 注册 topic（`worker` 消费） |
 | `axon make notification <Name>` | `internal/notifications/<name>.go` | `notification.Notification` 骨架（Channels/Mail/Sms/Ws） |
-| `axon make policy <Name>` | `internal/policies/<name>.go` | `auth.Policy` 骨架 + `init` 调用 `auth.RegisterPolicy` |
+| `axon make policy <Name>` | `internal/policies/<name>.go` | `auth.Policy` 骨架 + 包内收集，`policies.Bind(app)` 显式装配 |
 | `axon make task <Name>` | `internal/tasks/<name>.go` | cron 任务骨架 + `init` 注册（`s.Add("@every 1h", ...)`） |
 | `axon make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down 迁移（含示例 SQL 注释） |
-| `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（Define 骨架 + gofakeit 填充，init 注册） |
-| `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架（init 注册） |
+| `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（`DefineIn` 骨架 + gofakeit 填充，包内收集，`factories.Bind(app)` 显式装配） |
+| `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架（包内收集，`seeders.Bind(app)` 显式装配） |
 
 - **命名转换与命名保护**：`user_order` → 文件 `user_order.go`、类型 `UserOrder`；名称必须以字母开头且只含字母/数字/下划线（下划线开头的文件会被 Go 忽略）。
 - **覆盖保护**：`axon make` 对已存在目标文件报错拒绝覆盖（`migration` 按新版本号生成新文件）；`axon new` 拒绝非空目标目录，避免覆盖用户修改与轮换 `.env` 密钥。
 - **字段解析**：`model`/`event`/`request` 支持 `--fields "name:type ..."`；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
-- **注册约定**：`internal/{events,listeners,jobs,policies,tasks}` 与 `database/{factories,seeders}` 采用 `init` 注册 + 脚手架预置注册表/blank import 自动接线；业务装配按领域拆为 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`，在 `app/providers.go` 的 `providerList(...)` 显式有序注册；自定义 provider 实现 `ServiceProvider.Register(*axon.Application) error` 后加入该列表即可。`Commands`/`Middleware` 是显式切片。`request`/`notification` 为直接构造使用，无需注册。
+- **注册约定**：`internal/events`/`internal/listeners`/`internal/jobs`/`internal/tasks` 使用包内注册表并由对应 Provider/Cron/worker 绑定；`internal/policies` 与 `database/{factories,seeders}` 由包内收集器登记条目，再由 `AppServiceProvider.Register` 显式 `Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配按领域拆为 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`，在 `app/providers.go` 的 `providerList(...)` 显式有序注册；自定义 provider 实现 `ServiceProvider.Register(*axon.Application) error` 后加入该列表即可。`Commands`/`Middleware` 是显式切片。`request`/`notification` 为直接构造使用，无需注册。
 - **starter 视图**：模板自带 `views/home.html` 与 `views/prefs.html`；`make migration` 为版本号创建独占锁文件，避免并发调用产生重复 goose 版本。
 - **可选后续**：`make route`（路由片段，需要约定如何更新 `routes.Register`）。
 - **约束**：`make` 是**一次性文件生成**，不是编译期代码生成（不违背「不用 wire/go:generate」的非目标）；只在已生成的项目目录内运行（检测 `app/`/`internal/` 布局，否则报错）。

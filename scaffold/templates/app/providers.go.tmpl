@@ -3,10 +3,6 @@ package app
 import (
 	appconsole "{{.Module}}/app/console"
 
-	// Registry-style packages populate global registries in init().
-	_ "{{.Module}}/database/factories"
-	_ "{{.Module}}/internal/policies"
-
 	"github.com/yekern/axon"
 )
 
