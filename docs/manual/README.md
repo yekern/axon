@@ -84,7 +84,7 @@ go run . worker             # 异步消费者:事件桥/通知/注册 job
 
 - Web/视图/i18n/session/cookie/CSRF:`views/home.html`、`views/prefs.html`、`internal/handlers/home.go`、`internal/handlers/ping.go`、`internal/requests/echo.go`、`app/routes/{routes,web,api,ws}.go`
 - 鉴权:`GET /api/me`(`internal/handlers/auth.go`, `.Auth()`)、`app/console/token.go`(`token:issue` 演示 JWT,production 需 `--force`)、`internal/policies` + `axon make policy`
-- 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
+- 数据库:`internal/models/post.go`、`internal/repositories/post.go`、`database/migrations/00001_create_posts.sql`、`database/factories/post.go`、`database/seeders/post.go`;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
 - 注册表与 starter:`internal/{events,listeners,jobs,notifications,policies,tasks}`、`internal/events/user_registered.go`、`internal/listeners/user_registered.go`、`internal/jobs/demo.go`、`internal/notifications/welcome.go`
 - 能力示例包:`examples/{auth,cache,crypto,notification,queue_event,cron,storage_http,captcha_ws,validation,database,mail_sms,i18n,utils}.go`(随 `go build ./...` 编译,不注册路由);业务配置段示例:`config/{config,payment}.go`(init 自动注册,main 传入 `ConfigSections`)
 - CLI:`app/console/{hello,token,worker}.go`;业务 Provider 接线:`app/providers.go`

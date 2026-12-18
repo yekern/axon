@@ -110,10 +110,10 @@ func TestSeedCmd(t *testing.T) {
 
 func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "migrations"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "database", "migrations"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "migrations", "00001_create_probe.sql"),
+	if err := os.WriteFile(filepath.Join(dir, "database", "migrations", "00001_create_probe.sql"),
 		[]byte("-- +goose Up\nCREATE TABLE probe_items (id INTEGER PRIMARY KEY);\n-- +goose Down\nDROP TABLE probe_items;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -185,8 +185,28 @@ func TestRunMigrateEnsuresDatabaseQueueTable(t *testing.T) {
 func writeTestMigration(t *testing.T, dir, file, up, down string) {
 	t.Helper()
 	body := "-- +goose Up\n" + up + "\n-- +goose Down\n" + down + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "migrations", file), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "database", "migrations", file), []byte(body), 0o644); err != nil {
 		t.Fatalf("write migration %s: %v", file, err)
+	}
+}
+
+func TestResolveMigrationsDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if got := resolveMigrationsDir(); got != defaultMigrationsDir {
+		t.Fatalf("empty project resolveMigrationsDir = %q, want %q", got, defaultMigrationsDir)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveMigrationsDir(); got != legacyMigrationsDir {
+		t.Fatalf("legacy project resolveMigrationsDir = %q, want %q", got, legacyMigrationsDir)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "database", "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveMigrationsDir(); got != defaultMigrationsDir {
+		t.Fatalf("new+legacy project resolveMigrationsDir = %q, want %q", got, defaultMigrationsDir)
 	}
 }
 
@@ -265,7 +285,7 @@ func TestMigrateCommandsGuardsAndLazyBoot(t *testing.T) {
 
 func TestMigrateCommandsEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "migrations"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "database", "migrations"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeTestMigration(t, dir, "00001_create_probe.sql",

@@ -144,7 +144,7 @@ func (h *Handler) Update(c *router.Context) {
 ## 5. 迁移(command 与 CLI)
 
 ```bash
-go run . migrate                 # 执行 migrations/*.sql 中的 -- +goose Up
+go run . migrate                 # 执行 database/migrations/*.sql 中的 -- +goose Up
 go run . migrate:rollback        # 回滚最近一次(-- +goose Down)
 go run . migrate:status          # 查看状态
 go run . migrate:fresh           # 清库重建(production 需 --force,开发慎用)
@@ -159,7 +159,7 @@ go run . migrate:fresh           # 清库重建(production 需 --force,开发慎
 生成项目已带完整可运行示例:
 - `internal/models/post.go`:`Post` 嵌入 `database.Model`
 - `internal/repositories/post.go`:`PostRepository` 包装 `database.Repository[models.Post]`,构造器接收 `*axon.Application`
-- `migrations/00001_create_posts.sql`:goose Up/Down 建表
+- `database/migrations/00001_create_posts.sql`:goose Up/Down 建表
 - `database/factories/post.go`:注册 `"posts"` 工厂 + `draft` state
 - `database/seeders/post.go`:注册 `"posts"` seeder;`app/provider_app.go` 的 `AppServiceProvider` 注入 `seeders.DB = app.DB()`
 - `examples/database.go`:`CreatePostDemo` 演示经 Repository 写入

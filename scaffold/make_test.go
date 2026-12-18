@@ -119,7 +119,8 @@ func TestMakeMigration(t *testing.T) {
 	if err := Make(dir, "migration", "create_users", ""); err != nil {
 		t.Fatalf("Make migration 2: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "migrations"))
+	migrationsDir := filepath.Join(dir, "database", "migrations")
+	entries, err := os.ReadDir(migrationsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestMakeMigration(t *testing.T) {
 			t.Fatalf("duplicate migration version %q", prefix)
 		}
 		versions[prefix] = true
-		b, err := os.ReadFile(filepath.Join(dir, "migrations", name))
+		b, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,6 +156,27 @@ func TestMakeMigration(t *testing.T) {
 				t.Errorf("migration missing %q:\n%s", want, got)
 			}
 		}
+	}
+}
+
+func TestMakeMigrationLegacyLayout(t *testing.T) {
+	dir := projectDir(t)
+	legacy := filepath.Join(dir, "migrations")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Make(dir, "migration", "legacy_change", ""); err != nil {
+		t.Fatalf("Make migration legacy: %v", err)
+	}
+	entries, err := os.ReadDir(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "_legacy_change.sql") {
+		t.Fatalf("legacy migrations dir entries = %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "database", "migrations")); !os.IsNotExist(err) {
+		t.Fatalf("legacy project unexpectedly got database/migrations: %v", err)
 	}
 }
 

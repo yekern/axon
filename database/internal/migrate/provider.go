@@ -25,7 +25,7 @@ var errNoMigrations = errors.New("database: no migration files")
 
 func (m Migrator) dir() string {
 	if m.Dir == "" {
-		return "./migrations"
+		return "./database/migrations"
 	}
 	return m.Dir
 }

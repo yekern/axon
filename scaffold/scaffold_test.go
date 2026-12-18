@@ -131,11 +131,14 @@ func TestGenerate(t *testing.T) {
 		"public/robots.txt", "locales/zh.toml", "locales/en.toml",
 		"database/factories", "database/seeders", "internal/models", "internal/notifications",
 		"database/factories/factories.go", "database/factories/post.go", "database/seeders/seeders.go", "database/seeders/post.go",
-		"migrations", "migrations/00001_create_posts.sql", "views", "views/home.html", "views/prefs.html",
+		"database/migrations", "database/migrations/00001_create_posts.sql", "views", "views/home.html", "views/prefs.html",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("missing %s: %v", p, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "migrations")); !os.IsNotExist(err) {
+		t.Errorf("top-level migrations/ should not be generated: %v", err)
 	}
 
 	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
@@ -295,7 +298,7 @@ func TestGenerate(t *testing.T) {
 	if !strings.Contains(string(b), "func Bind(app *axon.Application)") || !strings.Contains(string(b), "app.RegisterPolicy") {
 		t.Errorf("policy registry missing scoped Bind:\n%s", b)
 	}
-	b, _ = os.ReadFile(filepath.Join(dir, "migrations/00001_create_posts.sql"))
+	b, _ = os.ReadFile(filepath.Join(dir, "database/migrations/00001_create_posts.sql"))
 	if !strings.Contains(string(b), "-- +goose Up") || !strings.Contains(string(b), "CREATE TABLE post (") {
 		t.Errorf("starter migration missing:\n%s", b)
 	}

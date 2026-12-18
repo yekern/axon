@@ -50,8 +50,8 @@ var emptyDirs = []string{
 	"internal/notifications",
 	"database/factories",
 	"database/seeders",
+	"database/migrations",
 	"views",
-	"migrations",
 }
 
 type templatePlan struct {

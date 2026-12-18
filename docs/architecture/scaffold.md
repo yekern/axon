@@ -57,11 +57,11 @@
 │   └── tasks/          # cron 任务注册表（make task 生成）
 ├── database/
 │   ├── factories/      # 模型工厂定义（starter post + make factory，包内收集，由 AppServiceProvider 显式 Bind）
-│   └── seeders/        # 数据填充（starter post + make seeder，包内收集，由 AppServiceProvider 显式 Bind；注入 Application-scoped DB/factory）
+│   ├── seeders/        # 数据填充（starter post + make seeder，包内收集，由 AppServiceProvider 显式 Bind；注入 Application-scoped DB/factory）
+│   └── migrations/     # 版本化迁移（starter 00001_create_posts.sql + make migration）
 ├── locales/            # zh.toml / en.toml
 ├── public/             # 静态资源 + 域名验证文件（提交进 git；serve 挂到 /）
 ├── views/              # html/template 模板（home.html / prefs.html）
-├── migrations/         # 版本化迁移（starter 00001_create_posts.sql + make migration）
 └── examples/           # 能力示例包（auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils；随 go build 编译）
 ```
 
@@ -73,7 +73,7 @@
 - **web 示例**：`GET /`（`web.home`）渲染 `views/home.html`（i18n）；`GET /prefs` + `POST /prefs` 演示 session + 业务 cookie + CSRF 表单（`views/prefs.html` 含 `_csrf` 隐藏字段与 `{{csrf}}`），保存后 303 重定向。
 - **api 示例**：`/api` 组注册 `GET /api/ping`（`api.ping`，service 构造注入）、`POST /api/echo`（`api.echo`，使用 `requests.EchoRequest` + `Bind` -> `c.BindAndValidate`，失败 422 本地化字段错误；公开演示端点显式 `.NoCSRF()`，Bearer API 默认自动豁免 CSRF）与 `GET /api/me`（`api.me`，`.Auth()` JWT 保护，返回 `c.Identity()`）。
 - **auth 与 WebSocket 示例**：`app/console/token.go` 提供 `token:issue <user-id> [--tenant] [--roles]` 为 default guard 签发演示 token（production 需 `--force`）；`app/routes/ws.go` 注册 `.Auth()` 保护的 `GET /ws`（`ws.connect`），浏览器用 `["Bearer", token]` 子协议握手，连接后收到 welcome JSON。
-- **数据库链路示例**：`internal/models/post.go` + `internal/repositories/post.go` + `migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`AppServiceProvider.Register` 显式调用 `factories.Bind(app)`/`seeders.Bind(app)`，由 `NewPostSeeder(app)` 注入 Application-scoped DB 与 factory registry（无包级 `DB` 变量）；`go run . migrate && go run . seed` 可写入 starter 数据（GORM 单数表名 `post`）。`examples/database.go` 演示通过 Repository 写入。
+- **数据库链路示例**：`internal/models/post.go` + `internal/repositories/post.go` + `database/migrations/00001_create_posts.sql` + `database/factories/post.go` + `database/seeders/post.go`；`AppServiceProvider.Register` 显式调用 `factories.Bind(app)`/`seeders.Bind(app)`，由 `NewPostSeeder(app)` 注入 Application-scoped DB 与 factory registry（无包级 `DB` 变量）；`go run . migrate && go run . seed` 可写入 starter 数据（GORM 单数表名 `post`）。`examples/database.go` 演示通过 Repository 写入。
 - **starter handler/service/request**：`internal/handlers/{home,ping,auth}.go`、`internal/services/greeter.go`、`internal/requests/echo.go` 与 `make handler`/`make service`/`make request` 风格一致。
 - **console 业务命令**：`app/console/{hello,token,worker}.go` 演示 `CommandProvider` 惰性 `boot()`;业务命令由 `bootstrap.NewRootCommand` 在注册后自动包装 `defer shutdownBooted()`(含已有父命令下的新子命令),返回或报错都会执行 close hooks + `logger.Sync()`。
 - **事件**：`internal/events` 注册事件构造器（供队列桥反序列化），`internal/listeners` 注册监听器；`EventServiceProvider.Register` 调用 `events.Bind` + `listeners.Bind`。starter 的 `UserRegistered` 事件与监听器自动接线；`make event`/`make listener` 生成的同包文件通过 `init` 自动注册。
@@ -114,12 +114,12 @@
 | `axon make notification <Name>` | `internal/notifications/<name>.go` | `notification.Notification` 骨架（Channels/Mail/Sms/Ws） |
 | `axon make policy <Name>` | `internal/policies/<name>.go` | `auth.Policy` 骨架 + 包内收集，`policies.Bind(app)` 显式装配 |
 | `axon make task <Name>` | `internal/tasks/<name>.go` | cron 任务骨架 + `init` 注册（`s.Add("@every 1h", ...)`） |
-| `axon make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down 迁移（含示例 SQL 注释） |
+| `axon make migration <Name>` | `database/migrations/<ts>_<name>.sql` | goose Up/Down 迁移（含示例 SQL 注释） |
 | `axon make factory <Name>` | `database/factories/<name>.go` | 模型工厂（`DefineIn` 骨架 + gofakeit 填充，包内收集，`factories.Bind(app)` 显式装配） |
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | Seeder 骨架（包内收集，`seeders.Bind(app)` 显式装配） |
 
 - **命名转换与命名保护**：`user_order` → 文件 `user_order.go`、类型 `UserOrder`；名称必须以字母开头且只含字母/数字/下划线（下划线开头的文件会被 Go 忽略）。
-- **子目录**：除 `migration` 外的 17 类 Go 生成器都支持把 `<Name>` 写成 `<dir>/<Name>`（支持多级，如 `api/v1/User`），输出到各自目标目录下的 `<dir>/<name>.go`（`provider`/`middleware` 在 `app/<dir>/` 且保留 `provider_`/`middleware_` 文件名前缀；`command` 在 `app/console/<dir>/`）；生成文件 `package` 取最后一级目录名，`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包（如 `axon make model billing/Invoice` + `axon make repository billing/Invoice` → `models "…/internal/models/billing"`）。目录段必须是小写 Go 标识符（字母开头，仅小写字母/数字/下划线，且非 Go 关键字）。子目录文件是独立 Go 包：`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 向对应根注册包登记（`events.Register`/`listeners.Handle`/`jobs.Register`/`policies.Register`/`tasks.Register`/`factories.Register`/`seeders.Register`），需在模块 Provider/装配处 import 该子包（可空白导入）以触发 `init`/包初始化；`migration` 保持 `migrations/*.sql` 扁平输出（goose 只扫描根目录）。
+- **子目录**：除 `migration` 外的 17 类 Go 生成器都支持把 `<Name>` 写成 `<dir>/<Name>`（支持多级，如 `api/v1/User`），输出到各自目标目录下的 `<dir>/<name>.go`（`provider`/`middleware` 在 `app/<dir>/` 且保留 `provider_`/`middleware_` 文件名前缀；`command` 在 `app/console/<dir>/`）；生成文件 `package` 取最后一级目录名，`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包（如 `axon make model billing/Invoice` + `axon make repository billing/Invoice` → `models "…/internal/models/billing"`）。目录段必须是小写 Go 标识符（字母开头，仅小写字母/数字/下划线，且非 Go 关键字）。子目录文件是独立 Go 包：`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 向对应根注册包登记（`events.Register`/`listeners.Handle`/`jobs.Register`/`policies.Register`/`tasks.Register`/`factories.Register`/`seeders.Register`），需在模块 Provider/装配处 import 该子包（可空白导入）以触发 `init`/包初始化；`migration` 保持 `database/migrations/*.sql` 扁平输出（goose 只扫描迁移目录根；旧项目仅有顶层 `migrations/` 时沿用旧目录）。
 - **覆盖保护**：`axon make` 对已存在目标文件报错拒绝覆盖（`migration` 按新版本号生成新文件）；`axon new` 拒绝非空目标目录，避免覆盖用户修改与轮换 `.env` 密钥。
 - **字段解析**：`model`/`event`/`request` 支持 `--fields "name:type ..."`；支持内置类型与 `time.Time`（自动补 `time` import），其它包限定类型在写文件前报错；外键/关联等复杂字段不自动生成，骨架留 TODO。
 - **注册约定**：`internal/events`/`internal/listeners`/`internal/jobs`/`internal/tasks` 使用包内注册表并由对应 Provider/Cron/worker 绑定；`internal/policies` 与 `database/{factories,seeders}` 由包内收集器登记条目，再由 `AppServiceProvider.Register` 显式 `Bind(app)` 写入 Application-scoped 注册表，不依赖 blank import 或框架全局 registry。业务装配按领域拆为 `AppServiceProvider`/`RouteServiceProvider`/`EventServiceProvider`/`CronServiceProvider`，在 `app/providers.go` 的 `providerList(...)` 显式有序注册；自定义 provider 实现 `ServiceProvider.Register(*axon.Application) error` 后加入该列表即可。`Commands`/`Middleware` 是显式切片。`request`/`notification` 为直接构造使用，无需注册。
@@ -157,7 +157,7 @@
 
 | 验收项 | 命令 / 场景 | 预期 |
 |---|---|---|
-| 模板单测 | `go test ./scaffold` | 通过；生成文件含 `README.md`、`app/console/{hello,token,worker}.go`、`app/routes/{routes,web,api,ws}.go`、`internal/{models,repositories,handlers/auth,events,listeners,jobs,requests,policies,tasks}`、`database/{factories,seeders}/post.go`、`migrations/00001_create_posts.sql`、`views/{home,prefs}.html`；旧 `app/routes.go` 不再生成 |
+| 模板单测 | `go test ./scaffold` | 通过；生成文件含 `README.md`、`app/console/{hello,token,worker}.go`、`app/routes/{routes,web,api,ws}.go`、`internal/{models,repositories,handlers/auth,events,listeners,jobs,requests,policies,tasks}`、`database/{factories,seeders}/post.go`、`database/migrations/00001_create_posts.sql`、`views/{home,prefs}.html`；旧 `app/routes.go` 不再生成 |
 | 生成项目编译 | `axon new example.com/demo` → `go mod tidy` → `go build ./...` | 通过；本地源码构建自动写入 `replace github.com/yekern/axon => <框架目录>`，发布构建写入真实框架版本；`scaffold` 集成测试通过真实 Go 工具链验证 |
 | 路由清单 | `go run . routes:list` | 输出 `GET /`、`GET /prefs`、`POST /prefs`、`GET /api/ping`、`GET /api/me`、`POST /api/echo`、`GET /ws` 及 `/healthz` `/readyz` |
 | Auth starter | `go run . token:issue u1 --roles admin`;`/api/me` 无 token / 带 Bearer | 签发 access/refresh token（production 无 `--force` 拒绝）；无 token 401，带 token 200 返回 Identity |

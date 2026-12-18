@@ -1844,7 +1844,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 
 ---
 
-## 阶段 13 · 增量功能（T149–T151）
+## 阶段 13 · 增量功能（T149–T152）
 
 > 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
 
@@ -1876,4 +1876,14 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **验收线**：`go build ./...`、`go vet ./...`、`go test ./scaffold ./cmd/internal/axoncli -count=1` 通过；17 类 Go 生成器子目录输出到正确路径/package 且可编译（生成项目 `go build ./... && go test ./...` 通过）；`repository` 子目录引用 `models "…/internal/models/<dir>"`；子目录 `event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 在 import 后向根注册包登记；非法目录名/越界路径和 `migration` 子目录均报错且不写文件。
 - **回归测试**：全部 17 类子目录生成与 package/路径断言；嵌套目录包名；`repository` 同目录模型导入；子目录注册代码与根注册导出 `Register`；非法路径/关键字/越界与 `migration` 拒绝；CLI `make handler admin/User`；生成项目集成测试编译/测试子目录生成物与 scoped 注册表；原有扁平生成不回归。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目集成测试覆盖全部 17 类子目录生成物的 tidy/build/test、子目录注册包 import 后的 scoped registry 校验与 serve smoke。
+- **状态**：已实现
+
+### T152 生成项目迁移目录调整到 `database/migrations/`（P2）
+
+- **来源**：2026-12-18 使用反馈「目录生成模板里 migrations 应该在 database 下，和 seeder 放在一起」。
+- **行为**：`axon new` 默认模板把 starter 迁移从顶层 `migrations/00001_create_posts.sql` 移到 `database/migrations/00001_create_posts.sql`（模板文件与 `scaffold.emptyDirs` 同步）；`axon make migration` 默认写入 `database/migrations/`，`database.Migrator` 默认目录与 `go run . migrate` / `migrate:status` / `migrate:fresh` CLI 目录改为 `./database/migrations`；旧项目仅存在顶层 `migrations/` 时保留兼容回退（CLI 与 `make migration` 都优先新目录，检测到仅旧目录则继续使用旧目录），避免已有项目升级后迁移丢失。其余 17 类生成器子目录规则与命令行为不变。
+- **文件**：`scaffold/templates/database/migrations/00001_create_posts.sql.tmpl`（移动）、`scaffold/{plan.go,make.go,make_test.go,scaffold_test.go}`、`bootstrap/internal/cli/{migrate.go,run_test.go}`、`bootstrap/run_test.go`、`database/internal/migrate/provider.go`、`cmd/internal/axoncli/make.go`、`scaffold/templates/README.md.tmpl`、`scaffold/agent_assets/default/{AGENTS.md,SKILL.md}.tmpl`、`README.md`、`docs/{architecture/scaffold.md,architecture/database.md,manual/cli-scaffold.md,manual/getting-started.md,manual/project-structure.md,manual/README.md,manual/database.md,manual/configuration.md}`
+- **验收线**：`go build ./...`、`go vet ./...`、`go test ./scaffold ./bootstrap/... ./database ./cmd/internal/axoncli -count=1` 通过；生成项目含 `database/migrations/00001_create_posts.sql` 且不含顶层 `migrations/`；`axon make migration` 写入 `database/migrations/`；旧项目仅顶层 `migrations/` 时 CLI 与 `make migration` 回退兼容；生成项目集成测试 migrate/seed/serve smoke 通过。
+- **回归测试**：模板单测路径；`make migration` 新路径/旧布局兼容；migrate CLI 新路径/旧布局回退；生成项目 `go mod tidy/build/test`、migrate/seed、serve smoke。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold -short -count=1`、`go test ./bootstrap/internal/cli ./bootstrap ./database ./cmd/internal/axoncli -count=1`、`go test ./scaffold -run '^TestGeneratedProjectBuilds$' -count=1 -v` 全部通过；生成项目集成测试覆盖新迁移目录的 tidy/build/test、migrate/seed 与 serve smoke。
 - **状态**：已实现

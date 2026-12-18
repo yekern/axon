@@ -112,7 +112,7 @@ go run .
 ```
 本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@latest`（或指定版本 tag）或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
-目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
+目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders,migrations}`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
 下表命令均在生成项目根目录通过 `axon` CLI 执行(`make ...` 即 `axon make ...`;`<Name>` 为占位符):
 
@@ -133,7 +133,7 @@ go run .
 | `axon make notification <Name>` | `internal/notifications/<name>.go` | 实现 `Notification`;直接 Send/SendAsync |
 | `axon make policy <Name>` | `internal/policies/<name>.go` | 包内收集,`policies.Bind(app)` 显式装配到 Application-scoped registry |
 | `axon make task <Name>` | `internal/tasks/<name>.go` | `init` 注册 cron 任务;provider Apply |
-| `axon make migration <Name>` | `migrations/<ts>_<name>.sql` | goose Up/Down |
+| `axon make migration <Name>` | `database/migrations/<ts>_<name>.sql` | goose Up/Down（旧项目仅有顶层 `migrations/` 时沿用旧目录） |
 | `axon make factory <Name>` | `database/factories/<name>.go` | 包内收集,`factories.Bind(app)` 显式装配到 Application-scoped registry |
 | `axon make seeder <Name>` | `database/seeders/<name>.go` | 包内收集,`seeders.Bind(app)` 显式装配并注入 app-scoped 依赖 |
 
@@ -142,7 +142,7 @@ go run .
 - 需要手动接入的:`provider`(加入 `providerList`)、`command`(`Commands` 切片)、`middleware`(`Middleware()` 返回值),以及 `notification` 在调用处使用。
 - `axon make` 共 18 类;`axon make repository` 需先生成对应 model,`axon make test` 需先生成对应 handler(构造依赖变化时同步改测试)。
 - 安全保护:生成器拒绝覆盖已有文件(`axon make`)或非空目录(`axon new`);名称必须以字母开头(下划线开头的文件名会被 Go 忽略);`axon make migration` 仍按版本号生成新文件。
-- 子目录:除 `migration` 外全部 17 类 Go 生成器支持 `axon make <kind> <dir>/<Name>`(如 `axon make handler admin/User` → `internal/handlers/admin/user.go`, `package admin`;`axon make provider billing/Invoice` → `app/billing/provider_invoice.go`;`axon make command billing/Sync` → `app/console/billing/sync.go`);多级目录如 `api/v1/User` 的包名为最后一级 `v1`,`test` 与 `handler` 同目录,`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包。目录段须为小写 Go 标识符(字母开头,仅小写字母/数字/下划线,非关键字)。`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 的子目录文件属于独立包,需在模块 Provider/装配处 import 该子包(可空白导入)才会注册。`migration` 保持扁平 `migrations/*.sql`(goose 只扫描根目录)。
+- 子目录:除 `migration` 外全部 17 类 Go 生成器支持 `axon make <kind> <dir>/<Name>`(如 `axon make handler admin/User` → `internal/handlers/admin/user.go`, `package admin`;`axon make provider billing/Invoice` → `app/billing/provider_invoice.go`;`axon make command billing/Sync` → `app/console/billing/sync.go`);多级目录如 `api/v1/User` 的包名为最后一级 `v1`,`test` 与 `handler` 同目录,`repository` 自动导入同 `<dir>` 的 `internal/models/<dir>` 包。目录段须为小写 Go 标识符(字母开头,仅小写字母/数字/下划线,非关键字)。`event`/`listener`/`job`/`policy`/`task`/`factory`/`seeder` 的子目录文件属于独立包,需在模块 Provider/装配处 import 该子包(可空白导入)才会注册。`migration` 保持扁平 `database/migrations/*.sql`(goose 只扫描迁移目录根;旧项目仅有顶层 `migrations/` 时沿用旧目录)。
 - 模板带 `examples/` 能力示例包(auth/cache/crypto/notification/queue_event/cron/storage_http/captcha_ws/validation/database/mail_sms/i18n/utils),随 `go build ./...` 编译校验,可按需复制到业务;`config/` 带 `config.go` 注册表与 `payment.go` 业务配置段示例,`payment.toml` / `config.toml [payment]` 合并覆盖默认值。
 
 ## 4. 示例与验证

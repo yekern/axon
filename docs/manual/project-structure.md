@@ -55,8 +55,8 @@ demo/
 │
 ├── database/
 │   ├── factories/                  # 模型工厂 + init 注册
-│   └── seeders/                    # 数据填充 + init 注册
-├── migrations/                     # goose SQL 迁移（starter 00001_create_posts.sql）
+│   ├── seeders/                    # 数据填充 + init 注册
+│   └── migrations/                 # goose SQL 迁移（starter 00001_create_posts.sql）
 ├── views/                          # html/template 页面（home.html/prefs.html）
 ├── locales/                        # i18n TOML 语言包（zh.toml/en.toml）
 ├── public/                         # 静态文件（robots.txt 等；随仓库提交）
@@ -143,7 +143,7 @@ var Providers = providerList(
 | 服务/业务逻辑 | `internal/services/`（`axon make service Post`） | 在 handler 构造函数注入；或 Provider 内构造 |
 | Handler | `internal/handlers/`（`axon make handler Post`） | 在路由文件中绑定方法 |
 | 请求 DTO/校验 | `internal/requests/`（`axon make request CreatePost --fields ...`） | handler 内 `in.Bind(c)`（内部 `BindAndValidate`，失败 422 本地化字段错误） |
-| 模型/仓储/迁移 | `internal/models/`、`internal/repositories/`、`migrations/` | `axon make model/repository/migration`；模型嵌入 `database.Model`；生产迁移需先 `migrate` |
+| 模型/仓储/迁移 | `internal/models/`、`internal/repositories/`、`database/migrations/` | `axon make model/repository/migration`；模型嵌入 `database.Model`；生产迁移需先 `migrate` |
 | 事件/监听器 | `internal/events/`、`internal/listeners/` | `axon make event/listener` 生成 `init` 注册文件；`EventServiceProvider` 绑定到 dispatcher |
 | 队列 Job | `internal/jobs/`（`axon make job SendMail`） | 在注册表 `init` 注册；`worker` 命令自动消费；实现幂等 |
 | 通知 | `internal/notifications/`（`axon make notification OrderPaid`） | 实现 `notification.Notification`；通过 `app.Notifier().Send/SendAsync` 调用 |

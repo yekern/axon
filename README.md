@@ -129,8 +129,8 @@ demo/
 │   └── tasks/                 # cron 任务注册表
 ├── database/
 │   ├── factories/             # 模型工厂（init 注册）
-│   └── seeders/               # 数据填充（init 注册）
-├── migrations/                # goose SQL 迁移（starter 00001_create_posts.sql）
+│   ├── seeders/               # 数据填充（init 注册）
+│   └── migrations/            # goose SQL 迁移（starter 00001_create_posts.sql）
 ├── views/                     # html/template 页面
 ├── locales/                   # i18n TOML 语言包
 ├── public/                    # 静态资源（/robots.txt 等；提交进 git）

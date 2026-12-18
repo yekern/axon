@@ -260,7 +260,7 @@ secret = "${AXON_JWT_GUARDS_DEFAULT_SECRET}" # 32+ 字节;来自 .env
 | `log_level` | 空（继承 `log.gorm_level`） | 单连接 GORM 日志级别 |
 
 - bootstrap 启动时会做连通性校验（10s 超时）；失败即启动失败。
-- `app.env=production` 禁用 `AutoMigrate`，表结构必须走 `go run . migrate`（`migrations/*.sql`）。
+- `app.env=production` 禁用 `AutoMigrate`，表结构必须走 `go run . migrate`（`database/migrations/*.sql`）。
 - 业务 CRUD 用 `database.Repository[T]`；复杂查询走 `repo.DB()`（见 [database.md](database.md)）。
 
 ### 3.4 `[redis]`

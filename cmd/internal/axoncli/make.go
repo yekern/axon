@@ -50,7 +50,7 @@ func newMakeCmd() *cobra.Command {
 		short := shortShorts[k]
 		if short == "" {
 			if k == "migration" {
-				short = "generate migrations/<ts>_<name>.sql (flat; goose requires root)"
+				short = "generate database/migrations/<ts>_<name>.sql (flat; goose requires root)"
 			} else {
 				short = "generate a " + k + " file ([<dir>/]<Name> supported)"
 			}
