@@ -1604,3 +1604,240 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 | StaticHandler/raw route 绕过 Router 访问日志与全局安全中间件（第一轮 P3-03） | **暂时不需要修改** | 静态资源与 `/healthz`/`/readyz` raw 路由为明确设计边界,避免探针/静态资源触发 session/限流;当前文档已记录,未来需要统一安全头/访问日志时再设计外层适配。 |
 | 多 guard 的 `AXON_JWT_GUARDS_<NAME>_*` 环境变量覆盖能力（第一轮 P3-04） | **暂时不需要修改** | 当前文档与 `key:generate` 只承诺 default guard 显式环境变量;多 guard env 绑定涉及配置加载扩展,留待未来配置版本评估,不与本轮安全修复混合。 |
 | `bootstrap/internal/cli` 强制 drain 超时后的活跃 handler 资源竞争（第二轮 P-08） | **建议修复（T138）** | 已拆为 T138 单独任务,不与 T125/T129 混合。 |
+
+---
+
+## 阶段 12 · 最终复审整改（T139–T148）
+
+> 设计依据：2026-12-18 最终复审报告（F-01、F-02、F-03、F-05～F-13）。本阶段只修复有明确证据的问题；不重开 T1–T138 已完成任务，不改变公开 API/import 路径/配置结构，不引入 P3 架构优化。P3/加固项按「已接受边界 / 非问题」收敛，不设未来任务编号；既有暂缓事项见文末清单。
+
+### 阶段 12 发布阻塞项
+
+| 任务 | 来源 | 等级 | 发布阻塞内容 | 解除条件 |
+|---|---|---|---|---|
+| T139 | F-01/F-02/F-03 | **P1 + P2** | `httpclient` pre-send error 可触发 panic；内部状态 header 可伪造导致跨请求 body 混用；tracing/clone transport 下 streaming redirect 失败 | T139 验收与回归测试全绿；F-01 不再 panic |
+| T140 | F-05 | P2 | `retry>0` reader 泄漏 `io.ReadCloser`，阻塞 reader 忽略 ctx/deadline | T140 验收与回归测试全绿 |
+| T141 | F-06 | P2 | Notification dedup claim 在 sender panic 后保留，重试被静默跳过 | T141 验收与回归测试全绿 |
+| T142 | F-07 | P2 | minimal profile 无 cipher，`seed` 无法写入 `crypt.Encrypted` 模型 | T142 验收与回归测试全绿 |
+| T143 | F-08 | P2 | Session 锁失权后存储/状态已改变但返回失败，违背 fail-closed | T143 验收与回归测试全绿 |
+| T144 | F-09 | P2（条件性） | legacy familyless refresh 重放不撤销 successor family | 保留兼容则 T144 通过；否则移除 legacy 分支并在文档声明 |
+| T145 | F-10 | P2 | Lease.Release 瞬时后端错误后本地 held 永久污染 | T145 验收与回归测试全绿 |
+| T146 | F-11 | P2 | RabbitMQ Close 被持锁网络 dial 阻塞，违反有界关闭 | T146 验收与回归测试全绿 |
+| T147 | F-12 | P2 | database queue finish 无超时 `context.Background()`，关闭残留 goroutine/越界写入 | T147 验收与回归测试全绿 |
+| T148 | F-13 | P2（门禁） | 发布脚本/手册 broker 测试命令指向 `./queue` 无测试可跑，产生假绿且不报告 SKIP | T148 验收与回归测试全绿 |
+
+> 说明：F-04、F-14～F-17、F-21～F-32 为 P3/加固项，不进入上述阻塞清单，按阶段末「问题收敛结论」处理；F-18/F-19 不认定为确定 Bug，不立项；F-20 未复现，不纳入计划。
+
+### 分类总览
+
+| 任务 | 等级 | 分类 | 修改主题 | 依赖 |
+|---|---|---|---|---|
+| T139 | **P1** | **必须修复** | `httpclient` retry 条件 pre-send panic、内部状态传递安全、tracing 下 streaming redirect | T132、T31、T75 |
+| T140 | **P2** | **必须修复** | `httpclient` retry>0 reader 关闭与请求 context/deadline 响应 | T139、T132 |
+| T141 | **P2** | **必须修复** | `notification` 原子 dedup claim panic-safe 释放 | T133、T79 |
+| T142 | **P2** | **必须修复** | `bootstrap` minimal profile cipher 装配与 `seed` 加密模型支持 | T65、T94、T16、T89 |
+| T143 | **P2** | **必须修复** | `session` 分布式锁失权时 Save/Destroy/Regenerate 状态一致性 | T126、T69、T70、T79 |
+| T144 | **P2（条件性）** | **必须修复/决策** | `auth` legacy familyless refresh 重放撤销 successor | T55、T123 |
+| T145 | **P2** | **必须修复** | `lease` Release 后端错误后的本地状态清理与可复用性 | T79、T69 |
+| T146 | **P2** | **必须修复** | `queue/drivers` RabbitMQ Close 不被 dial 锁阻塞 | T127、T118 |
+| T147 | **P2** | **必须修复** | `queue/database` finish 使用有界 detached context | T127、T117 |
+| T148 | **P2（门禁）** | **必须修复** | 发布脚本与队列手册 broker 测试命令、SKIP 门禁 | T76、T81、T118 |
+
+### T139 `httpclient` retry 条件 pre-send panic 与内部状态传递安全（必须修复 · P1）
+
+- **来源**：最终复审 F-01（P1）、F-02（P2）、F-03（P2）；T132 回归修补。
+- **行为**：保持 `Client`、`R(ctx)`、`Get/Post/Put/Delete` 公开签名、retry/SafeURL/响应体上限/multipart 重放语义不变；修复：
+  1. `retry>0` + 用户 retry condition + `executeBefore` pre-send error 不再触发 Resty nil-response panic，返回明确 error；
+  2. 移除可预测且可被用户伪造的 `X-Axon-Internal-Request-State` header 状态协议，改用请求 context 或框架私有请求身份传递状态，避免跨请求 body 替换与误带 header 失败；
+  3. tracing/cloned RoundTripper 下 `retry=0` streaming 请求的重定向不再因状态已消费而失败；
+  4. 发送前移除所有内部 marker，确保状态在成功/错误/恢复路径清理。
+- **文件**：`httpclient/client.go`、新增 `httpclient/request_state.go`、`httpclient/client_test.go`、`httpclient/regression_test.go`、新增 `httpclient/request_state_test.go`、`docs/architecture/httpclient.md`、`docs/manual/httpclient.md`
+- **依赖**：T132、T31、T75
+- **实施步骤**：
+  1. 先新增 F-01/F-02/F-03 复现测试（pre-send error + retry condition、并发 A/B header 伪造、clone transport 302），确认当前失败。
+  2. 用 `req.Context()` 内部 key 或按 `*http.Request` 身份绑定的私有状态替代 header token；删除 `internalRequestBodyHeader` 及可预测 `axon-<seq>` 协议。
+  3. 取消 `SetRetryResetReaders(true)` 的全局 nil 风险路径，或以 nil-safe 的封装/升级方式重置 multipart reader；保留 T132 的 multipart 重放行为。
+  4. 调整 `requestStateRoundTripper`/`OnBeforeRequest`/`OnError`/`OnAfterResponse` 与 redirect 生命周期，确保克隆 transport 下无残留 marker。
+  5. 更新文档并运行目标包测试、race 与现有回归。
+- **验收线**：`go test ./httpclient ./tracing -count=1`、`go test -race ./httpclient -count=1` 全绿；F-01/F-02/F-03 回归测试通过；现有 retry、multipart、SafeURL、重定向、响应上限测试不回归；`go build ./...` 通过。
+- **回归测试**：`AddRetryCondition(err != nil)` + 非法 URL/非法 body + `Retry>0` 不 panic；并发 A/B 请求不互相取得 reader body；tracing/clone transport + `retry=0` POST 302 成功；正常 multipart `SetFileReader` 重试仍发送两次相同 payload；用户 header 不能伪造内部状态。
+- **状态**:已实现
+
+### T140 `httpclient` retry>0 reader 关闭与 context/deadline 响应（必须修复 · P2）
+
+- **来源**：最终复审 F-05（P2，包含复核新增的 context 阻塞缺口）。
+- **行为**：保持 `Client` 公开 API 和 `retry=0` 流式上传行为；`retry>0` 缓冲 `io.Reader` 时：
+  1. 成功、超限拒绝、取消、读取错误路径均关闭原始 `io.ReadCloser`；
+  2. 读取循环响应 `req.Context()` 的取消/deadline，取消时若 reader 实现 `io.Closer` 则关闭以解除阻塞；
+  3. 明确文档契约：需要真正流式或不可取消 reader 时使用 `retry=0`，或提供可取消 reader。
+- **文件**：`httpclient/client.go`、`httpclient/request_state.go`、`httpclient/regression_test.go`、新增 `httpclient/reader_lifecycle_test.go`、`docs/architecture/httpclient.md`、`docs/manual/httpclient.md`
+- **依赖**：T139、T132
+- **实施步骤**：
+  1. 新增计数 `io.ReadCloser` 的 close 回归测试和阻塞 reader + 100ms ctx deadline 测试，确认当前失败。
+  2. 调整 `readRetryBody` 接收请求 context，分块读取并检查 ctx；成功/超限/错误路径对原始 `io.ReadCloser` 做幂等关闭。
+  3. 在 `OnBeforeRequest` 从 Resty `req.Context()` 传入 context；避免对 `retry=0` 流式路径增加缓冲。
+  4. 更新 reader 契约文档，确认 T132 multipart/小 body 重试不回归。
+- **验收线**：`go test ./httpclient -count=1`、`go test -race ./httpclient -count=1` 全绿；成功/超限路径 `ReadCloser.Close` 计数为 1；阻塞 reader 在 ctx 取消后不再无限挂起；涉及启动装配时 `go test ./bootstrap -run 'Test.*HTTPClient' -count=1` 通过。
+- **回归测试**：`Retry=1` 小 body 成功关闭 reader；`Retry=2` 超限 body 不发送网络请求且关闭 reader；阻塞/慢速 reader 在 ctx 取消/超时时有界返回；`retry=0` 大 reader 仍不预缓冲；现有 SafeURL/redirect/retry 条件测试不回归。
+- **状态**:已实现
+
+### T141 `notification` 原子 dedup claim panic-safe 释放（必须修复 · P2）
+
+- **来源**：最终复审 F-06（P2）。
+- **行为**：保持 `Notifier` 公开 API、现有 dedup key/TTL 语义及正常失败释放行为不变；当 `sendOne` 或 sender/Notification 方法 panic 时，必须用 owner token 在 detached bounded context 中释放 claim，然后按原行为继续传播/由上层恢复，不能静默吞掉 panic；不影响队列重试和并发去重。
+- **文件**：`notification/notification.go`、`notification/dedup_test.go`、`docs/architecture/notification.md`、`docs/manual/notification.md`
+- **依赖**：T133、T79
+- **实施步骤**：
+  1. 新增 panic sender 回归测试：发送前 claim 存在，panic 后恢复，断言 claim 被删除且修复 sender 后重试可以再次发送。
+  2. 将每个通道的 `sendOne` 包装为带 defer 的闭包；panic/error 时使用 `dedupCleanupContext` + `CompareAndDelete` 释放 claim；保留 panic 传播语义。
+  3. 保持正常错误返回路径和释放失败 warning 行为；不修改 claim TTL，不做 dedup TTL 结构改造。
+  4. 在文档中明确本轮只修 panic 释放；claim TTL=delivered TTL 的崩溃窗口作为已接受设计边界记录，不另立任务。
+- **验收线**：`go test ./notification ./bootstrap -count=1`、`go test -race ./notification ./bootstrap -count=1` 全绿；现有并发只发送一次、失败释放、缓存故障不丢通知测试不回归；panic 后 claim 不存在且重试可发送。
+- **回归测试**：mail/sms/ws sender panic；panic 后 claim owner 校验释放；普通 error 释放；释放失败 warning 保留；并发 Handle 同一 ID 仅一次成功。
+- **状态**:已实现
+
+### T142 `bootstrap` minimal profile cipher 装配与加密模型 seed 支持（必须修复 · P2）
+
+- **来源**：最终复审 F-07（P2）。
+- **行为**：保持 minimal profile 不连接 Redis/JWT/queue/WebSocket，不改变 full profile 行为；minimal profile 在提供有效 `Options.Cipher` 或 `cfg.App.Key`（含 previous keys）时构造并安装 cipher，使 `app.Cipher()`、DB scope `Cipher` 和 `crypt.Encrypted` 写入可用；支持 owner-checked 关闭清理。若 `cfg.App.Key` 与 `Options.Cipher` 均缺失，保持现有维护命令可运行但在文档/测试中明确加密模型不可用；若 key 已配置但无效，启动返回明确错误。
+- **文件**：`bootstrap/internal/assemble/minimal.go`、`bootstrap/internal/bootflow/flow.go`、`bootstrap/internal/assemble/cipher_cookie.go`（抽取可复用 cipher 构造 helper，如需要）、新增 `bootstrap/minimal_cipher_test.go`、`docs/manual/bootstrap-config.md`、`docs/manual/cli-scaffold.md`
+- **依赖**：T65、T94、T16、T89
+- **实施步骤**：
+  1. 将 full profile 的 cipher 解析/安装逻辑抽成内部 helper（支持 `opts.Cipher` 或 `app.key`/`app.previous_key(s)`），不改变公开 API。
+  2. 将 `bootstrap.Options`（至少 Cipher/key 相关字段）传入 minimal 装配路径；在创建 DB Manager/设置 Scope 前调用 `app.SetCipher`，确保 `Scope.Cipher` 非 nil。
+  3. 注册 owner-checked close hook（与 full profile 一致，不恢复已关闭/被覆盖的默认 cipher）；无 key 时保持明确的 nil 文档契约。
+  4. 增加 minimal + 含 `crypt.Encrypted` 的 seeder/model 回归测试；更新 minimal profile 文档。
+- **验收线**：`go test ./bootstrap ./bootstrap/internal/assemble ./bootstrap/internal/bootflow -count=1`、`go test -race ./bootstrap ./bootstrap/internal/assemble -count=1` 全绿；minimal + 有效 `app.key` 的加密 seeder 写入成功；`Options.Cipher` 注入优先且可用；无效 key 失败清晰；现有 `scaffold` minimal/default 生成项目测试不回归。
+- **回归测试**：有效 key 的 `seed` 写入/读取 `crypt.Encrypted`；`Options.Cipher` 注入对象身份；无效 key 启动错误；无 key 下明确定义行为；full profile `cipher/cookie` 现有测试不回归。
+- **状态**:已实现
+
+### T143 `session` 分布式锁失权时状态一致性（必须修复 · P2）
+
+- **来源**：最终复审 F-08（P2）。
+- **行为**：保持 `session.Manager`/`Session` 公开 API、错误语义、现有本地锁与 cache 超时行为不变；为分布式锁临界区提供由 heartbeat `OnLost` 取消的内部 context，Save/Destroy/Regenerate 使用该 context 执行 store/delete/load；在清空 pending/dirty、切换 ID、写 cookie 前再次检查 ctx/lease 失权，失权时保持 pending/dirty 并返回错误，不发出成功 cookie。遵守 ctx 的 built-in cache 后端不得在失权后提交；对忽略 ctx 的自定义 store 记录已知后端契约边界。
+- **文件**：`session/manager.go`、`session/lock.go`、`session/session.go`、`session/session_test.go`、`docs/architecture/session.md`、`docs/manual/session.md`
+- **依赖**：T126、T69、T70、T79
+- **实施步骤**：
+  1. 新增/增强失权回归测试：Save（以及 Destroy/Regenerate）期间 `CompareAndRenew` 失权，断言不写成功 cookie、不清空 pending/dirty；遵守 ctx 的慢 store 不提交写入。
+  2. 修改 `lockDistributedContext` 返回的内部锁句柄携带临界区 context；`HeartbeatHooks{OnLost: cancelCritical}` 取消临界区 ctx，同时保留请求 ctx 的原有取消传播。
+  3. 将 `saveContext`/`destroyContext`/`regenerateContext` 的 load/store/delete 改用临界区 ctx；在清理内存状态前检查失权；失权分支返回现有 `distributed lock lost` 错误语义。
+  4. 保持 `SyncCookie` 失败时不输出 session cookie 的行为；更新文档说明自定义 store 应尊重 context。
+- **验收线**：`go test ./session ./middleware -count=1`、`go test -race ./session ./middleware -count=1` 全绿；失权测试断言存储/pending/cookie 不变量；现有并发共享 Redis、lazy session、store outage、lock timeout 测试不回归。
+- **回归测试**：Save 慢 store 失权；Destroy/Regenerate 失权；unlock CompareAndDelete 错误；请求 ctx 取消；并发旋转/Destroy 不复活旧 session。
+- **状态**:已实现
+
+### T144 `auth` legacy familyless refresh 重放撤销 successor（必须修复/决策 · P2，条件性）
+
+- **来源**：最终复审 F-09（P2，条件性）。
+- **行为**：保持 `Sign`/`Refresh`/`Revoke`/`RevokeAll` 公开签名、现代带 `fam` token 语义和错误文本兼容；若继续接受 familyless legacy refresh token，当旧 token 被重放（legacy key 真实 miss）时必须撤销当前 guard/user 的全部 refresh family（保守撤销，避免留下 attacker 已轮换的 successor），并返回 reuse 错误；若产品确认不再支持 legacy token，则移除 legacy 兼容分支并在文档/解析阶段明确拒绝。cache backend 暂时不可用时不执行撤销（保持 T70 fail-closed 语义）。
+- **文件**：`auth/jwt.go`、`auth/auth_test.go`、`auth/regression_test.go`、新增 `auth/legacy_refresh_test.go`、`docs/architecture/auth.md`、`docs/manual/auth.md`
+- **依赖**：T55、T123
+- **实施步骤**：
+  1. 新增 familyless legacy token 回归测试：首次 Refresh 成功生成 successor；重放旧 token 后断言 successor 被撤销/拒绝。
+  2. 在 legacy 分支真实 miss（非 cache error）时，使用有界 `deletePrefixBounded` 撤销 `refreshKeyPrefix + guard + ":" + encodedUser + ":"` 前缀；保留 cache error 分支不撤销。
+  3. 若不保留 legacy 兼容，删除 familyless 分支并明确在 `Refresh` 返回不支持错误；更新文档。
+  4. 确认现代 family token 重用检测、Revoke/RevokeAll 行为不回归。
+- **验收线**：`go test ./auth ./cache -count=1`、`go test -race ./auth -count=1` 全绿；legacy 重放回归测试通过；现代 token 重放、cache unavailable、并发 Sign/Refresh/RevokeAll 测试不回归。
+- **回归测试**：legacy 首次刷新成功；legacy 重放成功后 successor 被拒绝；cache 读取错误不触发撤销；现代 family token 重用检测仍撤销单 family；现代 `Revoke`/`RevokeAll` 行为不变。
+- **状态**:已实现
+
+### T145 `lease` Release 错误后的本地状态清理与复用（必须修复 · P2）
+
+- **来源**：最终复审 F-10（P2）。
+- **行为**：保持 `Lease`/`Lock` 公开 API、owner token 校验、错误返回语义不变；`Lease.Release` 在 `CompareAndDelete` 返回后端错误时必须清除本地 `held/owner`（并标记 lost/使 acquisition 结束），使后续 `Acquire` 由后端真实状态决定，不再永久返回 `ErrNotAcquired`；`Do`/`DoContext` 的 defer 清理复用该语义；错误仍返回给调用方。
+- **文件**：`lease/lease.go`、`lease/regression_test.go`、`lease/lease_test.go`、`lock/lock_test.go`、`docs/architecture/lock.md`、`docs/manual/cache-redis-lock.md`
+- **依赖**：T79、T69
+- **实施步骤**：
+  1. 新增一次 CompareAndDelete error 的回归测试，复现同实例第二次 Do/Acquire 当前返回 `ErrNotAcquired`。
+  2. 修改 `Lease.Release` 错误分支：清理 held/owner、标记 lost 后返回原始 error；确保 `lost` 状态不会导致后续新 Acquire 被错误拒绝。
+  3. 更新文档说明 Release error 后本地不再持有旧 acquisition，后端键由租约 TTL/后续 Acquire 决定。
+- **验收线**：`go test ./lease ./lock ./auth ./session ./cron -count=1`、`go test -race ./lease ./lock -count=1` 全绿；错误一次后 key 被清除/过期时可重新 Acquire；stale owner 不删新 owner 键。
+- **回归测试**：Release error 后复用；Do panic 清理；Renew lost；owner 校验；FencingToken 递增与 CheckFencing；现有 lock/cron/session lease 测试不回归。
+- **状态**:已实现
+
+### T146 `queue/drivers` RabbitMQ Close 不被 dial 锁阻塞（必须修复 · P2）
+
+- **来源**：最终复审 F-11（P2）。
+- **行为**：保持 `queue.Queue` 公开 API、AMQP 拓扑/confirm/mandatory/重连语义不变；不在持有 `q.mu` 时执行网络 dial；`Close` 先设置 closed 并取消/等待 consumer registry（有界），再关闭连接；并发 dial 在发现 closed 后关闭新连接且不安装为 active conn；Publish/Consume 仍可懒重连。
+- **文件**：`queue/drivers/rabbitmq.go`、`queue/drivers/rabbitmq_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
+- **依赖**：T127、T118
+- **实施步骤**：
+  1. 用现有 fake/dial hook 新增阻塞 dial + 并发 Close 回归测试，确认当前 Close 被 q.mu 阻塞。
+  2. 重构连接状态：锁外执行 dial，使用单飞/状态重检（closed/已有连接）后再安装连接；dial 期间 Close 可立即设置 closed、取消 consumers。
+  3. Close 完成时关闭已建立连接，并确保延迟返回的 dial 连接被关闭；保持 watcher/invalidateConn 行为。
+  4. 运行 RabbitMQ 单测/build-tag 组合；真实 broker 测试仍按环境变量 gate。
+- **验收线**：`go test ./queue/... -count=1`、`go test -race ./queue/drivers ./queue -count=1` 全绿；阻塞 dial 下 `Close` 在 1s 有界内返回且 consumers 已取消；现有 RabbitMQ 单测/兼容构造器/Confirm 测试不回归；未配置 broker 时集成测试明确 SKIP。
+- **回归测试**：阻塞 dial + Close；并发 getConn/Publish；连接断开重连；mandatory return/nack/timeout；build tags（`axon_core`/`axon_no_rabbitmq` 等）。
+- **状态**:已实现
+
+### T147 `queue/database` finish 有界 detached context（必须修复 · P2）
+
+- **来源**：最终复审 F-12（P2）。
+- **行为**：保持 database queue 的 at-least-once、lease/epoch fencing、Retry/DLQ 语义和公开 `Queue` API 不变；`finish` 在调用方 ctx 已取消/关闭时，Ack/Retry/DeadLetter 的 GORM 更新/事务改用 bounded detached context（内部常量超时，沿用 `context.WithoutCancel` 保留值），不再使用无超时 `context.Background()`；超时返回错误并记录，不能无限阻塞 worker/Consume。
+- **文件**：`queue/database.go`、`queue/database_worker.go`、`queue/database_finish_test.go`、`docs/architecture/queue.md`、`docs/manual/queue.md`
+- **依赖**：T127、T117
+- **实施步骤**：
+  1. 增加可注入阻塞的 finish DB 操作回归测试，模拟 Ack/Retry/DLQ 在关闭期间阻塞，确认当前 `Consume`/worker 挂起。
+  2. 定义内部 bounded finish timeout（常量，不新增配置 API）；`finish` 使用 `context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)` 执行 DB 操作/事务。
+  3. 保留 token/epoch 条件更新语义；超时错误上升为任务错误/日志，确保行不会被错误删除或重复写入。
+  4. 更新队列文档说明关闭时 finish 边界。
+- **验收线**：`go test ./queue -count=1`、`go test -race ./queue -count=1`、`go test -tags axon_core ./queue -count=1` 全绿；阻塞 finish 场景在 bound 内退出；现有数据库队列 lease/DLQ/retry/close 测试不回归。
+- **回归测试**：阻塞 Ack/Retry/DeadLetter finish；外部 ctx cancel + Close；lease lost 时 finish 不越权写；现有 consumer close 测试。
+- **状态**:已实现
+
+### T148 发布脚本与队列手册 broker 测试门禁（必须修复 · P2，门禁）
+
+- **来源**：最终复审 F-13（P2）。
+- **行为**：保持发布脚本整体流程（build/vet/test/race/scaffold 冒烟/多实例 integration/真实外部服务 gate）不变；将 broker 集成测试命令改为实际覆盖 `queue/drivers` 的包路径；未配置 broker 环境时必须明确报告 3 条 SKIP，配置了不可达 broker 时必须失败，禁止出现 `no tests to run` 被当成通过；同步手册命令。
+- **文件**：`scripts/verify-release.sh`、`docs/manual/queue.md`（仅修改 broker 测试命令；F-32 文档债务不单独立项）
+- **依赖**：T76、T81、T118
+- **实施步骤**：
+  1. 将脚本命令改为 `go test ./queue/... -run '^TestBrokerIntegration' -count=1 -v`（或 `./queue/drivers`），并检查日志中不得出现 `testing: warning: no tests to run`。
+  2. 对无环境分支断言日志包含 RabbitMQ/NSQ/RocketMQ 三条 SKIP 原因；有环境则要求真实执行并通过。
+  3. 更新 `docs/manual/queue.md` 的测试命令；不改动无关 gate 步骤。
+  4. 用无 broker 环境执行脚本对应步骤，验证输出 3 条 SKIP。
+- **验收线**：`bash -n scripts/verify-release.sh` 通过；在未设置 `AXON_TEST_RABBITMQ_URL`/`AXON_TEST_NSQ_NSQD`/`AXON_TEST_ROCKETMQ_ENDPOINT` 时，脚本 broker 步骤明确报告 3 条 SKIP（不是 `no tests to run`）；`go test ./queue/drivers -run '^TestBrokerIntegration' -count=1 -v` 结果符合 gate；`go test ./queue/... -count=1` 不回归。
+- **回归测试**：脚本 shell 语法检查；无 broker 日志断言；配置不可达 broker 的失败路径（可在 CI 模拟）；手册命令与实际包路径一致。
+- **状态**:已实现
+
+### 阶段 12 总验收
+
+- `go build ./...`
+- `go vet ./...`
+- `go test ./... -count=1`
+- `go test -race ./... -count=1`
+- `go test ./httpclient ./notification ./session ./auth ./lease ./queue ./bootstrap ./bootstrap/internal/assemble ./bootstrap/internal/bootflow -count=1`
+- `go test -race ./httpclient ./notification ./session ./auth ./lease ./queue -count=1`
+- `go test -tags axon_core ./filesystem/... ./sms/... ./mail/... ./queue/... -count=1`
+- `go test ./scaffold -run 'TestGenerated(Project|MinimalProject)Builds' -count=1 -v`
+- 有真实环境时执行 `AXON_TEST_REDIS_ADDR=<redis> go test ./integration -count=1 -v` 与 `scripts/broker-integration.sh`；未配置环境时必须报告 SKIP，禁止将 SKIP 记为通过。
+
+### 阶段 12 问题收敛结论（不设未来任务）
+
+> 按收敛口径：纯 P3/加固项不再建立未来任务编号；每项明确为「已接受边界」或「非问题/不修」，不进入待办。既有暂缓事项继续保留在文末《暂缓 / 不修改清单》；真正需要某能力时，由明确的版本需求重新立项，不预先编号。
+
+| 原编号 | 事项 | 收敛结论 | 说明 |
+|---|---|---|---|
+| F-04 | `httpclient` 超限 retry reader 仍走本地退避 | **非问题（删除）** | 超限 body 不发送网络请求且返回清晰错误，仅额外等待退避时间；不构成正确性/安全缺陷，不单独立项 |
+| F-14 | Redis cache TTL `-1` 与 KEEPTTL | **已接受边界** | Redis `-1` 保留其原生 KEEPTTL 语义；跨后端负 TTL 不作为公开契约 |
+| F-15 | Config Section Store 并发第二个 Close 提前返回 | **非问题（设计边界）** | `Close` 幂等、首个调用者执行 bounded drain；不承诺并发第二调用作为 barrier |
+| F-16 | Session 构造器未强制 `SameSite=None => Secure` | **已接受边界** | 启动 `configcheck` 已强制配置校验；直接 `session.New`/`Options.Session` 由调用方负责，文档约束即可 |
+| F-17 | WebSocket 默认同源检查忽略 scheme | **已接受边界** | 默认检查按 host；需要严格跨 scheme 隔离时显式配置 `allowed_origins` |
+| F-21 | RBAC `InvalidateAll/InvalidateUser` 使用无超时 context | **已接受边界** | 超时跟随 cache 后端（Redis 有客户端超时；database cache 慢 DB 属运维边界） |
+| F-22 | Redis 延迟队列 key 后缀冲突 | **已接受边界** | topic 命名不得使用保留后缀 `:delay` / `:delay:data`，作为命名约定 |
+| F-23 | `database.Manager.Close` 后可 lazy reopen | **非问题（调用约定）** | `Close` 后不得继续调用 DB；T138 残余 handler 竞争已文档化 |
+| F-24 | database queue poller 取消时等待 30s lease | **已接受边界** | at-least-once 不丢消息，最长等待 lease 回收；不设任务 |
+| F-25 | Multipart 恰好 10000 个满 part 被拒绝 | **已接受边界** | 单次 multipart 最多 10000 part，恰好全满边界按超限处理 |
+| F-26 | Logger GORM 全局 hook 并发构造写竞争 | **非问题（使用边界）** | 正常 bootstrap 串行构造 adapter；并发直接构造/多 app 同时初始化非支持用法 |
+| F-27 | Standalone `minimal` 包不关闭 Config Store/忽略 Shutdown timeout | **已接受边界** | 完整生命周期使用 bootstrap；standalone minimal 不承诺 ConfigSections watcher/强制超时收尾 |
+| F-28 | `Application.CryptScope().SetDefault` 不登记 Close | **非问题（调用约定）** | 需要 Application 管理 cipher 生命周期时使用 `app.SetCipher`/`Options.Cipher`；直接操作 Scope 由调用方管理 |
+| F-29 | Minimal profile `routes:list` 不含 health 路由/跳过部分校验 | **非问题（设计边界）** | minimal `routes:list` 只列业务路由；`/healthz`、`/readyz` 由 serve 注册，不设任务 |
+| F-30 | 生成项目 `worker`/`token:issue` 在关闭能力后 nil panic | **已接受边界** | 这两个命令要求对应 queue/JWT 能力启用；关闭能力后不使用对应命令 |
+| F-31 | 细粒度 build tag 下部分测试被排除 | **非问题（测试治理）** | 当前测试 tag 组织不影响正式支持构建矩阵；不设任务 |
+| F-32 | 文档/架构描述漂移 | **已接受边界（文档债务）** | 非运行时阻塞，不单独立项；随下次触碰对应文档/发布说明修正，不宣称旧行为 |
+| F-06 崩溃窗口 | Notification claim TTL=delivered TTL | **已接受边界** | T133 采用 at-most-once 崩溃窗口；T141 在文档注明，不做 TTL 分离 |
+| F-18 | Cookie 签名/加密值未绑定名称 | **非问题（加固建议）** | 当前 API 未承诺名称绑定，属可选防御性加固 |
+| F-19 | `Route.Raw()` 允许非 GET | **非问题（设计边界）** | 显式逃生口且已禁止 Raw+Auth/权限/中间件；由调用方负责 |
+| F-20 | refresh 锁失权 orphan refresh key | **非问题（待验证，未纳入计划）** | 仅理论时序、未复现；若后续出现可重复现象再作为新问题处理 |
+
+> 说明：既有暂缓事项（access token 无服务端撤销窗口、Session fixation 自动轮换、scaffold upgrade、`Migrator.Fresh` 公共 API guard、`trusted_proxies` 默认收紧、memory rate limiter 硬上限、CSRF Bearer 豁免细化、全局 fallback registry 隔离、`.env` 环境可见性、WebSocket Send 背压、Lease.Acquire 超时/Fencer、StaticHandler/raw 外层中间件、多 guard env 覆盖、T138 强制 drain 强保证）继续保留在文末《暂缓 / 不修改清单》的原因说明中，不重复编号，也不自动转为待办；只有提出明确版本需求时再重新立项。

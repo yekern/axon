@@ -53,6 +53,7 @@ func (m *JWTManager) RevokeAll(userID string) error           // 撤销该用户
 
 - access token 短 TTL（`jwt.ttl`，默认 2h；生产建议按业务缩短到 15m–2h）；refresh token 长 TTL（`jwt.refresh_ttl`，如 30 天），存共享 cache（key `axon:refresh:<guard>:<encoded-user>:<encoded-family>:<jti>`，TTL=refresh_ttl）。refresh token 的 JWT claim 携带 `fam` 家族 ID。
 - **刷新与重用检测**：`Sign` 每次登录创建新 refresh token family；`Refresh` 校验签名/家族并原子消费旧 refresh，在同一 family 内签发新 access + 新 refresh（轮换）。旧 refresh 再次出现（已消费/已撤销/缓存不存在）时视为重用，立即按 family 前缀撤销该族全部 refresh 并返回错误，攻击者与合法用户都需要重新登录；不同 family、不同用户、不同 guard 互不影响。
+- **legacy familyless refresh token 兼容**：升级前签发、`fam` 为空的 refresh token 仍可通过旧 key（`axon:refresh:<guard>:<encoded-user>:<jti>`）消费一次并升级为带 family 的 successor；旧 key 真实 miss（已消费/已撤销/重放）时无法定位单族，按安全策略撤销当前 guard/user 的全部 refresh family 并返回 reuse 错误；cache 后端故障不触发撤销，保持 T70 fail-closed。
 - **登出**：`Revoke(refreshToken)` 撤销该 token 所在的单个登录/设备族；`RevokeAll(userID)` 删除该用户在当前 guard 的全部 family。改密/封号场景需对需要下线的 guard 逐一 `RevokeAll`；`InvalidateUser` 按用户前缀失效全部 guard 的权限缓存并返回错误。
 - **access token 撤销窗口**：access token 是无状态 JWT，不维护服务端黑名单；`Revoke`/`RevokeAll`/改密后已签发的 access 仍有效直到 `exp`，因此撤销窗口等于 `jwt.ttl`。生产应将 access TTL 设为可接受的短窗口（建议 15m–2h，默认 2h），需要即时下线时依赖短 TTL 到期。
 

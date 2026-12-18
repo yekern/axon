@@ -142,12 +142,12 @@ func (s *Session) saveContext(ctx context.Context) (err error) {
 	if s.id == "" {
 		return errors.New("session: empty id")
 	}
-	unlock, err := s.manager.lockSessionContext(ctx, s.id)
+	handle, err := s.manager.lockSessionContext(ctx, s.id)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if uerr := unlock(); uerr != nil {
+		if uerr := handle.Unlock(); uerr != nil {
 			if err == nil {
 				err = uerr
 			} else {
@@ -155,8 +155,12 @@ func (s *Session) saveContext(ctx context.Context) (err error) {
 			}
 		}
 	}()
+	workCtx := handle.Context()
+	if lost := handle.LockLost(); lost != nil {
+		return lost
+	}
 
-	latest, ok, lerr := s.manager.loadContext(ctx, s.id)
+	latest, ok, lerr := s.manager.loadContext(workCtx, s.id)
 	if lerr != nil {
 		// Backend read failure: keep pending changes and keep the session
 		// valid so a transient outage cannot discard writes or rotate state.
@@ -165,6 +169,9 @@ func (s *Session) saveContext(ctx context.Context) (err error) {
 	base := latest
 	if !ok {
 		if !s.fresh {
+			if lost := handle.LockLost(); lost != nil {
+				return lost
+			}
 			// Existing session expired or was destroyed/rotated by another
 			// request; never write its ID back (that would undo Destroy or
 			// re-validate a pre-rotation ID). Drop pending changes and let
@@ -178,8 +185,11 @@ func (s *Session) saveContext(ctx context.Context) (err error) {
 		base = make(map[string]any)
 	}
 	merged := applyDelta(base, s.pendingDel, s.pendingSet)
-	if err := s.manager.storeValuesContext(ctx, s.id, merged); err != nil {
+	if err := s.manager.storeValuesContext(workCtx, s.id, merged); err != nil {
 		return err
+	}
+	if lost := handle.LockLost(); lost != nil {
+		return lost
 	}
 	s.values = merged
 	s.pendingSet = nil
@@ -206,13 +216,12 @@ func (s *Session) destroyContext(ctx context.Context) (err error) {
 		return nil
 	}
 	if s.id != "" {
-		var unlock func() error
-		unlock, err = s.manager.lockSessionContext(ctx, s.id)
-		if err != nil {
-			return err
+		handle, lerr := s.manager.lockSessionContext(ctx, s.id)
+		if lerr != nil {
+			return lerr
 		}
 		defer func() {
-			if uerr := unlock(); uerr != nil {
+			if uerr := handle.Unlock(); uerr != nil {
 				if err == nil {
 					err = uerr
 				} else {
@@ -220,8 +229,15 @@ func (s *Session) destroyContext(ctx context.Context) (err error) {
 				}
 			}
 		}()
-		if err = s.manager.deleteContext(ctx, s.id); err != nil {
+		workCtx := handle.Context()
+		if lost := handle.LockLost(); lost != nil {
+			return lost
+		}
+		if err = s.manager.deleteContext(workCtx, s.id); err != nil {
 			return err
+		}
+		if lost := handle.LockLost(); lost != nil {
+			return lost
 		}
 	}
 	s.destroyed = true
@@ -264,14 +280,15 @@ func (s *Session) regenerateContext(ctx context.Context) (err error) {
 		return fmt.Errorf("session: generate id: %w", err)
 	}
 	oldID := s.id
+	workCtx := ctx
+	var handle *sessionLockHandle
 	if oldID != "" {
-		var unlock func() error
-		unlock, err = s.manager.lockSessionContext(ctx, oldID)
+		handle, err = s.manager.lockSessionContext(ctx, oldID)
 		if err != nil {
 			return err
 		}
 		defer func() {
-			if uerr := unlock(); uerr != nil {
+			if uerr := handle.Unlock(); uerr != nil {
 				if err == nil {
 					err = uerr
 				} else {
@@ -279,8 +296,12 @@ func (s *Session) regenerateContext(ctx context.Context) (err error) {
 				}
 			}
 		}()
+		workCtx = handle.Context()
+		if lost := handle.LockLost(); lost != nil {
+			return lost
+		}
 	}
-	latest, ok, lerr := s.manager.loadContext(ctx, oldID)
+	latest, ok, lerr := s.manager.loadContext(workCtx, oldID)
 	if lerr != nil {
 		// Backend read failure: do not mark the session invalid or drop its
 		// pending delta; the caller can retry once storage recovers.
@@ -289,6 +310,11 @@ func (s *Session) regenerateContext(ctx context.Context) (err error) {
 	base := latest
 	if !ok {
 		if !s.fresh {
+			if handle != nil {
+				if lost := handle.LockLost(); lost != nil {
+					return lost
+				}
+			}
 			// The stored session vanished (expired, destroyed, or rotated by a
 			// concurrent request); never mint a new ID from the stale snapshot
 			// and never emit a deletion cookie that could clobber the newer one.
@@ -304,15 +330,27 @@ func (s *Session) regenerateContext(ctx context.Context) (err error) {
 		base = cloneValues(s.values)
 	}
 	merged := applyDelta(base, s.pendingDel, s.pendingSet)
-	if err := s.manager.storeValuesContext(ctx, newID, merged); err != nil {
+	if err := s.manager.storeValuesContext(workCtx, newID, merged); err != nil {
 		return err
 	}
+	if handle != nil {
+		if lost := handle.LockLost(); lost != nil {
+			cleanupCtx := context.WithoutCancel(ctx)
+			_ = s.manager.deleteContext(cleanupCtx, newID)
+			return lost
+		}
+	}
 	if oldID != "" {
-		if err := s.manager.deleteContext(ctx, oldID); err != nil {
+		if err := s.manager.deleteContext(workCtx, oldID); err != nil {
 			// Roll back the new entry so the old session stays usable.
 			cleanupCtx := context.WithoutCancel(ctx)
 			_ = s.manager.deleteContext(cleanupCtx, newID)
 			return err
+		}
+		if handle != nil {
+			if lost := handle.LockLost(); lost != nil {
+				return lost
+			}
 		}
 	}
 	s.id = newID

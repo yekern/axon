@@ -357,9 +357,11 @@ func (n *Notifier) SendAsync(ctx context.Context, ntf Notification) error {
 // With an AtomicLockStore dedup cache, each (notification, channel) is claimed
 // atomically before sendOne so concurrent Handle calls send at most once. A
 // failed send releases the claim (best effort) so the channel can be retried;
-// if the release itself fails, the claim remains until dedupTTL expires and
-// retries skip that channel during that window. Cache outages degrade to
-// best-effort at-least-once delivery with a warning, never dropping the send.
+// a panicking sender/Notification releases the claim before the panic
+// propagates. If the release itself fails, the claim remains until dedupTTL
+// expires and retries skip that channel during that window. Cache outages
+// degrade to best-effort at-least-once delivery with a warning, never dropping
+// the send.
 func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 	if n == nil {
 		return errors.New("notification: nil notifier")
@@ -437,20 +439,14 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 				}
 			}
 		}
-		if err := n.sendOne(ctx, raw, &env); err != nil {
-			errs = append(errs, err)
-			if claimed {
-				relCtx, relCancel := dedupCleanupContext(ctx)
-				released, rerr := atomicStore.CompareAndDelete(relCtx, key, claimToken)
-				relCancel()
-				if rerr != nil {
-					logger.WithContext(ctx).Warn("notification: dedup claim release failed; channel skipped until TTL expiry",
-						zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(rerr))
-				} else if !released {
-					logger.WithContext(ctx).Warn("notification: dedup claim release skipped (claim expired or replaced)",
-						zap.String("channel", ch), zap.String("notification_id", env.ID))
-				}
-			}
+		var sendErr error
+		if claimed {
+			sendErr = n.sendOneClaimed(ctx, atomicStore, key, claimToken, raw, ch, env.ID, &env)
+		} else {
+			sendErr = n.sendOne(ctx, raw, &env)
+		}
+		if sendErr != nil {
+			errs = append(errs, sendErr)
 			continue
 		}
 		notified[ch] = true
@@ -492,6 +488,45 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 }
 
 const notifiedHeader = "axon:notified"
+
+// sendOneClaimed sends one channel while holding its atomic dedup claim.
+// Normal errors and panics release the claim with an owner-checked delete under
+// a detached bounded context; panics are propagated unchanged so the queue
+// worker recovery/retry path still sees them.
+func (n *Notifier) sendOneClaimed(
+	ctx context.Context,
+	store cache.AtomicLockStore,
+	key, token, raw, channel, notificationID string,
+	env *queuedNotification,
+) error {
+	defer func() {
+		if rec := recover(); rec != nil {
+			releaseDedupClaim(ctx, store, key, token, channel, notificationID)
+			panic(rec)
+		}
+	}()
+	if err := n.sendOne(ctx, raw, env); err != nil {
+		releaseDedupClaim(ctx, store, key, token, channel, notificationID)
+		return err
+	}
+	return nil
+}
+
+func releaseDedupClaim(ctx context.Context, store cache.AtomicLockStore, key, token, channel, notificationID string) {
+	if store == nil || token == "" {
+		return
+	}
+	relCtx, relCancel := dedupCleanupContext(ctx)
+	released, err := store.CompareAndDelete(relCtx, key, token)
+	relCancel()
+	if err != nil {
+		logger.WithContext(ctx).Warn("notification: dedup claim release failed; channel skipped until TTL expiry",
+			zap.String("channel", channel), zap.String("notification_id", notificationID), zap.Error(err))
+	} else if !released {
+		logger.WithContext(ctx).Warn("notification: dedup claim release skipped (claim expired or replaced)",
+			zap.String("channel", channel), zap.String("notification_id", notificationID))
+	}
+}
 
 // dedupCleanupContext detaches cleanup/marker writes from caller cancellation
 // while still bounding the backend operation.

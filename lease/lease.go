@@ -274,13 +274,14 @@ func (l *Lease) Release(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	ok, err := l.store.CompareAndDelete(ctx, l.key, l.owner)
-	if err == nil {
-		if !ok {
-			l.lost = true
-		}
-		l.held = false
-		l.owner = ""
+	if err != nil || !ok {
+		// A backend error leaves the remote key state unknown, but the local
+		// acquisition must still end. Keeping held=true here would make every
+		// later Acquire on this reusable Lease/Store return ErrNotAcquired.
+		l.lost = true
 	}
+	l.held = false
+	l.owner = ""
 	return ok, err
 }
 

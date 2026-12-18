@@ -71,9 +71,9 @@ err := app.Queue().Consume(ctx, "orders", "orders-group", handler,
 
 - `Consume` 阻塞直到 `ctx` 取消;应在信号优雅退出上下文(生成项目 `worker` 命令已处理)。`Queue.Close()` 也会取消自身活跃 consumer 并在默认 1s 内等待 cooperative handler 退出；超时返回错误而不会无限阻塞；Close 后新 `Consume` 会被拒绝。
 - 每次投递尝试次数:各驱动统一由 `queue.Process` 按 `retry_max` 控制并在耗尽后写 `<topic>.dlq`(`retry_max <= 0` 表示首次失败即死信,不会无限重试);redis 消息自带框架 `Attempts` 计数并用 XAUTOCLAIM 回收失联 pending(本进程处理中的整批 entry 在调用任何 handler 前统一标记 inflight,heartbeat 持续 XCLAIM 续期,reclaim 原子跳过本进程在途 ID,慢 handler 不会被同进程/其它实例重复执行),rabbitmq 用队列级 TTL 延迟桶 + DLX(不同延迟不互相阻塞),NSQ/RocketMQ 使用 broker 重投计数。
-- 并发:`WithConcurrency(n)` 对 redis/database/memory/rabbitmq/nsq/rocketmq 均生效(NSQ 设置 MaxInFlight,RabbitMQ 设置 Qos 并起 n 个 worker,RocketMQ 设置消费 goroutine 数);database 驱动的 lease 续租每 `lease/3` 使用独立有界 context,连续失败达到阈值或 `RowsAffected==0` 时取消该 job 的 handler context 并跳过 finish,不会覆盖新 owner 的锁。
+- 并发:`WithConcurrency(n)` 对 redis/database/memory/rabbitmq/nsq/rocketmq 均生效(NSQ 设置 MaxInFlight,RabbitMQ 设置 Qos 并起 n 个 worker,RocketMQ 设置消费 goroutine 数);database 驱动的 lease 续租每 `lease/3` 使用独立有界 context,连续失败达到阈值或 `RowsAffected==0` 时取消该 job 的 handler context 并跳过 finish,不会覆盖新 owner 的锁。database finish(Ack/Retry/死信) 使用有界 context(默认 2s;调用方 ctx 已取消/关闭时使用 detached 超时并保留上下文值),阻塞超时会返回错误并记录,不会无限拖住 worker/Close;超时的行保持不变,由 lease 过期后重新投递。
 - Redis 延迟消息由 ZSET(唯一 token)+payload HASH 存储,发布与到期迁移用 Lua 脚本原子完成,不会因相同载荷合并或迁移中断丢失。
-- RabbitMQ 发布启用 publisher confirm + mandatory 并检测 return/nack/timeout;连接断开后发布/消费自动重连并重建拓扑;延迟队列按固定 TTL 桶向上取整(每 topic 数量有界,不会早于请求延迟)。
+- RabbitMQ 发布启用 publisher confirm + mandatory 并检测 return/nack/timeout;连接断开后发布/消费自动重连并重建拓扑;延迟队列按固定 TTL 桶向上取整(每 topic 数量有界,不会早于请求延迟)。`Close` 不会等待未完成的网络拨号:先拒绝新消费并取消活跃 consumer(有界等待),再关闭已有连接;并发/延迟返回的拨号连接发现队列已关闭后会直接关闭,不会重新安装。
 - 毒消息(非法 JSON/缺字段)会被隔离到 `<topic>.dlq`,不阻塞后续消息。
 - 可选外部驱动(T118):RocketMQ/RabbitMQ/NSQ 实现位于 `queue/drivers` 子包,共享契约在 `queue/contract`;保留细粒度 build tags、生产 `CheckProduction`、RocketMQ `probe_mode` 与 NSQ 多 nsqd Probe;`queue.RocketMQDriver()` 等构造器及 `bootstrap.Options.QueueDrivers` 显式注入兼容,未配置实例时由 public `New` 保持 memory mock。
 
@@ -113,7 +113,7 @@ go run . worker
 ```
 
 - 生成项目:`internal/jobs/{registry,demo}.go`、`app/console/worker.go`、`examples/queue_event.go`。
-- 框架测试:`go test ./queue` 覆盖 redis/database/sync/memory mock 的重试、死信、延迟、并发与毒消息,以及流程策略/边界;真实 broker/云 SDK 路径由 `TestBrokerIntegration*` 环境变量门控测试覆盖(无 broker 时自动 skip 并打印原因),生产前按所选 broker 执行 `scripts/broker-integration.sh` 或 `go test ./queue -run '^TestBrokerIntegration' -v`。
+- 框架测试:`go test ./queue` 覆盖 redis/database/sync/memory mock 的重试、死信、延迟、并发与毒消息,以及流程策略/边界;真实 broker/云 SDK 路径由 `TestBrokerIntegration*` 环境变量门控测试覆盖(无 broker 时自动 skip 并打印原因),生产前按所选 broker 执行 `scripts/broker-integration.sh` 或 `go test ./queue/drivers -run '^TestBrokerIntegration' -count=1 -v`(出现 `no tests to run` 视为门禁失败)。
 - **真实 broker 集成测试(T81,默认 skip)**:
 ```bash
 # 一键启动本地 compose(RabbitMQ + 2×nsqd + RocketMQ namesrv/broker)并运行:
@@ -123,7 +123,7 @@ scripts/broker-integration.sh --no-compose
 AXON_TEST_RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672/ \
 AXON_TEST_NSQ_NSQD=127.0.0.1:4150,127.0.0.1:4152 \
 AXON_TEST_ROCKETMQ_ENDPOINT=127.0.0.1:9876 \
-go test ./queue -run '^TestBrokerIntegration' -count=1 -v
+go test ./queue/drivers -run '^TestBrokerIntegration' -count=1 -v
 ```
 - 覆盖范围:RabbitMQ 健康/优雅关闭、连接断开后重连、顺序投递与幂等、重试后 ack、DLQ;NSQ 健康/重连/优雅关闭、顺序与幂等、重试/DLQ、多 nsqd producer 故障转移(含不可达 nsqd 回退;要求至少 2 个 nsqd 地址执行多节点子用例);RocketMQ `probe_mode` 默认仍明确返回 `ErrProbeUnverified`、客户端关闭/重建、批量投递/幂等、重试后 ack、立即耗尽重试时 DLQ 与优雅关闭。未配置对应 `AXON_TEST_*` 时仅走 skip 路径,不会把 mock 或跳过结果写成真实 broker 往返。
 - **T90 本地真实 broker 验证记录(2026-12-17)**:`scripts/broker-integration.sh` 在 Docker Compose RabbitMQ 3.13-management + 2×nsqd 1.3.0 + RocketMQ 5.3.2 上执行,修复并验证:

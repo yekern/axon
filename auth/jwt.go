@@ -289,7 +289,14 @@ func (m *JWTManager) Refresh(refreshToken string) (access, newRefresh string, er
 				return cerr
 			}
 			if !ok {
-				return errors.New("auth: refresh token revoked or expired")
+				// A legacy familyless token has no family id to target. On a
+				// true cache miss (already consumed/revoked/replayed), revoke
+				// every refresh family for this guard/user so a rotated
+				// successor cannot stay active.
+				if derr := m.deletePrefixBounded(ctx, refreshKeyPrefix+m.guard+":"+encodeComponent(c.Subject)+":"); derr != nil {
+					return fmt.Errorf("auth: refresh token reuse detected (family revoke failed: %w)", derr)
+				}
+				return errors.New("auth: refresh token reuse or revocation detected")
 			}
 			var serr error
 			access, newRefresh, serr = m.issuePairLocked(ctx, c.identity(m.guard), "")

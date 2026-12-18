@@ -3,6 +3,7 @@ package lock_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -229,6 +230,65 @@ func TestAcquireReuseAfterExpiryRotatesOwnership(t *testing.T) {
 	}
 	if ok, err := l.Release(ctx); err != nil || !ok {
 		t.Fatalf("Release = %v, %v", ok, err)
+	}
+}
+
+func TestReleaseErrorClearsLocalStateAndAllowsReacquire(t *testing.T) {
+	ctx := context.Background()
+	base := newMemoryCache(t)
+	sentinel := errors.New("delete backend down")
+	var fail atomic.Bool
+	fail.Store(true)
+	store := &hookedLockCache{
+		CacheInterface: base,
+		del: func(ctx context.Context, key, value string) (bool, error) {
+			if fail.Load() {
+				return false, sentinel
+			}
+			return base.(cache.AtomicLockStore).CompareAndDelete(ctx, key, value)
+		},
+	}
+	l := lock.New(store, "release-error", time.Second)
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("Acquire = %v, %v", ok, err)
+	}
+	oldFence := l.FencingToken()
+	if ok, err := l.Release(ctx); ok || !errors.Is(err, sentinel) {
+		t.Fatalf("Release after backend error = %v, %v; want false + sentinel", ok, err)
+	}
+	if !l.Lost() {
+		t.Fatal("Release error did not mark lock lost")
+	}
+	if err := l.CheckFencing(oldFence); !errors.Is(err, lock.ErrLost) {
+		t.Fatalf("old fencing token after Release error = %v, want ErrLost", err)
+	}
+
+	// Remote key may still exist; the Lock must retry the backend rather than
+	// stay locally held.
+	if ok, err := l.Acquire(ctx); err != nil || ok {
+		t.Fatalf("Acquire while remote key held = %v, %v; want false,nil", ok, err)
+	}
+
+	// Simulate TTL expiry/removal of the remote key, then retry from the same
+	// Lock instance after the backend recovers.
+	if err := base.Delete(ctx, cache.KeyPrefixLock+"release-error"); err != nil {
+		t.Fatalf("delete remote key: %v", err)
+	}
+	fail.Store(false)
+	if ok, err := l.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("Acquire after remote key cleared = %v, %v", ok, err)
+	}
+	if l.Lost() || l.FencingToken() <= oldFence {
+		t.Fatalf("re-acquired lock lost=%v fence=%d (old %d)", l.Lost(), l.FencingToken(), oldFence)
+	}
+	if err := l.CheckFencing(oldFence); !errors.Is(err, lock.ErrLost) {
+		t.Fatalf("old fencing token accepted after re-acquire: %v", err)
+	}
+	if err := l.CheckFencing(l.FencingToken()); err != nil {
+		t.Fatalf("new fencing token rejected: %v", err)
+	}
+	if ok, err := l.Release(ctx); err != nil || !ok {
+		t.Fatalf("cleanup Release = %v, %v", ok, err)
 	}
 }
 

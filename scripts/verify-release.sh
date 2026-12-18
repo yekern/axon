@@ -143,13 +143,32 @@ fi
 
 log "real broker integration entry (RabbitMQ/NSQ/RocketMQ; unavailable brokers skip with explicit reasons)"
 set +e
-go test ./queue -run '^TestBrokerIntegration' -count=1 -v >"$TMP_DIR/brokers.log" 2>&1
+go test ./queue/drivers -run '^TestBrokerIntegration' -count=1 -v >"$TMP_DIR/brokers.log" 2>&1
 BROKER_STATUS=$?
 set -e
 cat "$TMP_DIR/brokers.log"
+if grep -q -- 'testing: warning: no tests to run' "$TMP_DIR/brokers.log"; then
+  fail "real broker integration tests were not executed (no tests to run)"
+fi
 if [[ "$BROKER_STATUS" -ne 0 ]]; then
   fail "real broker integration tests failed"
 fi
+for spec in "RabbitMQ:AXON_TEST_RABBITMQ_URL" "NSQ:AXON_TEST_NSQ_NSQD" "RocketMQ:AXON_TEST_ROCKETMQ_ENDPOINT"; do
+  broker="${spec%%:*}"
+  env_name="${spec#*:}"
+  test_name="TestBrokerIntegration${broker}"
+  env_value=$(printenv "$env_name" || true)
+  env_value=${env_value//[[:space:]]/}
+  if [[ -n "$env_value" ]]; then
+    if ! grep -qE -- "^--- PASS: ${test_name} \\(" "$TMP_DIR/brokers.log"; then
+      fail "configured broker test ${test_name} did not pass (${env_name} is set)"
+    fi
+  else
+    if ! grep -qE -- "^--- SKIP: ${test_name} \\(" "$TMP_DIR/brokers.log"; then
+      fail "unconfigured broker test ${test_name} did not report SKIP (${env_name} is unset)"
+    fi
+  fi
+done
 log "broker integration skip list:"
 if grep -q -- '--- SKIP:' "$TMP_DIR/brokers.log"; then
   grep -B1 -- '--- SKIP:' "$TMP_DIR/brokers.log" || true

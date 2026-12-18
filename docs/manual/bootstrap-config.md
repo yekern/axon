@@ -52,7 +52,7 @@ if err := bootstrap.Run(opts); err != nil { ... }
 
 `bootstrap.Run(Options)` 构建 cobra 根命令并执行;`--config` 可在启动时覆盖默认配置路径(默认 `./config.toml`)。可用命令:`serve`、`migrate`/`migrate:rollback`/`migrate:status`/`migrate:fresh`、`routes:list`、`docs:generate`、`key:generate`、`seed`;生成项目另有 `hello`、`worker`、`token:issue`。
 
-- `migrate` 系列、`seed`、`routes:list` 使用最小 boot profile:加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件注册/Cron 注册但不启动、不连接 Redis/WebSocket/notification/queue),Redis 不可达时仍可执行。
+- `migrate` 系列、`seed`、`routes:list` 使用最小 boot profile:加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件注册/Cron 注册但不启动、不连接 Redis/WebSocket/notification/queue),Redis 不可达时仍可执行。若提供 `app.key`(含 previous key)或 `bootstrap.Options.Cipher`,最小 profile 也会装配 cipher,使 `crypt.Encrypted` 字段和 `seed` 正常加解密;两者都缺失时维护命令仍可运行,但 `app.Cipher()` 为 nil、加密字段写入会报 `no cipher configured`。
 - `serve`、`docs:generate`、业务命令使用完整 `Bootstrap`,要求 Redis 等完整依赖可用。
 
 ### Options 常用字段
@@ -67,7 +67,7 @@ if err := bootstrap.Run(opts); err != nil { ... }
 | `Cache cache.CacheInterface` / `CacheDrivers` | 构造期覆盖/扩展缓存后端 |
 | `Database *database.Manager` | 构造期注入数据库 Manager;bootstrap 会绑定 Application scope 并执行 Validate |
 | `Redis *goredis.Client` | 构造期注入 Redis 客户端(仍执行 Ping 校验) |
-| `Cipher *crypt.Cipher` | 构造期注入 cipher(可省略 app.key) |
+| `Cipher *crypt.Cipher` | 构造期注入 cipher(可省略 app.key);优先于 `app.key`,且对 full/minimal profile 均生效 |
 | `Logger *zap.Logger` | 构造期注入 Application logger(全局 logger 兼容桥仍初始化) |
 | `JWT *auth.GuardRegistry` | 构造期注入 JWT guard registry |
 | `FilesystemDrivers`/`QueueDrivers`/`MailDrivers`/`SmsDrivers` | 注入自定义驱动 |

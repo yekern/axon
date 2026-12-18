@@ -63,7 +63,7 @@ if errors.As(err, &apiErr) {
 
 `R(ctx)` 返回 `*resty.Request`,可自由设置 header/query/body/重试条件;调用方 ctx 原样绑定(未改身份),`timeout` 配置按单次尝试生效(整体超时由调用方 ctx 控制):
 
-- **请求体重放上限**:`retry>0` 时 `io.Reader` body 在首次尝试前被缓冲以支持重放,内部上限 1 MiB;超过上限直接返回清晰错误且不发送请求(不会无界 `io.ReadAll`,也不会重新读取或发送部分 body)。`retry=0` 时自定义 reader body 通过 transport 直接流式上传,不整包缓冲;上传大文件请使用 `retry=0` 的客户端。multipart 的 `io.ReadSeeker` 文件/字段 reader 在重试间由 resty 重置;不可重放的流式 body 在 307/308 重定向时按 net/http 语义无法自动重放。
+- **请求体重放上限**:`retry>0` 时 `io.Reader` body 在首次尝试前被缓冲以支持重放,内部上限 1 MiB;超过上限直接返回清晰错误且不发送请求(不会无界 `io.ReadAll`,也不会重新读取或发送部分 body)。缓冲期间响应请求 ctx/deadline,并在成功/超限/读取错误/取消路径关闭原始 `io.ReadCloser`(恰好一次);阻塞 reader 需实现 `io.Closer` 才能被取消,否则应使用 `retry=0` 流式上传或提供可取消 reader。`retry=0` 时自定义 reader body 通过 transport 直接流式上传,不整包缓冲;上传大文件请使用 `retry=0` 的客户端。multipart 的 reader 文件/字段在首次尝试生成完整 multipart body 后由请求作用域快照在重试间重放;发送前错误(非法 URL/非法 body/multipart reader 错误等)配合 retry condition 会返回明确错误,不会触发 resty 空响应 panic。`retry=0` 的流式 body 经请求 context 传递,兼容 tracing/clone transport 下的 301/302/303 重定向;307/308 仍按 net/http 语义无法自动重放(返回原响应)。
 
 ```go
 resp, err := client.R(ctx).
@@ -71,8 +71,8 @@ resp, err := client.R(ctx).
     SetQueryParam("page", "1").
     SetBody(map[string]any{"name": "alice"}).
     AddRetryCondition(func(r *resty.Response, err error) bool {
-        // 仅 POST/PATCH 需要显式开启重试
-        return err != nil || r.StatusCode() >= 500
+        // 仅 POST/PATCH 需要显式开启重试;发送前错误时 r 可能为 nil
+        return err != nil || (r != nil && r.StatusCode() >= 500)
     }).
     Post("https://api.example.com/users")
 ```
@@ -80,7 +80,7 @@ resp, err := client.R(ctx).
 ## 4. 示例与验证
 
 - 生成项目:`examples/storage_http.go` 的 `HTTPGetDemo(app, ctx, url, &out)`。
-- 测试:`go test ./httpclient` 覆盖超时/重试/幂等条件、reader body 有界缓冲与超限拒绝、无 retry 大 body 流式上传、整体超时、context/request-id 透传、错误脱敏、TLS skip_verify。
+- 测试:`go test ./httpclient` 覆盖超时/重试/幂等条件、发送前错误 + retry condition 不 panic、请求状态不可被 header 伪造、retry>0 reader/multipart 重放与超限拒绝、reader Close/context 取消、无 retry 大 body 流式上传与 clone transport 重定向、整体超时、context/request-id 透传、错误脱敏、TLS skip_verify。
 
 ## 5. 注意
 

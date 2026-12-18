@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -484,6 +485,183 @@ func TestRabbitMQCloseCancelsConsumer(t *testing.T) {
 		return nil
 	}); err == nil {
 		t.Fatal("Consume after Close succeeded, want error")
+	}
+}
+
+func TestRabbitMQCloseDoesNotBlockOnBlockedDial(t *testing.T) {
+	n := newFakeRabbitNetwork()
+	var calls atomic.Int32
+	dialStarted := make(chan struct{})
+	releaseDial := make(chan struct{})
+	var startOnce sync.Once
+	dial := func(url string) (rabbitConn, error) {
+		if calls.Add(1) == 1 {
+			return n.dial(url)
+		}
+		startOnce.Do(func() { close(dialStarted) })
+		<-releaseDial
+		return n.dial(url)
+	}
+	q, err := newRabbitMQWithDial(fakeRabbitConfig(), dial)
+	if err != nil {
+		t.Fatalf("newRabbitMQWithDial: %v", err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseDial) }) }
+	defer release()
+
+	if err := n.conn(0).Close(); err != nil {
+		t.Fatal(err)
+	}
+	pubDone := make(chan error, 1)
+	go func() {
+		pubDone <- q.Publish(context.Background(), "orders", &Message{ID: "blocked", Body: []byte("x")})
+	}()
+	select {
+	case <-dialStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconnect dial did not start")
+	}
+
+	start := time.Now()
+	closeErr := q.Close()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Close blocked for %v while dial was in flight, want bounded", elapsed)
+	}
+	if closeErr != nil {
+		t.Fatalf("Close = %v, want nil with no active consumers", closeErr)
+	}
+
+	release()
+	select {
+	case err := <-pubDone:
+		if err == nil {
+			t.Fatal("Publish succeeded after Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Publish did not exit after delayed dial completed")
+	}
+	waitForRabbit(t, "delayed dial connection closed", func() bool {
+		c := n.conn(1)
+		return c != nil && c.IsClosed()
+	})
+	if err := q.Probe(context.Background()); err == nil {
+		t.Fatal("Probe succeeded on closed queue")
+	}
+}
+
+func TestRabbitMQCloseCancelsConsumerWaitingOnDial(t *testing.T) {
+	n := newFakeRabbitNetwork()
+	var calls atomic.Int32
+	dialStarted := make(chan struct{})
+	releaseDial := make(chan struct{})
+	var startOnce sync.Once
+	dial := func(url string) (rabbitConn, error) {
+		if calls.Add(1) == 1 {
+			return n.dial(url)
+		}
+		startOnce.Do(func() { close(dialStarted) })
+		<-releaseDial
+		return n.dial(url)
+	}
+	q, err := newRabbitMQWithDial(fakeRabbitConfig(), dial)
+	if err != nil {
+		t.Fatalf("newRabbitMQWithDial: %v", err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseDial) }) }
+	defer release()
+	q.reconnectDelay = 10 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		done <- q.Consume(context.Background(), "orders", "workers", func(context.Context, *Message) error {
+			return nil
+		}, WithConcurrency(1))
+	}()
+	waitForRabbit(t, "initial consumer channel", func() bool { return len(n.consumeChannels()) == 1 })
+	if err := n.conn(0).Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-dialStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("consumer reconnect dial did not start")
+	}
+
+	start := time.Now()
+	closeErr := q.Close()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Close blocked for %v while consumer waited on dial, want bounded", elapsed)
+	}
+	if closeErr != nil {
+		t.Fatalf("Close = %v, want nil after consumer cancellation", closeErr)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Consume err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consume did not exit after Close")
+	}
+
+	release()
+	waitForRabbit(t, "delayed dial connection closed", func() bool {
+		c := n.conn(1)
+		return c != nil && c.IsClosed()
+	})
+}
+
+func TestRabbitMQConcurrentPublishReusesSingleReconnectDial(t *testing.T) {
+	n := newFakeRabbitNetwork()
+	var calls atomic.Int32
+	dialStarted := make(chan struct{})
+	releaseDial := make(chan struct{})
+	var startOnce sync.Once
+	dial := func(url string) (rabbitConn, error) {
+		if calls.Add(1) == 1 {
+			return n.dial(url)
+		}
+		startOnce.Do(func() { close(dialStarted) })
+		<-releaseDial
+		return n.dial(url)
+	}
+	q, err := newRabbitMQWithDial(fakeRabbitConfig(), dial)
+	if err != nil {
+		t.Fatalf("newRabbitMQWithDial: %v", err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseDial) }) }
+	defer release()
+	defer q.Close()
+
+	if err := n.conn(0).Close(); err != nil {
+		t.Fatal(err)
+	}
+	const publishers = 5
+	errs := make(chan error, publishers)
+	for i := range publishers {
+		go func(i int) {
+			errs <- q.Publish(context.Background(), "orders", &Message{
+				ID:   fmt.Sprintf("publish-%d", i),
+				Body: []byte("x"),
+			})
+		}(i)
+	}
+	select {
+	case <-dialStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("single reconnect dial did not start")
+	}
+	release()
+	for range publishers {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent Publish: %v", err)
+		}
+	}
+	if got := n.dials(); got != 2 {
+		t.Fatalf("dials = %d, want 2 (initial + one reconnect)", got)
 	}
 }
 

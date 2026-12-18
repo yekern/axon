@@ -55,8 +55,20 @@ services:
       - rocketmq-namesrv
     environment:
       JAVA_OPT_EXT: "-Xms512m -Xmx512m -Xmn256m"
-    command: >-
-      sh -c "printf 'brokerClusterName=DefaultCluster\nbrokerName=broker-a\nbrokerId=0\nnamesrvAddr=rocketmq-namesrv:9876\nbrokerIP1=127.0.0.1\nautoCreateTopicEnable=true\nautoCreateSubscriptionGroup=true\n' > /tmp/broker.conf && sh mqbroker -n rocketmq-namesrv:9876 -c /tmp/broker.conf"
+    command:
+      - sh
+      - -c
+      - |
+        cat >/tmp/broker.conf <<'EOF'
+        brokerClusterName=DefaultCluster
+        brokerName=broker-a
+        brokerId=0
+        namesrvAddr=rocketmq-namesrv:9876
+        brokerIP1=127.0.0.1
+        autoCreateTopicEnable=true
+        autoCreateSubscriptionGroup=true
+        EOF
+        sh mqbroker -n rocketmq-namesrv:9876 -c /tmp/broker.conf
     ports:
       - "10909:10909"
       - "10911:10911"

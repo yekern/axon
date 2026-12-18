@@ -23,7 +23,7 @@
 生成项目的 `main.go` 调用 `bootstrap.Run(bootstrap.Options{Providers: app.Providers, Commands: app.Commands, Configure: app.Configure, ConfigSections: appconfig.Sections()})`(业务段定义在 `config/*.go`,TOML 可写 `config.toml [section]` 或同目录 `<section>.toml`):
 
 - 框架内置命令(在项目根目录用 `go run . <cmd>`):`serve`、`migrate` / `migrate:rollback` / `migrate:status` / `migrate:fresh`、`routes:list`、`docs:generate [--out file] [--format json]`、`key:generate`、`seed [--only a,b] [--force]`;
-- **最小 boot profile**:`migrate` 系列、`seed`、`routes:list` 只加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件/cron 不启动、不连接 Redis/WebSocket/notification/queue);Redis 不可达时这些维护命令仍可工作。`serve`、`docs:generate`、`token:issue`、`worker`、业务命令仍使用完整 `Bootstrap`,要求 Redis 等完整依赖可用。最小 profile 下自定义 Provider 只能依赖 DB/Config/Logger/Router/内存 Cache/事件注册/Cron 注册,不应访问 Queue/Notifier/WebSocket 等完整运行时能力。
+- **最小 boot profile**:`migrate` 系列、`seed`、`routes:list` 只加载配置/日志/数据库/router 与轻量内存 provider 脚手架(事件/cron 不启动、不连接 Redis/WebSocket/notification/queue);Redis 不可达时这些维护命令仍可工作。提供 `app.key`(含 previous keys)或 `Options.Cipher` 时最小 profile 同时装配 cipher,`crypt.Encrypted` 模型可在 `seed` 中正常读写;两者都缺失时维护命令仍可运行,但 `app.Cipher()` 为 nil,加密字段不可用。`serve`、`docs:generate`、`token:issue`、`worker`、业务命令仍使用完整 `Bootstrap`,要求 Redis 等完整依赖可用。最小 profile 下自定义 Provider 只能依赖 DB/Config/Logger/Router/内存 Cache/事件注册/Cron 注册,不应访问 Queue/Notifier/WebSocket 等完整运行时能力。
 - 业务 starter 命令:`hello`(演示惰性 boot)、`token:issue`(演示 JWT 签发,production 需 `--force`)、`worker`(异步消费者,见 [worker.md](worker.md))。
 
 自定义业务命令实现 `axon.CommandProvider`:

@@ -808,6 +808,13 @@ func TestSessionLockLostDuringRenewFailsSave(t *testing.T) {
 	if got := rec.Header().Get("Set-Cookie"); got != "" {
 		t.Fatalf("lost-lock Save emitted cookie: %q", got)
 	}
+	destroyed, invalid, dirty, _, _ := s.state()
+	if destroyed || invalid || !dirty {
+		t.Fatalf("lost-lock Save cleared session state: destroyed=%v invalid=%v dirty=%v", destroyed, invalid, dirty)
+	}
+	if v, ok := s.Get("k"); !ok || v != "v" {
+		t.Fatalf("lost-lock Save dropped pending value: %v, %v", v, ok)
+	}
 }
 
 func TestSessionLockRenewErrorReachingTTLFailsSave(t *testing.T) {
@@ -1230,5 +1237,152 @@ func TestSessionUnlockErrorFailsSave(t *testing.T) {
 	}
 	if got := rec.Header().Get("Set-Cookie"); got != "" {
 		t.Fatalf("Save with unlock error emitted cookie: %q", got)
+	}
+}
+func TestSessionLockLostContextAwareStoreDoesNotCommit(t *testing.T) {
+	base := memoryCache(t)
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		setHook: func(ctx context.Context, _ string, _ any, _ time.Duration) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		lockRenew: func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, nil
+		},
+	}
+	mgr := New(store, testConfig(60))
+	mgr.lockTTL = 90 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	err := mgr.Save(gc, s)
+	if err == nil || !strings.Contains(err.Error(), "lock lost") {
+		t.Fatalf("Save error = %v, want lock lost", err)
+	}
+	if base.Has(context.Background(), sessionKeyPrefix+s.ID()) {
+		t.Fatal("context-aware store committed after lock loss")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("lost-lock Save emitted cookie: %q", got)
+	}
+	destroyed, invalid, dirty, _, _ := s.state()
+	if destroyed || invalid || !dirty {
+		t.Fatalf("lost-lock Save mutated state: destroyed=%v invalid=%v dirty=%v", destroyed, invalid, dirty)
+	}
+	if v, ok := s.Get("k"); !ok || v != "v" {
+		t.Fatalf("lost-lock Save dropped pending value: %v, %v", v, ok)
+	}
+}
+
+func TestSessionLockLostDuringDestroyLeavesStateAndCookie(t *testing.T) {
+	base := memoryCache(t)
+	cfg := testConfig(60)
+	seedMgr := New(&hookedSessionCache{CacheInterface: base}, cfg)
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := seedMgr.From(gc0)
+	s0.Set("user", "alice")
+	if err := seedMgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+	id := s0.ID()
+
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		deleteHook: func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		lockRenew: func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, nil
+		},
+	}
+	mgr := New(store, cfg)
+	mgr.lockTTL = 90 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec, ck)
+	s := mgr.From(gc)
+	if s == nil || s.ID() != id {
+		t.Fatalf("loaded session = %+v, want id %s", s, id)
+	}
+	err := s.Destroy()
+	if err == nil || !strings.Contains(err.Error(), "lock lost") {
+		t.Fatalf("Destroy error = %v, want lock lost", err)
+	}
+	if s.isDestroyed() {
+		t.Fatal("lost-lock Destroy marked session destroyed")
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("lost-lock Destroy cleared cookie: %q", got)
+	}
+	if !base.Has(context.Background(), sessionKeyPrefix+id) {
+		t.Fatal("lost-lock Destroy deleted session store entry")
+	}
+	if v, ok := s.Get("user"); !ok || v != "alice" {
+		t.Fatalf("lost-lock Destroy dropped session values: %v, %v", v, ok)
+	}
+}
+
+func TestSessionLockLostDuringRegenerateLeavesIDAndPending(t *testing.T) {
+	base := memoryCache(t)
+	cfg := testConfig(60)
+	seedMgr := New(&hookedSessionCache{CacheInterface: base}, cfg)
+	rec0 := httptest.NewRecorder()
+	gc0 := newGin(rec0)
+	s0 := seedMgr.From(gc0)
+	s0.Set("user", "alice")
+	if err := seedMgr.Save(gc0, s0); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+	ck := sessionCookie(t, rec0)
+	oldID := s0.ID()
+
+	store := &hookedSessionCache{
+		CacheInterface: base,
+		setHook: func(ctx context.Context, _ string, _ any, _ time.Duration) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		lockRenew: func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, nil
+		},
+	}
+	mgr := New(store, cfg)
+	mgr.lockTTL = 90 * time.Millisecond
+	mgr.lockOpTimeout = 50 * time.Millisecond
+	mgr.lockWait = 100 * time.Millisecond
+	rec := httptest.NewRecorder()
+	gc := newGin(rec, ck)
+	s := mgr.From(gc)
+	if s == nil || s.ID() != oldID {
+		t.Fatalf("loaded session = %+v, want id %s", s, oldID)
+	}
+	s.Set("new", "value")
+	err := s.Regenerate()
+	if err == nil || !strings.Contains(err.Error(), "lock lost") {
+		t.Fatalf("Regenerate error = %v, want lock lost", err)
+	}
+	if s.ID() != oldID {
+		t.Fatalf("lost-lock Regenerate changed id to %q, want %q", s.ID(), oldID)
+	}
+	destroyed, invalid, dirty, _, _ := s.state()
+	if destroyed || invalid || !dirty {
+		t.Fatalf("lost-lock Regenerate mutated state: destroyed=%v invalid=%v dirty=%v", destroyed, invalid, dirty)
+	}
+	if v, ok := s.Get("new"); !ok || v != "value" {
+		t.Fatalf("lost-lock Regenerate dropped pending value: %v, %v", v, ok)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("lost-lock Regenerate emitted cookie: %q", got)
+	}
+	if !base.Has(context.Background(), sessionKeyPrefix+oldID) {
+		t.Fatal("lost-lock Regenerate deleted old session entry")
 	}
 }

@@ -24,7 +24,10 @@ const (
 	rabbitMaxDelayMs     = int64(1<<31 - 1)
 )
 
-var errRabbitDisconnected = errors.New("queue: rabbitmq delivery channel closed")
+var (
+	errRabbitDisconnected = errors.New("queue: rabbitmq delivery channel closed")
+	errRabbitQueueClosed  = errors.New("queue: rabbitmq queue closed")
+)
 
 // rabbitDelayBucketsMs bounds the number of durable delay queues created per
 // topic. Requested delays are rounded UP to the next bucket so delivery is
@@ -127,7 +130,14 @@ type rabbitMQQueue struct {
 	mu        sync.Mutex
 	conn      rabbitConn
 	closed    bool
+	closedCh  chan struct{}
+	dialing   *rabbitDial
 	consumers *consumers.Registry
+}
+
+type rabbitDial struct {
+	done chan struct{}
+	err  error
 }
 
 func newRabbitMQ(cfg config.QueueConfig) (*rabbitMQQueue, error) {
@@ -141,12 +151,10 @@ func newRabbitMQWithDial(cfg config.QueueConfig, dial func(string) (rabbitConn, 
 		retryMax:       cfg.RetryMax,
 		dial:           dial,
 		reconnectDelay: rabbitReconnectMin,
+		closedCh:       make(chan struct{}),
 		consumers:      consumers.New(),
 	}
-	q.mu.Lock()
-	_, err := q.dialLocked()
-	q.mu.Unlock()
-	if err != nil {
+	if _, err := q.getConn(context.Background()); err != nil {
 		return nil, fmt.Errorf("queue: rabbitmq dial: %w", err)
 	}
 	return q, nil
@@ -162,23 +170,6 @@ func (rabbitmqDriver) Open(cfg config.QueueConfig, _ *goredis.Client) (Queue, er
 		return nil, ErrNoInstance // no instance → caller maps to memory mock
 	}
 	return newRabbitMQ(cfg)
-}
-
-func (q *rabbitMQQueue) dialLocked() (rabbitConn, error) {
-	if q.closed {
-		return nil, errors.New("queue: rabbitmq queue closed")
-	}
-	dial := q.dial
-	if dial == nil {
-		dial = dialRabbitConn
-	}
-	conn, err := dial(q.url)
-	if err != nil {
-		return nil, err
-	}
-	q.conn = conn
-	go q.watchConn(conn)
-	return conn, nil
 }
 
 func (q *rabbitMQQueue) watchConn(conn rabbitConn) {
@@ -197,16 +188,77 @@ func (q *rabbitMQQueue) watchConn(conn rabbitConn) {
 	q.mu.Unlock()
 }
 
-func (q *rabbitMQQueue) getConn() (rabbitConn, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.closed {
-		return nil, errors.New("queue: rabbitmq queue closed")
+func (q *rabbitMQQueue) getConn(ctx context.Context) (rabbitConn, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if q.conn != nil && !q.conn.IsClosed() {
-		return q.conn, nil
+	for {
+		q.mu.Lock()
+		if q.closed {
+			q.mu.Unlock()
+			return nil, errRabbitQueueClosed
+		}
+		if q.conn != nil && !q.conn.IsClosed() {
+			conn := q.conn
+			q.mu.Unlock()
+			return conn, nil
+		}
+		if d := q.dialing; d != nil {
+			q.mu.Unlock()
+			select {
+			case <-d.done:
+				if d.err != nil {
+					return nil, d.err
+				}
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-q.closedCh:
+				return nil, errRabbitQueueClosed
+			}
+		}
+		d := &rabbitDial{done: make(chan struct{})}
+		q.dialing = d
+		dial := q.dial
+		if dial == nil {
+			dial = dialRabbitConn
+		}
+		url := q.url
+		q.mu.Unlock()
+
+		go func() {
+			conn, err := dial(url)
+			q.mu.Lock()
+			if q.dialing == d {
+				q.dialing = nil
+			}
+			switch {
+			case err != nil:
+				d.err = err
+				q.mu.Unlock()
+			case q.closed:
+				d.err = errRabbitQueueClosed
+				q.mu.Unlock()
+				_ = conn.Close()
+			default:
+				q.conn = conn
+				go q.watchConn(conn)
+				q.mu.Unlock()
+			}
+			close(d.done)
+		}()
+		select {
+		case <-d.done:
+			if d.err != nil {
+				return nil, d.err
+			}
+			continue
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-q.closedCh:
+			return nil, errRabbitQueueClosed
+		}
 	}
-	return q.dialLocked()
 }
 
 func (q *rabbitMQQueue) invalidateConn(conn rabbitConn) {
@@ -220,10 +272,10 @@ func (q *rabbitMQQueue) invalidateConn(conn rabbitConn) {
 	}
 }
 
-func (q *rabbitMQQueue) openChannel(confirm bool) (rabbitChannel, error) {
+func (q *rabbitMQQueue) openChannel(ctx context.Context, confirm bool) (rabbitChannel, error) {
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		conn, err := q.getConn()
+		conn, err := q.getConn(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +312,7 @@ func (q *rabbitMQQueue) Publish(ctx context.Context, topic string, msg *Message,
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
-	ch, err := q.openChannel(true)
+	ch, err := q.openChannel(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -388,7 +440,7 @@ func (q *rabbitMQQueue) publishConfirmed(ctx context.Context, ch rabbitChannel, 
 }
 
 func (q *rabbitMQQueue) publishRouting(ctx context.Context, routingKey string, msg *Message) error {
-	ch, err := q.openChannel(true)
+	ch, err := q.openChannel(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -496,7 +548,7 @@ func (q *rabbitMQQueue) Consume(ctx context.Context, topic, group string, handle
 }
 
 func (q *rabbitMQQueue) consumeOnce(ctx context.Context, topic, group string, handler Handler, conc int) error {
-	conn, err := q.getConn()
+	conn, err := q.getConn(ctx)
 	if err != nil {
 		return err
 	}
@@ -582,7 +634,12 @@ func (q *rabbitMQQueue) consumeOnce(ctx context.Context, topic, group string, ha
 
 func (q *rabbitMQQueue) Close() error {
 	q.mu.Lock()
-	q.closed = true
+	if !q.closed {
+		q.closed = true
+		if q.closedCh != nil {
+			close(q.closedCh)
+		}
+	}
 	conn := q.conn
 	q.conn = nil
 	q.mu.Unlock()

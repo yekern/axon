@@ -7,6 +7,7 @@ import (
 
 	"github.com/yekern/axon"
 	"github.com/yekern/axon/bootstrap/internal/routerwire"
+	bootoptions "github.com/yekern/axon/bootstrap/options"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/cron"
@@ -15,12 +16,19 @@ import (
 )
 
 // Minimal constructs only what maintenance commands and their providers need:
-// database, router and lightweight event/cron scaffolds backed by an in-memory
-// cache. It never dials Redis, initializes tracing, starts cron, or constructs
-// WebSocket/notification/queue components.
-func Minimal(app *axon.Application, cfg *config.Config) error {
+// cipher (when configured), database, router and lightweight event/cron
+// scaffolds backed by an in-memory cache. It never dials Redis, initializes
+// tracing, starts cron, or constructs WebSocket/notification/queue components.
+func Minimal(app *axon.Application, cfg *config.Config, opts bootoptions.Options) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	cipher, err := resolveCipher(cfg, opts)
+	if err != nil {
+		return err
+	}
+	if err := installCipher(app, cipher); err != nil {
+		return err
+	}
 	if cfg.Log.GormLevel != "" {
 		for name, conn := range cfg.Database.Connections {
 			if conn.LogLevel == "" {

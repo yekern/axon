@@ -10,9 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/yekern/axon/lease"
+	"github.com/yekern/axon/logger"
 )
 
 func (q *databaseQueue) Consume(ctx context.Context, topic, _ string, handler Handler, opts ...ConsumeOption) error {
@@ -270,11 +272,60 @@ func (q *databaseQueue) updateLeaseRow(ctx context.Context, id uint64, token str
 	return res.RowsAffected, res.Error
 }
 
-func (q *databaseQueue) finish(ctx context.Context, id uint64, token string, epoch uint64, topic string, msg *Message, outcome Outcome) error {
-	finCtx := ctx
-	if finCtx == nil || finCtx.Err() != nil {
-		finCtx = context.Background()
+func (q *databaseQueue) finishTimeoutDuration() time.Duration {
+	if q != nil && q.finishTimeout > 0 {
+		return q.finishTimeout
 	}
+	return defaultFinishTimeout
+}
+
+func (q *databaseQueue) finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := q.finishTimeoutDuration()
+	if ctx == nil {
+		return context.WithTimeout(context.Background(), timeout)
+	}
+	if ctx.Err() != nil {
+		return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func outcomeName(outcome Outcome) string {
+	switch outcome {
+	case Ack:
+		return "ack"
+	case Retry:
+		return "retry"
+	case DeadLetter:
+		return "dead_letter"
+	default:
+		return "unknown"
+	}
+}
+
+func (q *databaseQueue) finish(ctx context.Context, id uint64, token string, epoch uint64, topic string, msg *Message, outcome Outcome) (err error) {
+	finCtx, cancel := q.finishContext(ctx)
+	defer cancel()
+	defer func() {
+		if err == nil {
+			return
+		}
+		ctxErr := finCtx.Err()
+		if ctxErr == nil {
+			return
+		}
+		if !errors.Is(err, ctxErr) {
+			// Some GORM paths stringify callback errors without preserving the
+			// unwrap chain; keep the typed context error available to callers.
+			err = fmt.Errorf("%w: %w", err, ctxErr)
+		}
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			logger.WithContext(finCtx).Error("queue: database finish timed out",
+				zap.String("topic", topic),
+				zap.String("outcome", outcomeName(outcome)),
+				zap.Error(err))
+		}
+	}()
 	db := q.db.WithContext(finCtx).Table(q.table)
 	switch outcome {
 	case Ack:

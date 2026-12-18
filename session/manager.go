@@ -14,7 +14,6 @@ import (
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/crypt"
-	"github.com/yekern/axon/lease"
 )
 
 const (
@@ -33,11 +32,6 @@ const (
 	// sessionCacheOpTimeout bounds a single cache load/store/delete operation.
 	// Caller contexts with earlier deadlines remain authoritative.
 	sessionCacheOpTimeout = 5 * time.Second
-)
-
-var (
-	errSessionLockTimeout = errors.New("session: lock timeout")
-	errSessionLockLost    = errors.New("session: distributed lock lost")
 )
 
 // Manager creates and persists sessions backed by the framework cache. It is a
@@ -59,13 +53,6 @@ type Manager struct {
 
 	mu    sync.Mutex
 	locks map[string]*sessionLock
-}
-
-// sessionLock is a refcounted per-session mutex; the map entry is removed once
-// no goroutine holds or waits on it.
-type sessionLock struct {
-	token chan struct{}
-	refs  int
 }
 
 // New builds a session manager. Zero-valued cookie fields fall back to
@@ -404,209 +391,6 @@ func (m *Manager) deleteContext(parent context.Context, id string) error {
 		return fmt.Errorf("session: delete: %w", err)
 	}
 	return nil
-}
-
-// lockSession serializes a session's read-merge-write across goroutines (local
-// lock) and, when the cache supports AtomicLockStore, across instances sharing
-// the backend (SET NX + owner-checked renewed lease + owner-checked release).
-// The returned unlock function reports renewal loss and release failures so
-// callers never silently continue after losing the cross-instance lock.
-func (m *Manager) lockSession(id string) (func() error, error) {
-	return m.lockSessionContext(context.Background(), id)
-}
-
-func (m *Manager) lockSessionContext(parent context.Context, id string) (func() error, error) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	unlockLocal, err := m.lockForContext(parent, id)
-	if err != nil {
-		return nil, err
-	}
-	unlockDist, err := m.lockDistributedContext(parent, id)
-	if err != nil {
-		unlockLocal()
-		return nil, err
-	}
-	return func() error {
-		uerr := unlockDist()
-		unlockLocal()
-		return uerr
-	}, nil
-}
-
-func (m *Manager) effectiveLockTTL() time.Duration {
-	if m != nil && m.lockTTL > 0 {
-		return m.lockTTL
-	}
-	return sessionLockTTL
-}
-
-func (m *Manager) effectiveLockWait() time.Duration {
-	if m != nil && m.lockWait > 0 {
-		return m.lockWait
-	}
-	return sessionLockWait
-}
-
-func (m *Manager) effectiveLockOpTimeout() time.Duration {
-	d := sessionLockOpTimeout
-	if m != nil && m.lockOpTimeout > 0 {
-		d = m.lockOpTimeout
-	}
-	if ttl := m.effectiveLockTTL(); ttl > 0 && d > ttl {
-		d = ttl
-	}
-	return d
-}
-
-func (m *Manager) lockRenewInterval() time.Duration {
-	interval := m.effectiveLockTTL() / 3
-	if interval < time.Millisecond {
-		return time.Millisecond
-	}
-	return interval
-}
-
-// lockDistributed acquires the cache-backed lease for id when the backend
-// implements AtomicLockStore, returning an unlock function that stops the
-// unified heartbeat and reports loss/release errors. Backends without the
-// capability fall back to the local per-session mutex only. Acquisition,
-// heartbeat renewals and release all use bounded contexts.
-func (m *Manager) lockDistributed(id string) (func() error, error) {
-	return m.lockDistributedContext(context.Background(), id)
-}
-
-func (m *Manager) lockDistributedContext(parent context.Context, id string) (func() error, error) {
-	noop := func() error { return nil }
-	if m == nil || m.store == nil || id == "" {
-		return noop, nil
-	}
-	if parent == nil {
-		parent = context.Background()
-	}
-	ls, ok := m.store.(cache.AtomicLockStore)
-	if !ok {
-		return noop, nil
-	}
-	key := sessionLockPrefix + id
-	ttl := m.effectiveLockTTL()
-	wait := m.effectiveLockWait()
-	l := lease.New(ls, key, ttl, lease.WithOpTimeout(m.effectiveLockOpTimeout()))
-	if err := parent.Err(); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(parent, wait)
-	defer cancel()
-	for {
-		acquired, err := l.Acquire(ctx)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				if parent.Err() != nil {
-					return nil, parent.Err()
-				}
-				return nil, errSessionLockTimeout
-			}
-			return nil, fmt.Errorf("session: lock: %w", err)
-		}
-		if acquired {
-			break
-		}
-		if ctx.Err() != nil {
-			if parent.Err() != nil {
-				return nil, parent.Err()
-			}
-			return nil, errSessionLockTimeout
-		}
-		timer := time.NewTimer(sessionLockRetryPeriod)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			if parent.Err() != nil {
-				return nil, parent.Err()
-			}
-			return nil, errSessionLockTimeout
-		case <-timer.C:
-		}
-	}
-	hb := l.StartHeartbeat(context.WithoutCancel(parent), lease.HeartbeatHooks{})
-	var once sync.Once
-	return func() error {
-		var result error
-		once.Do(func() {
-			hb.Stop()
-			if lostErr := hb.Err(); lostErr != nil || l.Lost() {
-				if lostErr == nil {
-					lostErr = lease.ErrLost
-				}
-				result = fmt.Errorf("%w: %v", errSessionLockLost, lostErr)
-				return
-			}
-			// Release must still clean up the distributed key after the
-			// request context is canceled (client disconnect/deadline).
-			relCtx, relCancel := context.WithTimeout(context.WithoutCancel(parent), m.effectiveLockOpTimeout())
-			ok, err := l.Release(relCtx)
-			relCancel()
-			if err != nil {
-				result = fmt.Errorf("session: unlock: %w", err)
-				return
-			}
-			if !ok {
-				result = fmt.Errorf("%w: %v", errSessionLockLost, lease.ErrLost)
-			}
-		})
-		return result
-	}, nil
-}
-
-// lockFor acquires the per-session local mutex and returns its unlock function.
-func (m *Manager) lockFor(id string) func() {
-	unlock, _ := m.lockForContext(context.Background(), id)
-	return unlock
-}
-
-func (m *Manager) lockForContext(parent context.Context, id string) (func(), error) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	if err := parent.Err(); err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	if m.locks == nil {
-		m.locks = make(map[string]*sessionLock)
-	}
-	l := m.locks[id]
-	if l == nil {
-		l = &sessionLock{token: make(chan struct{}, 1)}
-		l.token <- struct{}{}
-		m.locks[id] = l
-	}
-	l.refs++
-	m.mu.Unlock()
-
-	select {
-	case <-l.token:
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				l.token <- struct{}{}
-				m.releaseLock(id, l)
-			})
-		}, nil
-	case <-parent.Done():
-		m.releaseLock(id, l)
-		return nil, parent.Err()
-	}
-}
-
-func (m *Manager) releaseLock(id string, l *sessionLock) {
-	m.mu.Lock()
-	l.refs--
-	if l.refs == 0 {
-		delete(m.locks, id)
-	}
-	m.mu.Unlock()
 }
 
 func (m *Manager) writeCookie(gc *gin.Context, id string) {

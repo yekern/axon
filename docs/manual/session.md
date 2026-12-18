@@ -76,5 +76,5 @@ func Logout(c *router.Context) {
 - `SameSite=None` 必须同时 `secure=true`(启动校验);`app.env=production` 启动校验强制 `session.secure=true` 与 `cookie.secure=true`。
 - 未修改的 API/404 请求不产生 `Set-Cookie`、不写 session 存储;需要无修改续期时显式调用 `s.Touch()`。
 - session 存储不可用时采用 fail-closed:已有 session cookie 的请求在读依赖失败时返回 503、不进入业务 handler、不伪造新匿名 session;新 session cookie 仅在实际持久化成功后写出,持久化/锁错误会以 503 替换响应而不是静默继续。生产建议使用内置 `redis`/`database` cache(实现错误感知读取);自定义驱动若不实现 `cache.ErrorAwareCache` 会按旧 miss 语义回退。
-- 并发请求对同一 session 的修改通过 per-session 锁合并;多实例共享 `redis`/`database` cache 时经 `AtomicLockStore` 跨进程串行化;不要依赖读取后长期持有旧 `Session` 对象做跨请求写入。
+- 并发请求对同一 session 的修改通过 per-session 锁合并;多实例共享 `redis`/`database` cache 时经 `AtomicLockStore` 跨进程串行化;不要依赖读取后长期持有旧 `Session` 对象做跨请求写入。锁失权时 `Save`/`Destroy`/`Regenerate` 返回错误,保留 pending/dirty 且不写成功或清除 cookie;自定义 cache/store 应尊重传入 context,否则失权瞬间已提交的写入由后端负责。
 - `Manager.FromWithError` 可用于自定义中间件区分真 miss 与存储故障;`Manager.From` 在存储故障时返回 nil。`Manager.Save`/`SyncCookie` 返回错误时不要继续以成功响应结束请求。

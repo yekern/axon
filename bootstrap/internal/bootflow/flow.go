@@ -120,7 +120,7 @@ func (f *flow) run() (*axon.Application, error) {
 }
 
 func (f *flow) runMinimal() (*axon.Application, error) {
-	if err := assemble.Minimal(f.app, f.cfg); err != nil {
+	if err := assemble.Minimal(f.app, f.cfg, f.opts); err != nil {
 		return nil, err
 	}
 	f.app.SealCore()

@@ -23,6 +23,7 @@ const (
 	queueLease               = 30 * time.Second
 	defaultRenewFailLimit    = 2
 	defaultRenewTimeoutLimit = 5 * time.Second
+	defaultFinishTimeout     = 2 * time.Second
 )
 
 var errLeaseLost = errors.New("queue: database lease lost")
@@ -52,6 +53,7 @@ type databaseQueue struct {
 
 	renewFailLimit int
 	renewTimeout   time.Duration
+	finishTimeout  time.Duration
 	// updateLease is a narrow seam used by tests to inject SQL failures or
 	// ownership loss without swapping the whole DB; nil uses GORM directly.
 	updateLease func(ctx context.Context, id uint64, token string, until time.Time) (int64, error)

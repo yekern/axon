@@ -36,7 +36,7 @@ func (l *Lock) CheckFencing(token uint64) error
 ```
 
 - **后端跟随框架 cache**：`[cache] driver=redis` 才有多实例互斥语义；`memory` 仅单机（启动期告警同 [session.md](session.md)）。
-- **owner 校验**：Renew/Release 都校验 owner token，防止「锁过期被他人抢走后，原持有者误删/误续」。Renew 返回 `(false, nil)` 会把当前 acquisition 标记为 lost；lost 之后的 Release 不再访问后端（直接返回 `(false, nil)`），避免对可能已有新 owner 的键做错误删除。
+- **owner 校验**：Renew/Release 都校验 owner token，防止「锁过期被他人抢走后，原持有者误删/误续」。Renew 返回 `(false, nil)` 会把当前 acquisition 标记为 lost；lost 之后的 Release 不再访问后端（直接返回 `(false, nil)`），避免对可能已有新 owner 的键做错误删除。Release 返回后端错误时仍结束本地 acquisition（清除 `held/owner` 并标记 lost）并返回原始错误；后端 key 是否仍存在由真实删除结果/TTL 决定，同一 Lease/Lock 后续 Acquire 会重新询问后端，不会因本地 `held` 残留永久返回 `ErrNotAcquired`。
 - **有界 context**：单次 Renew/Release 后端调用由内部超时约束（不超过锁 TTL，最多 5s），即使调用方传入已取消的 ctx，`Do/DoContext` 清理释放仍使用 `context.WithoutCancel` + 有界超时，避免无界阻塞。
 - **心跳与失权**：`Do/DoContext` 每 `ttl/3` 续期一次。Renew 返回 false 立即失权；Renew 错误会重试，但连续失败达到完整 TTL 时同样标记失权、取消 `DoContext` 传给 `fn` 的 context，并跳过释放。
 - **`DoContext` 语义**：失权/续期超时时取消传入 `fn` 的 context 并返回 `ErrLost`（若 `fn` 同时返回错误则 `errors.Join`）；`fn` 成功但 Release 失败返回释放错误，否则 `fn` 错误优先；`fn` 成功但释放时发现失权返回 `ErrLost`；锁被占用返回 `ErrNotAcquired` 且不调用 `fn`。
