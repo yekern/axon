@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the CLI version. It can be overridden with -ldflags.
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 // NewRootCommand builds the framework CLI root command.
 func NewRootCommand() (*cobra.Command, error) {
@@ -17,7 +17,7 @@ func NewRootCommand() (*cobra.Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	root.AddCommand(newNewCmd(), newMakeCmd())
+	root.AddCommand(newNewCmd(), newMakeCmd(), newAgentInitCmd())
 	return root, nil
 }
 

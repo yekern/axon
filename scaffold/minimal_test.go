@@ -26,7 +26,7 @@ func TestGenerateMinimalTemplate(t *testing.T) {
 	if err := GenerateMinimal(dir, "example.com/mini", ""); err != nil {
 		t.Fatalf("GenerateMinimal: %v", err)
 	}
-	for _, p := range []string{"go.mod", "main.go", "config.toml", ".gitignore", ".env.example", "README.md", MetadataFile} {
+	for _, p := range []string{"go.mod", "main.go", "config.toml", ".gitignore", ".env.example", "README.md", "AGENTS.md", MetadataFile} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Fatalf("minimal project missing %s: %v", p, err)
 		}

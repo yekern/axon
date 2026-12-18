@@ -93,6 +93,9 @@ func generateWithTemplate(templateName, dir, module, appName string, hooks gener
 	if err := renderTemplateTree(plan.fs, plan.root, tmpDir, plan.data, hooks.render); err != nil {
 		return err
 	}
+	if err := renderAgentAssets(tmpDir, plan.name, plan.data); err != nil {
+		return err
+	}
 	meta := ProjectMetadata{
 		SchemaVersion:    1,
 		FrameworkVersion: plan.data.FrameworkVersion,

@@ -13,7 +13,7 @@
 - [architecture/core-architecture.md](architecture/core-architecture.md) — 核心骨架：组合根 / 扁平装配 / bootstrap / Context 路由 / 权限 / 统一响应 / CLI
 - [architecture/bootstrap.md](architecture/bootstrap.md) — Bootstrap 包拆分设计：职责边界 / 内部包 DAG / 迁移阶段与复杂度门禁
 - [architecture/package-boundaries.md](architecture/package-boundaries.md) — 全仓包边界与代码体量治理设计：度量基线 / 目标布局 / T108-T122 迁移顺序
-- [project/tasks.md](project/tasks.md) — 开发计划（T1–T128 已完成）
+- [project/tasks.md](project/tasks.md) — 开发计划（T1–T149 已完成）
 - [reviews/2026-12-17-framework-audit/report.md](reviews/2026-12-17-framework-audit/report.md) — 框架全量审查与修复快照（2026-12-17，只读）
 - [reviews/2026-12-17-scaffold-routes/report.md](reviews/2026-12-17-scaffold-routes/report.md) — 脚手架路由包与 starter 示例验收快照（2026-12-17，只读）
 - [reviews/2026-12-17-console-cookie/report.md](reviews/2026-12-17-console-cookie/report.md) — Console 自定义命令与 Cookie 包验收快照（2026-12-17，只读）
@@ -34,7 +34,7 @@
 
 ## 验收与集成测试门禁
 - 发布/收尾验收脚本：`scripts/verify-release.sh`（框架 `build/vet/test/-race` → `axon new` 生成项目 → `go mod tidy/build/test` → `migrate/seed` → 启动 `serve` 校验 `/healthz`、`/api/ping`、`/openapi.json` → SIGTERM 退出码 0 → 多实例集成测试入口）。
-- 多实例集成测试：`go test ./integration -count=1 -v`。真实 Redis 相关用例需要设置 `AXON_TEST_REDIS_ADDR`;未设置或不可达时明确 `SKIP` 并输出原因。真实 broker(NSQ/RocketMQ/RabbitMQ)验证归属 T81,未配置 `AXON_TEST_NSQD` / `AXON_TEST_ROCKETMQ_ENDPOINT` / `AXON_TEST_RABBITMQ_URL` 时同样明确跳过,不伪造通过。
+- 多实例集成测试：`go test ./integration -count=1 -v`。真实 Redis 相关用例需要设置 `AXON_TEST_REDIS_ADDR`;未设置或不可达时明确 `SKIP` 并输出原因。真实 broker(NSQ/RocketMQ/RabbitMQ)验证归属 T81,未配置 `AXON_TEST_NSQ_NSQD` / `AXON_TEST_ROCKETMQ_ENDPOINT` / `AXON_TEST_RABBITMQ_URL` 时同样明确跳过,不伪造通过。
 - `scripts/verify-release.sh` 在未提供外部 Redis 时会启动临时 miniredis 仅用于生成项目 serve 冒烟,不会把它当作多实例集成测试通过;任何一步失败脚本非零退出并清理临时目录/子进程。
 
 ## 能力设计（architecture/）
@@ -42,6 +42,7 @@
 | 能力 | 文档 |
 |---|---|
 | 脚手架生成器（`axon new` + `axon make`） | [scaffold.md](architecture/scaffold.md) |
+| AI Agent 指南生成（`AGENTS.md` / Skill） | [agent-guide.md](architecture/agent-guide.md) |
 | 通用工具（字符串/切片/时间/数字/参数转换） | [utils.md](architecture/utils.md) |
 | API 文档（OpenAPI 3 + Scalar UI） | [api-docs.md](architecture/api-docs.md) |
 | 配置系统（类型化配置段 + 多文件 TOML 合并 + 运行时覆盖） | [config-system.md](architecture/config-system.md) |

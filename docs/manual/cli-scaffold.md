@@ -7,12 +7,13 @@
 
 ## 1. 框架 CLI(axon)与项目命令的归属
 
-安装框架命令:`go install github.com/yekern/axon/cmd/axon@v0.1.0`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
+安装框架命令:`go install github.com/yekern/axon/cmd/axon@v0.2.0`;本地源码开发可用 `go build -o axon ./cmd`。`axon` 二进制提供脚手架命令(`new`/`make`),并复用 `bootstrap.NewRootCommand` 的内置命令签名；**应用内命令(`serve`/`migrate`/`seed`/`routes:list`/`token:issue`/`worker` 等)必须在生成项目目录用项目入口 `go run . <command>` 执行**，因为只有生成项目的 `main.go` 会传入 `Providers`/`Commands`/`Configure`。直接在框架仓库跑 `axon serve` 不会加载业务路由/Provider/Seeder。
 
 | 框架 CLI 命令 | 说明 |
 |---|---|
-| `axon new <module> [--minimal]` | 生成业务项目骨架;无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
+| `axon new <module> [--minimal]` | 生成业务项目骨架(同时生成 `AGENTS.md`);无参列出模板(`default`/`minimal`);`--minimal` 生成无 Redis/JWT/i18n/云 SDK 的最小 API 项目;拒绝覆盖非空目录 |
 | `axon make <kind> <Name> [--fields ...]` | 在生成项目目录内生成单文件 |
+| `axon agent:init [--skill] [--force] [--skill-dir dir]` | 在当前 Axon 项目根目录生成/更新 `AGENTS.md`;`--skill` 额外生成 `SKILL.md`(默认 `.claude/skills/axon/SKILL.md`);目标已存在默认拒绝,`--force` 覆盖 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
 | `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--force`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
 
@@ -110,7 +111,7 @@ go run .
 ```
 本地源码构建的 `axon` 执行 `axon new` 时，生成 `go.mod` 会自动写入 `replace github.com/yekern/axon => <当前框架源码目录>` 与 `v0.0.0` 占位依赖；发布版本构建（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z` 或通过 `-ldflags -X github.com/yekern/axon/scaffold.FrameworkVersion=vX.Y.Z` 注入）则写入真实框架版本且不加 replace。
 
-目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
+目录:`app/`(providers/routes/console/middleware/configure)、`internal/`(models/services/handlers/repositories/requests/events/listeners/jobs/notifications/policies/tasks)、`database/{factories,seeders}`、`migrations/`、`views/`、`locales/`、`public/`、`examples/`、`config.toml`、`README.md`、`AGENTS.md`(AI Agent 项目指南)、`.axon.json`(框架/模板版本元数据,供未来升级使用)。starter 已含 `Post` 模型/迁移/仓储/工厂/填充、`/api/me` + `token:issue` 鉴权示例、`/ws` 保护路由与 `database/mail_sms/i18n` 示例文件。生成过程先写入临时目录，全部模板与 `.axon.json` 成功后再原子落位;失败不会留下半成品或临时目录。
 
 下表命令均在生成项目根目录通过 `axon` CLI 执行(`make ...` 即 `axon make ...`;`<Name>` 为占位符):
 

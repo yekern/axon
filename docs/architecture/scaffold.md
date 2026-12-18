@@ -28,6 +28,7 @@
 ├── config/             # 业务类型化配置段（config.go 注册表 + payment.go 示例；新增 *.go 自动 init 注册）
 ├── .env.example / .env # 密钥（.env 已 gitignore）
 ├── README.md           # 命令、make、能力用法速查
+├── AGENTS.md           # AI 编码助手项目指南（`axon new` 默认生成，可用 `axon agent:init --force` 更新）
 ├── app/
 │   ├── providers.go    # 根聚合：ServiceProvider 接口 + providerList(App/Route/Event/Cron) + Commands
 │   ├── provider_app.go     # AppServiceProvider：显式 Bind factories/seeders/policies 到 Application-scoped 注册表

@@ -26,7 +26,7 @@ docker run --rm -d --name axon-redis -p 6379:6379 redis:7-alpine
 已发布版本（需要 Go >= 1.27.3）直接安装：
 
 ```bash
-go install github.com/yekern/axon/cmd/axon@v0.1.0
+go install github.com/yekern/axon/cmd/axon@v0.2.0
 axon --help
 axon new                    # 无参数时列出可用模板
 ```
@@ -44,7 +44,7 @@ axon --help
 ### 方式二：作为 Go 依赖引入已有项目
 
 ```bash
-go get github.com/yekern/axon@v0.1.0
+go get github.com/yekern/axon@v0.2.0
 ```
 
 > 框架已发布到 Go module proxy；使用本地框架源码开发时在业务项目 `go.mod` 加
@@ -167,6 +167,7 @@ demo/
 | [docs/architecture/framework-overview.md](docs/architecture/framework-overview.md) | 框架总体设计与配置总契约 |
 | [docs/architecture/core-architecture.md](docs/architecture/core-architecture.md) | 组合根、扁平装配、bootstrap、路由/响应/权限、CLI |
 | [docs/architecture/scaffold.md](docs/architecture/scaffold.md) | `axon new` / `make` 与生成项目模板 |
+| [docs/architecture/agent-guide.md](docs/architecture/agent-guide.md) | AI Agent 指南生成（`axon agent:init` / `AGENTS.md` / Skill） |
 | [docs/README.md](docs/README.md) | 仓库全部文档索引（含设计/计划/评审快照） |
 
 ## 常用命令速查
@@ -191,6 +192,7 @@ axon make repository Article
 axon make handler Article
 axon make test Article
 axon make task Cleanup
+axon agent:init --skill         # 生成/更新 AGENTS.md 与 SKILL.md（已存在需 --force）
 
 # 框架仓库自身
 go build ./... && go vet ./... && go test ./...

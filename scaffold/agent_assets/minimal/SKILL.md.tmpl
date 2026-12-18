@@ -1,0 +1,14 @@
+---
+name: axon
+description: "Use when developing, modifying, testing, or debugging this minimal Go API project built with the Axon minimal runtime ({{.Module}})."
+---
+
+# Axon Minimal 项目开发技能
+
+开始任务前读取项目根 `AGENTS.md` 与 `README.md`。
+
+- 项目：`{{.AppName}}`（module `{{.Module}}`，模板 `minimal`，框架 `{{.FrameworkVersion}}`）
+- 入口：`main.go` 的 `minimal.Run(minimal.Options{...})`；路由在 `Register` 回调中注册；配置在 `config.toml`（支持 `AXON_*` 环境变量）
+- 常用命令：`go test ./...`、`go run .`（默认 `:8080`，健康检查 `/healthz`、`/api/ping`）
+- 本项目没有 `app/`、`internal/` 分层与 `axon make` 生成；需要完整能力时新建默认模板项目
+- 完成后运行 `go build ./... && go test ./...`

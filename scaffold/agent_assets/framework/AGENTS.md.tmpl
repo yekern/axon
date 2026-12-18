@@ -1,0 +1,25 @@
+# AGENTS.md — Axon Framework
+
+本文件由 `axon agent:init` 生成，供在本仓库开发 Axon 框架的 AI 编码助手与开发者遵循。module：`github.com/yekern/axon`（Go 1.27.3+）。
+
+## 常用命令
+
+```bash
+go build ./...
+go vet ./...
+go test ./... -count=1
+go test -race ./... -count=1
+go test -tags axon_core ./filesystem/... ./sms/... ./mail/... ./queue/... -count=1
+bash scripts/verify-release.sh          # 发布验收门禁（含生成项目冒烟与集成测试入口）
+go build -o axon ./cmd                  # 本地源码 CLI；发布入口为 ./cmd/axon
+```
+
+## 仓库结构与约束
+
+- 根包 `app.go` 等为 Application facade；组合根与装配在 `bootstrap/`（`internal/assemble`、`internal/bootflow`、`internal/cli`、`internal/configcheck`、`internal/runtime` 等内部包不可被外部依赖；包边界见 `docs/architecture/package-boundaries.md`）。
+- 能力包按目录划分：`auth`、`cache`、`config`、`database`、`filesystem`、`httpclient`、`queue`、`router`、`scaffold`、`session`、`websocket` 等。
+- 生成项目模板在 `scaffold/templates/` 与 `scaffold/templates_minimal/`；`axon new` 与 `axon make` 共用 `scaffold` 模板引擎，文件写入必须原子（临时文件/目录 + rename），失败不留下半成品。
+- CLI 入口 `cmd`（本地兼容）与 `cmd/axon`（`go install github.com/yekern/axon/cmd/axon@vX.Y.Z`）共享 `cmd/internal/axoncli`；框架内置命令定义在 `bootstrap/internal/cli`。
+- 文档单一事实源：总索引 `docs/README.md`；能力需求/设计/验收在 `docs/architecture/`；使用手册在 `docs/manual/`；任务与状态账本在 `docs/project/tasks.md`；审查/验收快照在 `docs/reviews/`（只读）。新功能同步更新对应文档、索引与任务状态。
+- 修改公开 API/行为需检查既有测试与调用方；先补回归测试，再运行 `go test ./... -count=1`；生成项目/CLI 相关改动运行 `go test ./scaffold ./cmd/... -count=1` 或 `bash scripts/verify-release.sh`。
+- 外部集成测试按环境变量门控（`AXON_TEST_REDIS_ADDR`、`AXON_TEST_RABBITMQ_URL`、`AXON_TEST_NSQ_NSQD`、`AXON_TEST_ROCKETMQ_ENDPOINT`、`AXON_TEST_S3_*` 等）；未配置时必须跳过并说明原因，不要把跳过当作通过。

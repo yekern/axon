@@ -1,0 +1,35 @@
+# AGENTS.md — {{.AppName}}
+
+本文件由 Axon 生成（模板 `minimal`，框架版本 `{{.FrameworkVersion}}`），供 AI 编码助手与开发者遵循。项目 module：`{{.Module}}`。
+{{if .FrameworkReplace}}
+> 本地源码开发模式：`go.mod` 通过 `replace github.com/yekern/axon => {{.FrameworkReplace}}` 指向本地框架源码。
+{{end}}
+## 项目形态
+
+- 纯 JSON/API 最小运行时：`main.go` 调用 `github.com/yekern/axon/minimal` 的 `minimal.Run(minimal.Options{...})`，只依赖配置、日志与 Gin。
+- 没有 `app/`、`internal/`、`database/` 分层，也没有框架业务命令与 `axon make` 代码生成；业务路由直接在 `main.go` 的 `Register` 回调中注册。
+- 主要文件：`main.go`、`config.toml`、`.env.example`、`.gitignore`、`README.md`、`.axon.json`。
+
+## 常用命令
+
+在项目根目录执行：
+
+```bash
+go mod tidy
+go test ./...
+go run .                 # 默认监听 :8080
+```
+
+验证：
+
+```bash
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/api/ping
+```
+
+## 约定
+
+- 配置来自 `config.toml`，可用 `AXON_*` 环境变量覆盖；不要提交 `.env`。
+- 路由和处理器直接写在 `main.go` 的 `Register` 回调中，保持最小依赖。
+- 修改后执行 `go build ./... && go test ./...`。
+- 需要数据库、队列、缓存、鉴权、i18n、通知等完整能力时，创建默认模板项目（`axon new <module>`）或参考 Axon 文档；不要在本项目中假装这些能力存在。

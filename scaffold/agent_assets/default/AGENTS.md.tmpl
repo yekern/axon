@@ -1,0 +1,52 @@
+# AGENTS.md — {{.AppName}}
+
+本文件由 Axon 生成（模板 `default`，框架版本 `{{.FrameworkVersion}}`），供 AI 编码助手与开发者遵循。项目 module：`{{.Module}}`。
+{{if .FrameworkReplace}}
+> 本地源码开发模式：`go.mod` 通过 `replace github.com/yekern/axon => {{.FrameworkReplace}}` 指向本地框架源码。
+{{end}}
+## 常用命令
+
+在项目根目录执行：
+
+```bash
+go mod tidy
+go run . migrate         # 应用 migrations/ 迁移
+go run . seed            # 运行 database/seeders
+go run . serve           # 启动 HTTP 服务（默认 :8080）
+go run . routes:list     # 列出路由/权限
+go run . docs:generate --out docs/openapi.json
+go run . worker          # 运行异步消费者
+go test ./...
+```
+
+`serve`/`worker` 等完整启动需要 Redis（默认 `127.0.0.1:6379`）；`migrate`、`migrate:*`、`seed`、`routes:list` 使用最小 boot profile，不依赖 Redis。
+
+## 代码生成与接线
+
+在项目根目录使用框架 CLI `axon` 生成单文件（未安装时可用 `go install github.com/yekern/axon/cmd/axon@v0.2.0` 或本地 `go build -o axon ./cmd`）：
+
+- 数据层：`axon make model <Name> --fields "name:string"`、`axon make repository <Name>`、`axon make migration <snake_name>`、`axon make factory <Name>`、`axon make seeder <Name>`
+- 业务层：`axon make service <Name>`、`axon make request <Name> --fields "name:string"`、`axon make handler <Name>`、`axon make test <Name>`
+- 事件/队列/通知：`axon make event <Name> --fields "order_id:string"`、`axon make listener <Name>`、`axon make job <Name>`、`axon make notification <Name>`
+- 授权/任务：`axon make policy <Name>`、`axon make task <Name>`
+- 装配：`axon make provider <Name>`、`axon make command <Name>`、`axon make middleware <Name>`
+
+关键约定：
+
+- 路由在 `app/routes/`，由 `routes.Register(r)` 统一注册；新增路由文件后在其中调用，并为 API 路由补充 `.Summary/.Tags/.Query/.Request/.Response/.Auth/.Perm` 元数据以生成 OpenAPI。
+- Provider 在 `app/providers.go` 的 `providerList(...)` 注册；中间件在 `app/middleware.go` 的 `Middleware()` 列表注册；业务命令在 `app/console/` 并通过 `app.Commands` 暴露。
+- `internal/{events,listeners,jobs,tasks}` 通过包内注册表 + 对应 Provider 显式绑定；`internal/policies`、`database/{factories,seeders}` 通过包内收集 + `AppServiceProvider.Register` 显式 `Bind(app)` 到 Application-scoped registry；不要依赖全局 registry 或 blank import。
+- 生产环境禁止 `AutoMigrate`：模型变更写 `migrations/*.sql`（goose Up/Down）并运行 `go run . migrate`。
+- 配置：`config.toml` 为参考配置；业务类型化配置段放 `config/*.go`（结构体 + 默认值 + 校验 + `init()` 注册），优先级为代码默认 < `config.toml [section]` < 同目录 `<section>.toml` < `AXON_<SECTION>_<FIELD>` < 运行时 `Section.Set/SetTemp`；密钥放 `.env`/环境变量，不要提交 `.env`。
+- 业务代码按 `internal/` 分层组织；`examples/` 是随 `go build ./...` 编译校验的能力示例，可复制用法但不要在其中注册路由或启动逻辑。
+- 业务扩展通过 Provider/路由/配置/服务完成；框架缺陷应升级框架依赖或到框架仓库修复，不要修改模块缓存中的框架内部代码。
+- 完整能力说明见框架仓库 `docs/manual/` 与 `docs/architecture/`；本文件只列项目级约束。
+
+## 修改后验证
+
+```bash
+go build ./...
+go test ./...
+```
+
+涉及路由/HTTP 时运行 `go run . routes:list`，必要时 `go run . serve` 后验证 `/healthz`、`/api/ping?name=axon`、`/openapi.json`；改动迁移时在干净库上验证 `go run . migrate && go run . seed`。

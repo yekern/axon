@@ -107,7 +107,7 @@ func TestGenerate(t *testing.T) {
 	}
 
 	for _, p := range []string{
-		"go.mod", ".axon.json", "main.go", "config.toml", ".env.example", ".gitignore", "README.md",
+		"go.mod", ".axon.json", "main.go", "config.toml", ".env.example", ".gitignore", "README.md", "AGENTS.md",
 		"config/config.go", "config/payment.go",
 		"app/providers.go", "app/provider_app.go", "app/provider_routes.go",
 		"app/provider_events.go", "app/provider_cron.go",

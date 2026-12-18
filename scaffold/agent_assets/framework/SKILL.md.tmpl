@@ -1,0 +1,14 @@
+---
+name: axon
+description: "Use when developing, fixing, reviewing, or testing the Axon Go framework repository itself."
+---
+
+# Axon Framework 开发技能
+
+开始任务前读取仓库根 `AGENTS.md`、`docs/README.md` 与 `docs/project/tasks.md`。
+
+- 文档单一事实源：能力需求+设计+验收在 `docs/architecture/`，使用手册在 `docs/manual/`，任务状态在 `docs/project/tasks.md`，验收快照在 `docs/reviews/`（只读）。
+- 验证命令：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`go test -race ./... -count=1`；生成项目/CLI 改动补 `go test ./scaffold ./cmd/... -count=1` 或 `bash scripts/verify-release.sh`。
+- 框架 CLI 共享 `cmd/internal/axoncli`；`cmd` 为本地兼容入口，`cmd/axon` 为 `go install` 发布入口；内置命令在 `bootstrap/internal/cli`。
+- 模板位于 `scaffold/templates*/` 与 `scaffold/agent_assets/`，输出写入使用原子写；新能力/命令需同步模板、测试、`docs/architecture/`、`docs/manual/` 与 `docs/project/tasks.md`。
+- 外部集成测试未配置环境变量时必须明确 SKIP，禁止把 SKIP 记为通过。

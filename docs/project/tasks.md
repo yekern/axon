@@ -1841,3 +1841,19 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 | F-20 | refresh 锁失权 orphan refresh key | **非问题（待验证，未纳入计划）** | 仅理论时序、未复现；若后续出现可重复现象再作为新问题处理 |
 
 > 说明：既有暂缓事项（access token 无服务端撤销窗口、Session fixation 自动轮换、scaffold upgrade、`Migrator.Fresh` 公共 API guard、`trusted_proxies` 默认收紧、memory rate limiter 硬上限、CSRF Bearer 豁免细化、全局 fallback registry 隔离、`.env` 环境可见性、WebSocket Send 背压、Lease.Acquire 超时/Fencer、StaticHandler/raw 外层中间件、多 guard env 覆盖、T138 强制 drain 强保证）继续保留在文末《暂缓 / 不修改清单》的原因说明中，不重复编号，也不自动转为待办；只有提出明确版本需求时再重新立项。
+
+---
+
+## 阶段 13 · 增量功能（T149）
+
+> 来源：2026-12-18 用户新增需求；不改变阶段 12 收敛结论与既有暂缓清单。
+
+### T149 CLI AI Agent 指南生成（`axon agent:init` / `AGENTS.md` / Skill）（P2）
+
+- **来源**：用户需求「新增命令生成框架 skill / AGENTS.md 方便使用框架开发」；按默认决策确认：命令名 `axon agent:init`、`axon new` 自带 `AGENTS.md`、`--skill` 可选生成 `SKILL.md`、默认拒绝覆盖需 `--force`、框架仓库也可执行。
+- **行为**：新增 `scaffold.GenerateAgentGuide` 与内嵌 `agent_assets/{default,minimal,framework}` 模板，生成项目 `AGENTS.md`（含 module/应用名/模板/框架版本/命令/目录与扩展约定/验证命令，minimal 不宣称不存在的分层与命令）；`axon new` 默认产出 `AGENTS.md`；新增 `axon agent:init [--skill] [--force] [--skill-dir]`，`--skill` 生成含 `name`/`description` frontmatter 的 `SKILL.md`（默认 `.claude/skills/axon/SKILL.md`），目标存在默认报错、`--force` 覆盖，多目标先预检/渲染后原子写；框架仓库（module `github.com/yekern/axon`）生成框架开发版指南。不调用模型/不联网、不改业务代码、不自动探测能力开关。
+- **文件**：`scaffold/agent.go`、`scaffold/agent_assets/**`、`scaffold/scaffold.go`、`scaffold/agent_test.go`、`scaffold/scaffold_test.go`、`scaffold/minimal_test.go`、`cmd/internal/axoncli/agent.go`、`cmd/internal/axoncli/agent_test.go`、`cmd/internal/axoncli/cli.go`、`docs/architecture/agent-guide.md`、`docs/README.md`、`docs/architecture/scaffold.md`、`docs/manual/cli-scaffold.md`
+- **验收线**：`go build ./...`、`go vet ./...`、`go test ./scaffold ./cmd/internal/axoncli -count=1` 通过；default/minimal 生成项目均含匹配模板的 `AGENTS.md`；`agent:init --force --skill` 生成 `AGENTS.md` 与 `SKILL.md`；已有目标无 `--force` 报错且不写任何目标；框架仓库/非项目/损坏 metadata 分支有测试；CLI 冒烟 `go run ./cmd/axon agent:init` 可用。
+- **回归测试**：default/minimal 生成与模板内容边界；`agent:init` 重新生成、覆盖保护、skill 冲突预检、自定义 skill 目录、框架仓库模式、非 Axon 目录；`axon new` 生成项目构建/测试不回归（`scaffold` 集成测试）。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold ./cmd/internal/axoncli -count=1` 全部通过；CLI 冒烟 `axon new` 生成 `AGENTS.md`，`axon agent:init` 无 `--force` 报错、`--force --skill` 生成 `AGENTS.md` 与 `.claude/skills/axon/SKILL.md`。
+- **状态**：已实现

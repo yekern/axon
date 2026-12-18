@@ -20,6 +20,7 @@ demo/
 ├── .env.example                    # 环境变量样例
 ├── .gitignore                      # 忽略 .env、/storage/ 等
 ├── README.md                       # 生成项目的命令/能力速查
+├── AGENTS.md                       # AI 编码助手项目指南（`axon agent:init --force` 可更新）
 │
 ├── app/                            # 业务组合与接线
 │   ├── providers.go                # ServiceProvider 接口 + providerList(...) 聚合 + Commands
