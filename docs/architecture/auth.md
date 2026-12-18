@@ -112,8 +112,8 @@ func CanContext(ctx context.Context, id *support.Identity, authorizer Authorizer
 ```
 
 - **判定流程**（`Can`）：`id := c.Identity()`，nil → false；有 `Policy(resource 类型)` → `policy.Authorize(id, action, resource)`；无 Policy → 回退 `Authorizer.Check(id, []string{action})`。Policy 一旦命中即完全接管(返回 false 也**不会**静默回退 RBAC)。
-- **规范化键**：`RegisterPolicy(resource)` 与 `policyFor(resource)` 共用同一 canonical 规则——转小写并去除下划线/连字符/空格等非字母数字字符(`UserProfile`、`user_profile`、`user-profile` → `userprofile`)；生成项目通过 `AppServiceProvider` 调用 `policies.Bind(app)` 将包内收集的 policy（`make policy UserProfile` 生成 `register("userprofile", &UserProfilePolicy{})`）显式写入 Application-scoped registry，可与 `auth.Can(id, az, "update", &models.UserProfile{})` 命中。相同 canonical 键重复注册替换旧策略，传 nil 移除；生成器仍拒绝覆盖已存在文件。
-- **Context 接入**：`c.Can(action, resource)` 与 `c.CanContext(ctx, action, resource)`（`router/context_auth.go`，从 KV 取 `support.Identity` + `authorizer`，分别委托 `auth.Can`/`auth.CanContext`，默认使用请求 ctx）——`auth` 不 import `router`，`router` 单向 import `auth`。`Can` 在 provider 不可用时 fail-closed 返回 false；需要区分错误用 `CanContext`。
+- **规范化键**：`RegisterPolicy(resource)` 与 `policyFor(resource)` 共用同一 canonical 规则——转小写并去除下划线/连字符/空格等非字母数字字符(`UserProfile`、`user_profile`、`user-profile` → `userprofile`)；生成项目通过 `AppServiceProvider` 调用 `policies.Bind(app)` 将包内收集的 policy（`make policy UserProfile` 生成 `register("userprofile", &UserProfilePolicy{})`）显式写入 Application-scoped registry，可经 `app.PolicyRegistry().Can(id, app.Authorizer(), "update", &models.UserProfile{})` 命中（直接调用 `auth.Can` 只查全局兼容 registry，不会看到 app-scoped policy）。相同 canonical 键重复注册替换旧策略，传 nil 移除；生成器仍拒绝覆盖已存在文件。
+- **Context 接入**：`c.Can(action, resource)` 与 `c.CanContext(ctx, action, resource)`（`router/context_auth.go`，从 KV 取 `support.Identity` + `authorizer`；bootstrap 将 app.PolicyRegistry 绑定到 Router，Context 优先委托 `app.PolicyRegistry().CanContext`，否则回退 `auth.CanContext`，默认使用请求 ctx）——`auth` 不 import `router`，`router` 单向 import `auth`。`Can` 在 provider 不可用时 fail-closed 返回 false；需要区分错误用 `CanContext`。
 - **示例**：`PostPolicy.Authorize` = 管理员短路 || 作者本人；业务 handler 里 `if !c.Can("update", post) { c.Fail(http.ErrForbidden) }`。
 - **定位**：Policy 是**叠加层**，不替代 RBAC——权限码管「类」，Policy 管「实例」。
 

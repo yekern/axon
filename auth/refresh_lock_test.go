@@ -110,6 +110,32 @@ func TestRefreshLockKeyReservedAndClearPreserves(t *testing.T) {
 	}
 }
 
+func TestRefreshLockReleasedWhenCriticalSectionPanics(t *testing.T) {
+	probe := newRefreshProbeCache(t)
+	m := newInternalJWT(t, probe, nil)
+	key := refreshLockKeyPrefix + m.guard + ":" + encodeComponent("u1")
+	func() {
+		defer func() {
+			if got := recover(); got != "boom" {
+				t.Fatalf("panic = %v, want boom", got)
+			}
+		}()
+		_ = m.withUserLock("u1", func(ctx context.Context) error {
+			if !probe.Has(ctx, key) {
+				t.Fatal("refresh lock key was not acquired")
+			}
+			panic("boom")
+		})
+		t.Fatal("withUserLock returned normally after panic")
+	}()
+	if probe.Has(context.Background(), key) {
+		t.Fatal("refresh lock key leaked after callback panic")
+	}
+	if err := m.withUserLock("u1", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("lock after panic recovery: %v", err)
+	}
+}
+
 func TestRefreshLockRenewsWhileCriticalSectionRuns(t *testing.T) {
 	probe := newRefreshProbeCache(t)
 	m := newInternalJWT(t, probe, func(m *JWTManager) {

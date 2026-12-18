@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/yekern/axon/bootstrap/internal/runtime"
 	"github.com/yekern/axon/cache"
 	"github.com/yekern/axon/config"
+	axonlogger "github.com/yekern/axon/logger"
 	"github.com/yekern/axon/middleware"
 	"github.com/yekern/axon/router"
 	"github.com/yekern/axon/session"
@@ -197,6 +200,101 @@ func TestShutdownServerWaitsForSessionSaveBeforeResourceClose(t *testing.T) {
 	if tracked.wroteAfter.Load() {
 		t.Fatal("session Save wrote to cache after resource close hook ran")
 	}
+}
+
+func TestShutdownServerLogsWaitActiveTimeoutBeforeCleanup(t *testing.T) {
+	old := axonlogger.Snapshot()
+	logPath := filepath.Join(t.TempDir(), "shutdown.log")
+	if err := axonlogger.Init(config.LogConfig{
+		Level: "error", Format: "json", Output: "file",
+		File: config.LogFileConfig{Path: logPath, MaxSize: 1, MaxAge: 1, MaxBackups: 1},
+	}); err != nil {
+		t.Fatalf("logger.Init: %v", err)
+	}
+	t.Cleanup(func() {
+		axonlogger.Sync()
+		axonlogger.Restore(old)
+	})
+
+	gin.SetMode(gin.TestMode)
+	app := axon.NewApplication("shutdown-blocked", "0.0.0")
+	r := router.NewRouter("")
+	app.SetRouter(r)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	handlerDone := make(chan struct{})
+	r.GET("/blocked", func(c *router.Context) {
+		close(started)
+		<-release // deliberately ignores request context cancellation
+		close(handlerDone)
+	})
+
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+	srv, addr := startShutdownTestServer(t, r.Handler(), baseCtx)
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, err := http.Get(addr + "/blocked")
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+	waitShutdownSignal(t, started, "blocked handler start")
+
+	var cleanups atomic.Int32
+	var activeDuringCleanup atomic.Int32
+	begin := time.Now()
+	shutdownServer(srv, app, cancelBase, 50*time.Millisecond, func() {
+		cleanups.Add(1)
+		activeDuringCleanup.Store(int32(r.ActiveRequests()))
+	})
+	if elapsed := time.Since(begin); elapsed > 2*time.Second {
+		t.Fatalf("shutdown took %s, want bounded wait", elapsed)
+	}
+	if cleanups.Load() != 1 {
+		t.Fatalf("cleanup calls = %d, want 1", cleanups.Load())
+	}
+	if got := activeDuringCleanup.Load(); got != 1 {
+		t.Fatalf("active handlers during cleanup = %d, want 1", got)
+	}
+	select {
+	case <-handlerDone:
+		t.Fatal("blocked handler exited before release")
+	default:
+	}
+
+	axonlogger.Sync()
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read shutdown log: %v", err)
+	}
+	logText := string(data)
+	if !strings.Contains(logText, "http shutdown timed out waiting for active handlers") {
+		t.Fatalf("missing WaitActive timeout log:\n%s", logText)
+	}
+	if !strings.Contains(logText, `"active_handlers":1`) {
+		t.Fatalf("timeout log missing active handler count:\n%s", logText)
+	}
+	if !strings.Contains(logText, "context deadline exceeded") {
+		t.Fatalf("timeout log missing WaitActive error:\n%s", logText)
+	}
+
+	unblock()
+	select {
+	case <-handlerDone:
+	case <-time.After(time.Second):
+		t.Fatal("blocked handler did not finish after release")
+	}
+	select {
+	case <-clientDone:
+	case <-time.After(time.Second):
+		t.Fatal("blocked client request did not finish")
+	}
+	waitShutdownCondition(t, "active requests drained", func() bool { return r.ActiveRequests() == 0 })
 }
 
 func TestShutdownServerClosesWebSocketBeforeResourceCleanup(t *testing.T) {

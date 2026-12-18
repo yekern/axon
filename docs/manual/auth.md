@@ -143,7 +143,7 @@ func (p *PostPolicy) Authorize(id *support.Identity, action string, resource any
 // var _ = register("post", &PostPolicy{})
 ```
 
-Handler 内:`c.Can("update", post)`(provider 不可用时 fail-closed 返回 false),需要观察错误时用 `c.CanContext(ctx, "update", post) (bool, error)`;或直接 `auth.Can` / `auth.CanContext`。`internal/policies` 由 `AppServiceProvider.Register` 显式 `policies.Bind(app)` 装配到 Application-scoped registry,新增 policy 文件无需改接线。
+Handler 内:`c.Can("update", post)`(provider 不可用时 fail-closed 返回 false),需要观察错误时用 `c.CanContext(ctx, "update", post) (bool, error)`;直接调用请使用 `app.PolicyRegistry().Can(...)` / `CanContext(...)`(直接 `auth.Can`/`auth.CanContext` 只查全局兼容 registry,不会看到 app-scoped policy)。`internal/policies` 由 `AppServiceProvider.Register` 显式 `policies.Bind(app)` 装配到 Application-scoped registry,新增 policy 文件无需改接线。
 
 ## 6. 示例与验证
 

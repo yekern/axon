@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-resty/resty/v2"
 	"go.uber.org/zap"
@@ -20,6 +22,29 @@ import (
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/httpclient"
 )
+
+type gatedReader struct {
+	started   chan struct{}
+	allow     <-chan struct{}
+	once      sync.Once
+	remaining int64
+}
+
+func (r *gatedReader) Read(p []byte) (int, error) {
+	r.once.Do(func() { close(r.started) })
+	<-r.allow
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	for i := range p {
+		p[i] = 's'
+	}
+	r.remaining -= int64(len(p))
+	return len(p), nil
+}
 
 type repeatingBody struct {
 	remaining int64
@@ -72,23 +97,95 @@ func TestRetryReaderBodyBufferIsBounded(t *testing.T) {
 func TestRetryDisabledLeavesLargeReaderBodyStreamable(t *testing.T) {
 	const size = 2 << 20 // larger than the retry replay buffer limit
 	var received atomic.Int64
+	serverHit := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(serverHit)
 		n, _ := io.Copy(io.Discard, r.Body)
 		received.Store(n)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
+	allow := make(chan struct{})
+	var allowOnce sync.Once
+	release := func() { allowOnce.Do(func() { close(allow) }) }
+	defer release()
+	body := &gatedReader{started: make(chan struct{}), allow: allow, remaining: size}
+
 	cfg := fastConfig()
 	cfg.Retry = 0
 	c := httpclient.New(cfg, zap.NewNop())
-	body := strings.NewReader(strings.Repeat("s", size))
-	resp, err := c.R(context.Background()).SetBody(body).Post(srv.URL)
-	if err != nil || resp == nil || resp.StatusCode() != http.StatusOK {
-		t.Fatalf("streaming reader post: resp=%v err=%v", resp, err)
+	respCh := make(chan error, 1)
+	go func() {
+		resp, err := c.R(context.Background()).SetBody(body).Post(srv.URL)
+		if err == nil && (resp == nil || resp.StatusCode() != http.StatusOK) {
+			err = fmt.Errorf("unexpected response %v", resp)
+		}
+		respCh <- err
+	}()
+	select {
+	case <-body.started:
+	case <-time.After(time.Second):
+		t.Fatal("transport never started reading the request body")
+	}
+	select {
+	case <-serverHit:
+		// Headers reached the server while the body reader is still blocked.
+	case <-time.After(500 * time.Millisecond):
+		release()
+		t.Fatal("server did not receive the request before body release; reader was buffered")
+	}
+	release()
+	select {
+	case err := <-respCh:
+		if err != nil {
+			t.Fatalf("streaming reader post: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("streaming post did not finish after body release")
 	}
 	if got := received.Load(); got != size {
 		t.Fatalf("server received %d bytes, want %d", got, size)
+	}
+}
+
+func TestRetryReplaysMultipartFileReader(t *testing.T) {
+	var attempts atomic.Int32
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		data, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(data))
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	cfg := fastConfig()
+	cfg.Retry = 1
+	c := httpclient.New(cfg, zap.NewNop())
+	resp, err := c.R(context.Background()).
+		AddRetryCondition(func(r *resty.Response, err error) bool {
+			return err == nil && r != nil && r.StatusCode() >= 500
+		}).
+		SetFileReader("file", "upload.txt", strings.NewReader("multipart-payload")).
+		Post(srv.URL)
+	if err != nil || resp == nil || resp.StatusCode() != http.StatusOK {
+		t.Fatalf("multipart retry response=%v err=%v", resp, err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("multipart attempts = %d, want 2", attempts.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || !strings.Contains(bodies[0], "multipart-payload") || !strings.Contains(bodies[1], "multipart-payload") {
+		t.Fatalf("multipart replay bodies did not contain payload on both attempts: %q", bodies)
 	}
 }
 

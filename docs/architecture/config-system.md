@@ -69,7 +69,7 @@ func init() { Register(PaymentSection) }
 - 写入路径互斥锁保护，复制受影响的 map 层后一次性原子替换并递增版本号。
 - 单 timer 管理所有段的最早过期时间；到期回调移除 temp 覆盖、重建快照并通知 watcher。
 - `Section.Watch(cfg, func(SectionChange[T]))` 提供强类型变更回调(异步、提交顺序、panic 隔离、cancel 幂等)。覆盖来源变化或值变化都触发；无变化不触发。
-- `Config.Close()` 停止 timer/清空 watcher；Bootstrap 在启动清理 defer 后注册 `OnClose(app.Config().Close)`，失败启动/命令退出/serve 优雅退出均执行。
+- `Config.Close()` 停止 timer、关闭 watcher 并等待 notifyLoop 退出(内部上限 2s)：关闭后不再接纳新的 watcher 回调，pending 变更丢弃；若业务 watcher 阻塞超过上限，Close 有界返回并通过标准 `log` 输出超时与仍在执行的回调数量(不阻塞进程退出)。Bootstrap 在启动清理 defer 后注册 `OnClose(app.Config().Close)`，失败启动/命令退出/serve 优雅退出均执行。
 - 运行时覆盖是**进程内**的；多实例共享动态配置需外部广播后调用各实例 `Section.Set`/`Reset`。静态框架字段(`Database`/`Redis`/`JWT`/router 中间件等)仍是启动快照，不热替换。
 
 ### 2.4 Viper Watch 的取舍

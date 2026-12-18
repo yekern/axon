@@ -167,12 +167,22 @@ func shutdownServer(srv *http.Server, app *axon.Application, cancelBase context.
 
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), grace)
 	if r := app.Router(); r != nil {
-		_ = r.WaitActive(waitCtx)
+		if waitErr := r.WaitActive(waitCtx); waitErr != nil {
+			active := r.ActiveRequests()
+			logger.Error("http shutdown timed out waiting for active handlers; continuing cleanup",
+				zap.Int("active_handlers", active),
+				zap.Error(waitErr),
+				zap.Duration("grace", grace))
+		}
 	}
 	select {
 	case <-wsDone:
 	case <-waitCtx.Done():
-		logger.Error("websocket shutdown timed out")
+		select {
+		case <-wsDone:
+		default:
+			logger.Error("websocket shutdown timed out", zap.Duration("grace", grace))
+		}
 	}
 	waitCancel()
 	if cancelBase != nil {

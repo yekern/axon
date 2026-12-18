@@ -373,7 +373,7 @@ func TestGenerate(t *testing.T) {
 	}
 	// The generated examples package documents and compiles the main capabilities.
 	for file, wants := range map[string][]string{
-		"examples/auth.go":         {"JWT().Default().Sign", "auth.Can("},
+		"examples/auth.go":         {"JWT().Default().Sign", "PolicyRegistry().Can("},
 		"examples/cache.go":        {"app.Cache()", "c.Set(", "lock.New("},
 		"examples/crypto.go":       {"Cipher().Encrypt", "crypt.Encrypted", "HashPasswordDemo"},
 		"examples/notification.go": {"Notifier().Send", "notifications.NewWelcome()"},

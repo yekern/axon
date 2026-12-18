@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T137 已完成,T130、T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T138 全部完成。
 
 ### 任务分类总览
 
@@ -1508,7 +1508,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`config/internal/sections/store.go`、`config/internal/sections/store_test.go`、`config/section_test.go`、`docs/architecture/config-system.md`
 - **依赖**：T109
 - **验收线**：`go test ./config/... -count=1` 与 `-race` 全绿；Close 后不再调用 watcher；并发 Set/Close 无残留 goroutine；Temp TTL、顺序、panic isolation 测试不回归。
-- **回归测试**：慢 watcher + Close、并发 Set/Close、TTL 到期、watcher 顺序/取消/panic、Config.Close 重复调用。**状态**:未开始
+- **回归测试**：慢 watcher + Close、并发 Set/Close、TTL 到期、watcher 顺序/取消/panic、Config.Close 重复调用。**状态**:已实现
 
 ### T131 `database` Cursor token 绑定过滤条件签名（建议修复 · P2）
 - **来源**：第二轮审查 D-02；第一轮 P2-05。
@@ -1572,7 +1572,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`bootstrap/internal/cli/serve.go`、`bootstrap/serve_test.go`、`bootstrap/internal/cli/run_test.go`、`docs/architecture/core-architecture.md`
 - **依赖**：T8、T107
 - **验收线**：`go test ./bootstrap ./bootstrap/internal/cli -count=1` 与 `-race` 全绿；正常 SIGTERM drain、阻塞 handler timeout、WebSocket shutdown 顺序测试通过；超时后 cleanup 行为有明确日志与断言。
-- **回归测试**：`TestServeStarts`、SIGTERM drain、forced timeout handler、WebSocket close、资源 close hook 次数/顺序、cleanup 幂等。**状态**:未开始
+- **回归测试**：`TestServeStarts`、SIGTERM drain、forced timeout handler、WebSocket close、资源 close hook 次数/顺序、cleanup 幂等。**状态**:已实现
 
 ### 阶段 11 总验收
 

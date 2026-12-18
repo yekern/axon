@@ -28,6 +28,8 @@ import (
 const (
 	Topic         = "notifications"
 	ConsumerGroup = "notifications"
+
+	dedupCleanupTimeout = 2 * time.Second
 )
 
 // Notification declares the channels a notification targets and supplies the
@@ -438,7 +440,9 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 		if err := n.sendOne(ctx, raw, &env); err != nil {
 			errs = append(errs, err)
 			if claimed {
-				released, rerr := atomicStore.CompareAndDelete(ctx, key, claimToken)
+				relCtx, relCancel := dedupCleanupContext(ctx)
+				released, rerr := atomicStore.CompareAndDelete(relCtx, key, claimToken)
+				relCancel()
 				if rerr != nil {
 					logger.WithContext(ctx).Warn("notification: dedup claim release failed; channel skipped until TTL expiry",
 						zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(rerr))
@@ -452,7 +456,10 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 		notified[ch] = true
 		done = append(done, ch)
 		if n.dedup != nil && env.ID != "" && !hasAtomic {
-			if err := n.dedup.Set(ctx, key, "1", n.dedupTTL); err != nil {
+			writeCtx, writeCancel := dedupCleanupContext(ctx)
+			err := n.dedup.Set(writeCtx, key, "1", n.dedupTTL)
+			writeCancel()
+			if err != nil {
 				logger.WithContext(ctx).Warn("notification: dedup marker write failed",
 					zap.String("channel", ch), zap.String("notification_id", env.ID), zap.Error(err))
 			}
@@ -485,6 +492,15 @@ func (n *Notifier) Handle(ctx context.Context, msg *queue.Message) error {
 }
 
 const notifiedHeader = "axon:notified"
+
+// dedupCleanupContext detaches cleanup/marker writes from caller cancellation
+// while still bounding the backend operation.
+func dedupCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), dedupCleanupTimeout)
+}
 
 // Consume runs the notification queue consumer (topic notifications, group
 // notifications) until ctx is canceled.

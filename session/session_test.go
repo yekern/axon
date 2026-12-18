@@ -73,6 +73,17 @@ func (c *countingSessionCache) Set(ctx context.Context, key string, value any, t
 	return c.CacheInterface.Set(ctx, key, value, ttl)
 }
 
+type ctxAwareLockSessionCache struct {
+	*hookedSessionCache
+}
+
+func (c *ctxAwareLockSessionCache) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return c.hookedSessionCache.CompareAndDelete(ctx, key, value)
+}
+
 type hookedSessionCache struct {
 	cache.CacheInterface
 	setDelay   time.Duration
@@ -929,6 +940,39 @@ func TestSaveReloadFailureKeepsPendingAndEmitsNoCookie(t *testing.T) {
 	}
 }
 
+func TestSaveAfterSuccessfulStoreIgnoresLateCancellation(t *testing.T) {
+	base := memoryCache(t)
+	cfg := testConfig(60)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := &hookedSessionCache{CacheInterface: base}
+	store.setHook = func(ctx context.Context, key string, value any, ttl time.Duration) error {
+		if err := base.Set(ctx, key, value, ttl); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	}
+	mgr := New(store, cfg)
+	rec := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(rec)
+	gc.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	s := mgr.From(gc)
+	s.Set("k", "v")
+	if err := mgr.Save(gc, s); err != nil {
+		t.Fatalf("Save = %v, want success after persisted write", err)
+	}
+	if _, _, dirty, _, _ := s.state(); dirty {
+		t.Fatal("saved session remained dirty")
+	}
+	ck := sessionCookie(t, rec)
+	healthy := New(base, cfg)
+	loaded := healthy.From(newGin(httptest.NewRecorder(), ck))
+	if got, ok := loaded.Get("k"); !ok || got != "v" {
+		t.Fatalf("persisted value = %v, %v; want v, true", got, ok)
+	}
+}
+
 func TestSyncCookieReadErrorKeepsPendingAndEmitsNoCookie(t *testing.T) {
 	base := memoryCache(t)
 	var failReads atomic.Bool
@@ -1019,14 +1063,14 @@ func TestSessionCacheOperationsHonorContext(t *testing.T) {
 	})
 
 	t.Run("store_cancel", func(t *testing.T) {
-		store := &hookedSessionCache{
+		hook := &hookedSessionCache{
 			CacheInterface: base,
 			setHook: func(ctx context.Context, _ string, _ any, _ time.Duration) error {
 				<-ctx.Done()
 				return ctx.Err()
 			},
 		}
-		mgr := New(store, cfg)
+		mgr := New(&ctxAwareLockSessionCache{hookedSessionCache: hook}, cfg)
 		mgr.cacheOpTimeout = time.Second
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
@@ -1042,6 +1086,9 @@ func TestSessionCacheOperationsHonorContext(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 			t.Fatalf("request cancellation did not stop store wait: %v", elapsed)
+		}
+		if base.Has(context.Background(), sessionLockPrefix+s.ID()) {
+			t.Fatal("canceled Save leaked distributed session lock")
 		}
 		_, _, dirty, _, _ := s.state()
 		if !dirty {

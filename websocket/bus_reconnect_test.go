@@ -100,6 +100,23 @@ func TestRedisBusReconnectsAfterServerRestart(t *testing.T) {
 	})
 }
 
+func TestRedisBusCloseReturnsNilWhileSubscribed(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := newBusClient(mr.Addr())
+	defer client.Close()
+
+	bus := ws.NewRedisBus(client, "ws:close-active")
+	if err := bus.Subscribe(func(ws.Message) {}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	if err := bus.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := bus.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
 func TestRedisBusCloseStopsReconnect(t *testing.T) {
 	addr := reserveBusAddr(t)
 	client := newBusClient(addr)

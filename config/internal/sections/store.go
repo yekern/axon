@@ -3,6 +3,7 @@ package sections
 import (
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"sort"
 	"sync"
@@ -14,6 +15,8 @@ const (
 	SourceConfig  = "config"
 	SourceRuntime = "runtime"
 	SourceTemp    = "temp"
+
+	storeCloseTimeout = 2 * time.Second
 )
 
 type sectionTemp struct {
@@ -60,20 +63,23 @@ type queuedSectionChange struct {
 
 // Store holds merged config section values and runtime/temporary overrides.
 type Store struct {
-	mu       sync.Mutex
-	state    atomic.Pointer[sectionSnapshot]
-	version  uint64
-	base     map[string]any
-	runtime  map[string]any
-	temp     map[string]sectionTemp
-	watchers map[string]map[uint64]*sectionWatcher
-	nextID   uint64
-	pending  []queuedSectionChange
-	cond     *sync.Cond
-	notifyOn bool
-	closed   bool
-	timer    *time.Timer
-	now      func() time.Time
+	mu         sync.Mutex
+	state      atomic.Pointer[sectionSnapshot]
+	version    uint64
+	base       map[string]any
+	runtime    map[string]any
+	temp       map[string]sectionTemp
+	watchers   map[string]map[uint64]*sectionWatcher
+	nextID     uint64
+	pending    []queuedSectionChange
+	cond       *sync.Cond
+	notifyOn   bool
+	notifyDone chan struct{}
+	inflight   int
+	closed     bool
+	timer      *time.Timer
+	now        func() time.Time
+	logf       func(string, ...any)
 }
 
 // NewStore initializes a section store with merged config base values.
@@ -88,6 +94,7 @@ func NewStore(base map[string]any) *Store {
 		temp:     map[string]sectionTemp{},
 		watchers: map[string]map[uint64]*sectionWatcher{},
 		now:      time.Now,
+		logf:     log.Printf,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.state.Store(&sectionSnapshot{
@@ -220,7 +227,12 @@ func (s *Store) Watch(name string, fn func(Change)) (func(), error) {
 	s.watchers[name][id] = w
 	if !s.notifyOn {
 		s.notifyOn = true
-		go s.notifyLoop()
+		done := make(chan struct{})
+		s.notifyDone = done
+		go func() {
+			defer close(done)
+			s.notifyLoop()
+		}()
 	}
 	var once sync.Once
 	cancel := func() {
@@ -237,14 +249,17 @@ func (s *Store) Watch(name string, fn func(Change)) (func(), error) {
 	return cancel, nil
 }
 
-// Close stops timers and watchers; it is idempotent.
+// Close stops timers and watchers, prevents new watcher callbacks from
+// entering, and waits up to storeCloseTimeout for the notify loop to exit.
+// A blocked business watcher cannot hold Close forever; timeout is logged.
+// Close is idempotent.
 func (s *Store) Close() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return
 	}
 	s.closed = true
@@ -258,7 +273,27 @@ func (s *Store) Close() {
 		}
 	}
 	s.watchers = map[string]map[uint64]*sectionWatcher{}
+	s.pending = nil
+	done := s.notifyDone
 	s.cond.Broadcast()
+	s.mu.Unlock()
+	if done == nil {
+		return
+	}
+	timer := time.NewTimer(storeCloseTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		s.mu.Lock()
+		inflight := s.inflight
+		s.mu.Unlock()
+		logf := s.logf
+		if logf == nil {
+			logf = log.Printf
+		}
+		logf("config: section store close timed out after %s; %d watcher callback(s) still running", storeCloseTimeout, inflight)
+	}
 }
 
 func (s *Store) notifyLoop() {
@@ -280,7 +315,17 @@ func (s *Store) notifyLoop() {
 				if !w.active.Load() {
 					continue
 				}
+				s.mu.Lock()
+				if s.closed {
+					s.mu.Unlock()
+					return
+				}
+				s.inflight++
+				s.mu.Unlock()
 				invokeSectionWatcher(w.fn, item.change)
+				s.mu.Lock()
+				s.inflight--
+				s.mu.Unlock()
 			}
 		}
 	}

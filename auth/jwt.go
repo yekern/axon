@@ -369,7 +369,7 @@ var refreshLocalMu sync.Mutex
 // user. Built-in cache backends implement AtomicLockStore; the cross-instance
 // lock uses the unified lease primitive so long critical sections renew their
 // lease and observe ownership loss instead of relying on a fixed TTL.
-func (m *JWTManager) withUserLock(userID string, fn func(context.Context) error) error {
+func (m *JWTManager) withUserLock(userID string, fn func(context.Context) error) (fnErr error) {
 	ls, ok := m.cache.(cache.AtomicLockStore)
 	if !ok {
 		refreshLocalMu.Lock()
@@ -410,38 +410,49 @@ func (m *JWTManager) withUserLock(userID string, fn func(context.Context) error)
 	hb := l.StartHeartbeat(context.Background(), lease.HeartbeatHooks{
 		OnLost: func(error) { cancelRun() },
 	})
-	fnErr := fn(runCtx)
-	cancelRun()
-	hb.Stop()
-	if lostErr := hb.Err(); lostErr != nil || l.Lost() {
-		if lostErr == nil {
-			lostErr = lease.ErrLost
+	defer func() {
+		cancelRun()
+		hb.Stop()
+		if r := recover(); r != nil {
+			// Release before propagating the panic so a callback/cache panic
+			// cannot leak the heartbeat goroutine or hold the user lock until
+			// its TTL expires.
+			relCtx, relCancel := context.WithTimeout(context.Background(), opTimeout)
+			_, _ = l.Release(relCtx)
+			relCancel()
+			panic(r)
 		}
-		lostErr = fmt.Errorf("auth: refresh lock lost: %w", lostErr)
-		if fnErr == nil {
-			return lostErr
+		if lostErr := hb.Err(); lostErr != nil || l.Lost() {
+			if lostErr == nil {
+				lostErr = lease.ErrLost
+			}
+			lostErr = fmt.Errorf("auth: refresh lock lost: %w", lostErr)
+			if fnErr == nil {
+				fnErr = lostErr
+			} else if !errors.Is(fnErr, lease.ErrLost) {
+				fnErr = errors.Join(lostErr, fnErr)
+			}
+			return
 		}
-		if errors.Is(fnErr, lease.ErrLost) {
-			return fnErr
+		relCtx, relCancel := context.WithTimeout(context.Background(), opTimeout)
+		released, relErr := l.Release(relCtx)
+		relCancel()
+		if relErr != nil {
+			if fnErr == nil {
+				fnErr = fmt.Errorf("auth: refresh lock release: %w", relErr)
+			}
+			return
 		}
-		return errors.Join(lostErr, fnErr)
-	}
-	relCtx, relCancel := context.WithTimeout(context.Background(), opTimeout)
-	released, relErr := l.Release(relCtx)
-	relCancel()
-	if relErr != nil {
-		if fnErr != nil {
-			return fnErr
+		if !released {
+			lostErr := fmt.Errorf("auth: refresh lock lost: %w", lease.ErrLost)
+			if fnErr == nil {
+				fnErr = lostErr
+			} else {
+				fnErr = errors.Join(lostErr, fnErr)
+			}
 		}
-		return fmt.Errorf("auth: refresh lock release: %w", relErr)
-	}
-	if !released {
-		lostErr := fmt.Errorf("auth: refresh lock lost: %w", lease.ErrLost)
-		if fnErr == nil {
-			return lostErr
-		}
-		return errors.Join(lostErr, fnErr)
-	}
+	}()
+	fnErr = fn(runCtx)
 	return fnErr
 }
 

@@ -381,9 +381,6 @@ func (m *Manager) storeValuesContext(parent context.Context, id string, values m
 	if err := m.store.Set(ctx, sessionKeyPrefix+id, encoded, m.ttl); err != nil {
 		return fmt.Errorf("session: store values: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("session: store values: %w", err)
-	}
 	return nil
 }
 
@@ -404,9 +401,6 @@ func (m *Manager) deleteContext(parent context.Context, id string) error {
 		return fmt.Errorf("session: delete: %w", err)
 	}
 	if err := m.store.Delete(ctx, sessionKeyPrefix+id); err != nil {
-		return fmt.Errorf("session: delete: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("session: delete: %w", err)
 	}
 	return nil
@@ -535,7 +529,7 @@ func (m *Manager) lockDistributedContext(parent context.Context, id string) (fun
 		case <-timer.C:
 		}
 	}
-	hb := l.StartHeartbeat(parent, lease.HeartbeatHooks{})
+	hb := l.StartHeartbeat(context.WithoutCancel(parent), lease.HeartbeatHooks{})
 	var once sync.Once
 	return func() error {
 		var result error
@@ -548,7 +542,9 @@ func (m *Manager) lockDistributedContext(parent context.Context, id string) (fun
 				result = fmt.Errorf("%w: %v", errSessionLockLost, lostErr)
 				return
 			}
-			relCtx, relCancel := context.WithTimeout(parent, m.effectiveLockOpTimeout())
+			// Release must still clean up the distributed key after the
+			// request context is canceled (client disconnect/deadline).
+			relCtx, relCancel := context.WithTimeout(context.WithoutCancel(parent), m.effectiveLockOpTimeout())
 			ok, err := l.Release(relCtx)
 			relCancel()
 			if err != nil {

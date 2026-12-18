@@ -206,11 +206,14 @@ func (b *redisBus) run(ctx context.Context, handler func(Message), done chan str
 		backoff = defaultBusReconnectMin
 		b.consume(ctx, ps, handler)
 		b.mu.Lock()
-		if b.pubsub == ps {
+		owned := b.pubsub == ps
+		if owned {
 			b.pubsub = nil
 		}
 		b.mu.Unlock()
-		_ = ps.Close()
+		if owned {
+			_ = ps.Close()
+		}
 		if ctx.Err() != nil {
 			return
 		}

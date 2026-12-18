@@ -380,12 +380,22 @@ func (s *Scheduler) completeStop(wait context.Context, done chan struct{}, gen u
 	}
 	s.waitIdle()
 	s.lifeMu.Lock()
-	if s.state == schedulerStopping && s.stopDone == done && s.generation == gen {
-		s.closeLeases()
-		s.state = schedulerStopped
-		s.stopDone, s.stopDeadline = nil, time.Time{}
-		close(done)
+	if s.state != schedulerStopping || s.stopDone != done || s.generation != gen {
+		s.lifeMu.Unlock()
+		return
 	}
+	s.leasesMu.Lock()
+	leases := s.leases
+	s.leases = make(map[string]*jobLease)
+	s.leasesMu.Unlock()
+	s.lifeMu.Unlock()
+	for name, l := range leases {
+		l.shutdown(s, name)
+	}
+	s.lifeMu.Lock()
+	s.state = schedulerStopped
+	s.stopDone, s.stopDeadline = nil, time.Time{}
+	close(done)
 	s.lifeMu.Unlock()
 }
 
@@ -417,16 +427,6 @@ func (s *Scheduler) logStopTimeout(gen uint64) {
 	sort.Strings(names)
 	s.logger.Warn("cron: stop timed out waiting for running jobs; lease retained until jobs finish",
 		zap.Uint64("generation", gen), zap.Strings("jobs", names), zap.Duration("timeout", stopDrainTimeout))
-}
-
-func (s *Scheduler) closeLeases() {
-	s.leasesMu.Lock()
-	leases := s.leases
-	s.leases = make(map[string]*jobLease)
-	s.leasesMu.Unlock()
-	for name, l := range leases {
-		l.shutdown(s, name)
-	}
 }
 
 func (s *Scheduler) hasLeases() bool {

@@ -58,7 +58,16 @@ import (
 	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/factory"
 	"github.com/yekern/axon/seed"
+	"github.com/yekern/axon/support"
+
+	"example.com/demo/examples"
 )
+
+type UserProfile struct{}
+
+type allowProfilePolicy struct{}
+
+func (allowProfilePolicy) Authorize(*support.Identity, string, any) bool { return true }
 
 func TestScopedRegistrations(t *testing.T) {
 	a := axon.NewApplication("scope-check", "0.0.0")
@@ -84,6 +93,10 @@ func TestScopedRegistrations(t *testing.T) {
 	}
 	if containsName(auth.DefaultPolicyRegistry().Names(), "userprofile") {
 		t.Fatal("global policy registry unexpectedly contains userprofile")
+	}
+	a.RegisterPolicy("userprofile", allowProfilePolicy{})
+	if !examples.CanUpdate(a, &support.Identity{UserID: "u1"}, &UserProfile{}) {
+		t.Fatal("examples.CanUpdate did not use the Application-scoped policy registry")
 	}
 }
 

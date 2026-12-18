@@ -2,7 +2,6 @@ package examples
 
 import (
 	"github.com/yekern/axon"
-	"github.com/yekern/axon/auth"
 	"github.com/yekern/axon/support"
 )
 
@@ -15,8 +14,8 @@ func IssueToken(app *axon.Application, userID string) (access, refresh string, e
 	})
 }
 
-// CanUpdate demonstrates resource-level Policy (registered via
-// auth.RegisterPolicy) with RBAC permission fallback.
+// CanUpdate demonstrates Application-scoped resource-level Policy (registered
+// via policies.Bind(app)) with RBAC permission fallback.
 func CanUpdate(app *axon.Application, id *support.Identity, resource any) bool {
-	return auth.Can(id, app.Authorizer(), "update", resource)
+	return app.PolicyRegistry().Can(id, app.Authorizer(), "update", resource)
 }

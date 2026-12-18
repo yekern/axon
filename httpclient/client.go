@@ -15,7 +15,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -38,6 +41,10 @@ const (
 	// when retries are enabled. Larger bodies fail before any network I/O
 	// instead of being read unboundedly into memory.
 	maxRetryBodyBytes = 1 << 20
+	// internalRequestBodyHeader carries a one-shot transport handoff token for
+	// streaming reader bodies or deferred oversized-body errors. The
+	// RoundTripper removes it before the request leaves the process.
+	internalRequestBodyHeader = "X-Axon-Internal-Request-State"
 )
 
 // Error is returned for non-2xx HTTP responses. It carries the status code and
@@ -62,6 +69,8 @@ type Client struct {
 	timeout          time.Duration
 	retry            int
 	maxResponseBytes int64
+	requestStates    *sync.Map
+	requestStateSeq  atomic.Uint64
 }
 
 // New builds a client from cfg. Safety defaults apply for zero timeout /
@@ -130,8 +139,12 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 			MinVersion:         tls.VersionTLS12,
 		},
 	}
+	requestStates := &sync.Map{}
 	hc := &http.Client{
-		Transport:     &safeRoundTripper{base: transport, policy: policy},
+		Transport: &requestStateRoundTripper{
+			base:   &safeRoundTripper{base: transport, policy: policy},
+			states: requestStates,
+		},
 		CheckRedirect: policy.checkRedirect,
 	}
 	r := resty.NewWithClient(hc)
@@ -139,8 +152,11 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.SetRetryCount(retry)
 	r.SetRetryWaitTime(wait)
 	r.SetRetryMaxWaitTime(maxWait)
-	// Keep resty's RetryResetReaders disabled: resty v2.17.2 dereferences a
-	// nil response when a request retry condition fires on a pre-send error.
+	// Multipart file/field readers are reset by resty between retries. Our
+	// oversized-body errors are returned by the RoundTripper (which gives
+	// resty a non-nil response) so retry conditions cannot hit resty's nil
+	// response dereference on that path.
+	r.SetRetryResetReaders(true)
 	r.SetResponseBodyLimit(int(maxResponseBytes))
 	r.SetLogger(restyLogger{log: log})
 	c := &Client{
@@ -149,20 +165,33 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 		timeout:          time.Duration(timeoutSec) * time.Second,
 		retry:            retry,
 		maxResponseBytes: maxResponseBytes,
+		requestStates:    requestStates,
 	}
 	r.AddRetryCondition(c.shouldRetry)
 	r.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
-		// Force-disable resty's debug dumps (they include headers/bodies) and
-		// buffer io.Reader bodies on the first attempt so retries replay them.
-		// The buffer is bounded: oversized readers fail before any request is
-		// sent instead of being read unboundedly into memory. With retries
-		// disabled there is nothing to replay, so streaming readers are left
-		// untouched.
+		// Force-disable resty's debug dumps (they include headers/bodies).
 		req.Debug = false
-		if rejected, ok := req.Body.(*rejectedBody); ok {
-			return rejected.err
+		if req.Header != nil && req.Header.Get(internalRequestBodyHeader) != "" {
+			// A body state was already prepared on the first attempt (for
+			// example an oversized retry body). Keep a safe placeholder so
+			// resty never tries to read the rejected/streaming reader.
+			req.Body = []byte{}
+			return nil
 		}
-		if c.retry <= 0 || req.Attempt > 1 {
+		if c.retry <= 0 {
+			if rd, ok := req.Body.(io.Reader); ok && supportsStreamingBody(req.Method) && shouldRelayRawReader(rd) {
+				if req.Header == nil {
+					req.Header = make(http.Header)
+				}
+				if req.Header.Get("Content-Type") == "" {
+					req.Header.Set("Content-Type", readerContentType(rd))
+				}
+				c.setRequestBodyState(req, &requestBodyState{body: asReadCloser(rd)})
+				req.Body = []byte{}
+			}
+			return nil
+		}
+		if req.Attempt > 1 {
 			return nil
 		}
 		rd, ok := req.Body.(io.Reader)
@@ -171,22 +200,151 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 		}
 		data, err := readRetryBody(rd)
 		if err != nil {
-			req.Body = &rejectedBody{err: err}
-			return err
+			// Defer the error to the RoundTripper: resty then returns a
+			// non-nil Response, keeping RetryResetReaders safe when a user
+			// retry condition fires on this pre-send error.
+			c.setRequestBodyState(req, &requestBodyState{err: err})
+			req.Body = []byte{}
+			return nil
 		}
 		req.Body = data
 		return nil
 	})
+	r.OnAfterResponse(func(_ *resty.Client, resp *resty.Response) error {
+		if resp != nil {
+			c.cleanupRequestBodyState(resp.Request)
+		}
+		return nil
+	})
 	r.OnAfterResponse(c.logResponse)
+	r.OnError(func(req *resty.Request, _ error) {
+		c.cleanupRequestBodyState(req)
+	})
 	return c
 }
 
-// rejectedBody replaces an unretryable reader body after the bounded-buffer
-// check failed so retries (including user retry conditions) fail with the same
-// error instead of sending a partially consumed stream.
-type rejectedBody struct{ err error }
+// requestBodyState carries either a streaming reader body or a deferred
+// pre-send error from the resty hook to the transport layer.
+type requestBodyState struct {
+	body io.ReadCloser
+	err  error
+}
 
-func (b *rejectedBody) Read([]byte) (int, error) { return 0, b.err }
+// requestStateRoundTripper applies internal request body handoffs before the
+// safe round tripper and removes the internal marker header from outgoing
+// HTTP requests.
+type requestStateRoundTripper struct {
+	base   http.RoundTripper
+	states *sync.Map
+}
+
+func (t *requestStateRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil {
+		return t.base.RoundTrip(req)
+	}
+	token := req.Header.Get(internalRequestBodyHeader)
+	if token == "" {
+		return t.base.RoundTrip(req)
+	}
+	req.Header.Del(internalRequestBodyHeader)
+	raw, ok := t.states.Load(token)
+	if !ok {
+		return nil, errors.New("httpclient: internal request body state missing")
+	}
+	st, ok := raw.(*requestBodyState)
+	if !ok || st == nil {
+		return nil, errors.New("httpclient: invalid internal request body state")
+	}
+	if st.err != nil {
+		return nil, st.err
+	}
+	if _, loaded := t.states.LoadAndDelete(token); !loaded {
+		return nil, errors.New("httpclient: internal request body state already consumed")
+	}
+	req.Body = st.body
+	req.ContentLength = -1
+	req.GetBody = nil
+	req.Header.Del("Content-Length")
+	resp, err := t.base.RoundTrip(req)
+	if err != nil && req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return resp, err
+}
+
+func (t *requestStateRoundTripper) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func (c *Client) setRequestBodyState(req *resty.Request, st *requestBodyState) {
+	if req.Header == nil {
+		req.Header = make(http.Header)
+	}
+	token := fmt.Sprintf("axon-%d", c.requestStateSeq.Add(1))
+	c.requestStates.Store(token, st)
+	req.Header.Set(internalRequestBodyHeader, token)
+}
+
+func (c *Client) cleanupRequestBodyState(req *resty.Request) {
+	if c == nil || c.requestStates == nil || req == nil || req.Header == nil {
+		return
+	}
+	token := req.Header.Get(internalRequestBodyHeader)
+	if token == "" {
+		return
+	}
+	if raw, ok := c.requestStates.LoadAndDelete(token); ok {
+		if st, _ := raw.(*requestBodyState); st != nil && st.body != nil {
+			_ = st.body.Close()
+		}
+	}
+	req.Header.Del(internalRequestBodyHeader)
+}
+
+func supportsStreamingBody(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func shouldRelayRawReader(rd io.Reader) bool {
+	if rd == http.NoBody {
+		return false
+	}
+	switch rd.(type) {
+	case *bytes.Buffer, *bytes.Reader, *strings.Reader:
+		return false
+	default:
+		return true
+	}
+}
+
+func asReadCloser(rd io.Reader) io.ReadCloser {
+	if rc, ok := rd.(io.ReadCloser); ok {
+		return rc
+	}
+	return io.NopCloser(rd)
+}
+
+// readerContentType mirrors resty's DetectContentType for the reader types
+// that are relayed to the transport (standard buffer/string readers are left
+// to resty/net/http).
+func readerContentType(rd io.Reader) string {
+	v := reflect.ValueOf(rd)
+	if !v.IsValid() {
+		return "text/plain; charset=utf-8"
+	}
+	v = reflect.Indirect(v)
+	if !v.IsValid() {
+		return "text/plain; charset=utf-8"
+	}
+	switch v.Kind() {
+	case reflect.Struct, reflect.Map, reflect.Slice:
+		return "application/json"
+	default:
+		return "text/plain; charset=utf-8"
+	}
+}
 
 func readRetryBody(rd io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(rd, maxRetryBodyBytes+1))

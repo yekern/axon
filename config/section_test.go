@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -352,6 +354,49 @@ timeout = "5s"
 	if _, err := section.Get(cfg); err != nil {
 		t.Fatalf("Get after Close should still read snapshot: %v", err)
 	}
+}
+
+func TestSectionCloseBoundedWithBlockedWatcher(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	writeFile(t, cfgPath, "")
+	section := testPaymentSection()
+	cfg, err := config.Load(cfgPath, config.WithSections(section))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	var calls atomic.Int32
+	cancel, err := section.Watch(cfg, func(config.SectionChange[paymentConfig]) {
+		calls.Add(1)
+		startOnce.Do(func() { close(started) })
+		<-release
+	})
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	defer cancel()
+	if err := section.Set(cfg, paymentConfig{Driver: "wechat"}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not start")
+	}
+	start := time.Now()
+	cfg.Close()
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("Config.Close waited %v for blocked watcher, want bounded", elapsed)
+	}
+	close(release)
+	time.Sleep(30 * time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("watcher calls after Close = %d, want 1", got)
+	}
+	cfg.Close()
 }
 
 func TestSectionWatchPanicIsolationAndOrder(t *testing.T) {
