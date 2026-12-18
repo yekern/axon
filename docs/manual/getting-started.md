@@ -32,6 +32,7 @@ SQLite 是生成项目的默认数据库（`storage/app.db`），不需要额外
 
 ```bash
 go install github.com/yekern/axon/cmd/axon@latest
+axon --version    # 验证已安装版本（发布安装返回对应 tag；本地源码构建返回本地 VCS 版本或 dev）
 axon --help
 axon new          # 无参数列出可用模板
 ```

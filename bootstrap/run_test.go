@@ -258,9 +258,28 @@ func TestNewRootCommandSubcommands(t *testing.T) {
 	for _, c := range root.Commands() {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"serve", "migrate", "migrate:rollback", "migrate:status", "migrate:fresh", "routes:list", "docs:generate", "key:generate", "seed"} {
+	for _, want := range []string{"serve", "migrate", "migrate:rollback", "migrate:status", "migrate:fresh", "routes:list", "docs:generate", "key:generate", "seed", "version"} {
 		if !names[want] {
 			t.Fatalf("missing subcommand %q", want)
+		}
+	}
+}
+
+func TestNewRootCommandVersion(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"version"}} {
+		root, err := bootstrap.NewRootCommand(bootstrap.Options{Name: "demo", Version: "1.2.3"})
+		if err != nil {
+			t.Fatalf("NewRootCommand: %v", err)
+		}
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if got := strings.TrimSpace(out.String()); got != "demo version 1.2.3" {
+			t.Fatalf("%v output = %q, want %q", args, got, "demo version 1.2.3")
 		}
 	}
 }

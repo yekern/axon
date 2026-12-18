@@ -16,6 +16,7 @@
 | `axon agent:init [--skill] [--force] [--skill-dir dir]` | 在当前 Axon 项目根目录生成/更新 `AGENTS.md`;`--skill` 额外生成 `SKILL.md`(默认 `.claude/skills/axon/SKILL.md`);目标已存在默认拒绝,`--force` 覆盖 |
 | `axon key:generate` | 输出 `.env` 兼容的 `AXON_APP_KEY=base64:...` 与 `AXON_JWT_GUARDS_DEFAULT_SECRET=...`(独立命令,不需要配置/DB;也可在项目内 `go run . key:generate`) |
 | `axon crypt:reencrypt`（别名 `reencrypt`） | 批量重加密 `crypt.Encrypted` 列；支持 `--dry-run`、`--force`、`--backup-file`、`--rollback-file`、`--error-file`（见 [crypt.md](crypt.md)） |
+| `axon --version` / `axon -v` / `axon version` | 输出版本号；`go install ...@latest` 安装的二进制从 build info 读取对应 tag，本地源码构建读取本地 VCS 版本，缺少版本信息时输出 `dev` |
 
 - `--config <path>` 全局 flag 指定配置文件(默认 `./config.toml`);命令惰性 boot,`key:generate`/`help` 不需要加载配置/DB。
 

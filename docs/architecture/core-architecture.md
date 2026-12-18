@@ -430,6 +430,7 @@ type CommandProvider interface {
 | `new` | T9 | 脚手架骨架生成 |
 | `make` | T9b | 文件生成（18 类构件，见 scaffold.md） |
 | `seed` | T28 | 数据填充（factory/seeder） |
+| `--version` / `version` | T150 | 输出版本号（发布安装读取 build info 的真实 tag；本地源码构建读取本地 VCS 版本，缺少版本信息时输出 `dev`） |
 
 根命令 `axon` 由 T8 建（`cmd/` 包 + 内置子命令）；`new`/`make`/`seed` 分别由 T9/T9b/T28 注册。业务命令经 `CommandProvider.Register` 注入，享受同一套 app/logger/config。
 

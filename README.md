@@ -27,6 +27,7 @@ docker run --rm -d --name axon-redis -p 6379:6379 redis:7-alpine
 
 ```bash
 go install github.com/yekern/axon/cmd/axon@latest
+axon --version              # 验证已安装版本（发布安装返回对应 tag；本地源码构建返回本地 VCS 版本或 dev）
 axon --help
 axon new                    # 无参数时列出可用模板
 ```

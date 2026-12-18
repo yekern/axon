@@ -42,8 +42,13 @@ func Run(p Params) error {
 // --config). key:generate and business commands that never call boot() stay
 // standalone. The app is booted at most once (sync.Once).
 func NewRootCommand(p Params) (*cobra.Command, error) {
+	version := p.Version
+	if version == "" {
+		version = "dev"
+	}
 	root := &cobra.Command{
 		Use:           p.Name,
+		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -95,6 +100,7 @@ func NewRootCommand(p Params) (*cobra.Command, error) {
 		newKeygenCmd(),
 		newSeedCmd(minimalBoot),
 		reencrypt.NewCommand(minimalBoot),
+		newVersionCmd(p.Name, version),
 	)
 
 	// Business commands register against the lazy boot closure (no eager boot).

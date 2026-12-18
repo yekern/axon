@@ -1857,3 +1857,13 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **回归测试**：default/minimal 生成与模板内容边界；`agent:init` 重新生成、覆盖保护、skill 冲突预检、自定义 skill 目录、框架仓库模式、非 Axon 目录；`axon new` 生成项目构建/测试不回归（`scaffold` 集成测试）。
 - **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./scaffold ./cmd/internal/axoncli -count=1` 全部通过；CLI 冒烟 `axon new` 生成 `AGENTS.md`，`axon agent:init` 无 `--force` 报错、`--force --skill` 生成 `AGENTS.md` 与 `.claude/skills/axon/SKILL.md`。
 - **状态**：已实现
+
+### T150 CLI 版本输出（`axon --version` / `-v` / `axon version`）（P2）
+
+- **来源**：2026-12-18 用户需求「CLI 支持 version 输出版本号，便于验证 go install 是否最新」。
+- **行为**：框架 CLI 版本不再硬编码，默认从 Go build info 解析 `go install ...@vX.Y.Z` 的模块版本（本地源码构建读取本地 VCS 版本如 `v0.2.2+dirty`，缺少版本信息时输出 `dev`），仍支持 `-ldflags -X github.com/yekern/axon/cmd/internal/axoncli.Version=...` 覆盖；root command 设置 `Version` 后自动支持 `--version`/`-v`，并新增 `version` 子命令；`bootstrap.NewRootCommand` 同步让生成项目支持 `--version`/`version` 输出应用版本。不改变其他命令行为。
+- **文件**：`cmd/internal/axoncli/cli.go`、`cmd/internal/axoncli/cli_test.go`、`bootstrap/internal/cli/root.go`、`bootstrap/internal/cli/version.go`、`bootstrap/run_test.go`、`README.md`、`docs/manual/{getting-started.md,cli-scaffold.md}`、`docs/architecture/core-architecture.md`
+- **验收线**：`go build ./...`、`go vet ./...`、`go test ./bootstrap ./cmd/internal/axoncli -count=1` 通过；本地 `axon --version`/`-v`/`version` 输出一致的 build info 版本（无版本信息时为 `dev`）；`go install ...@vX.Y.Z` 安装后输出对应 tag；生成项目 `go run . --version`/`version` 输出应用版本。
+- **回归测试**：`--version`/`-v`/`version` 三入口输出一致；无版本配置时回退 `dev`；root 子命令集合包含 `version`。
+- **验收结果**：2026-12-18 执行 `go build ./...`、`go vet ./...`、`go test ./bootstrap ./cmd/internal/axoncli -count=1` 全部通过；本地源码构建 `--version`/`-v`/`version` 均输出 `axon version v0.2.2+dirty`（build info VCS 版本）。
+- **状态**：已实现
