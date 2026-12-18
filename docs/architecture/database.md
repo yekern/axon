@@ -135,7 +135,7 @@ type CursorResult[T any] struct {
 
 - **定位**：Repository 只收高频样板（CRUD/分页/软删/事务），**不做 gorm DSL 的重写**——join/group/子查询/复杂 where 用 `DB()` 逃逸回裸 gorm。避免把 gorm 再包一层不完整的查询语言。
 - **分页与 HTTP 层联动**：`List` 的 offset 分页与 `Context.Paginate` 对应；`ListCursor` 的 keyset 分页与 `Context.CursorPaginate`/`Context.SuccessCursor` 对应。
-- **游标分页实现**：按 `Order` + 自动补齐的主键 tie-breaker 构造 keyset 条件；同一方向用 SQL 行值比较 `(col1,col2) < (?,?)`（可走索引范围扫描），混合 `ASC/DESC` 用 `(a > ?) OR (a = ? AND b < ?)` 展开；游标为 base64url JSON（版本+排序列签名+按类型编码的列值，长度上限 4KiB），校验 `Order` 不匹配/损坏/非法列即返回错误；一次取 `Limit+1` 计算 `HasMore`，默认不执行 `COUNT`；排序列出现 NULL 时拒绝生成游标（避免跨数据库 NULL 排序歧义，提示改用非空排序列或 offset 分页）；排序字段值须在翻页期间保持稳定。
+- **游标分页实现**：按 `Order` + 自动补齐的主键 tie-breaker 构造 keyset 条件；同一方向用 SQL 行值比较 `(col1,col2) < (?,?)`（可走索引范围扫描），混合 `ASC/DESC` 用 `(a > ?) OR (a = ? AND b < ?)` 展开；游标为 base64url JSON（v2：版本+排序列签名+过滤条件签名+按类型编码的列值，长度上限 4KiB），校验 `Order` 不匹配、过滤签名不匹配、损坏、非法列或旧版本 token 即返回错误；过滤签名是 `Where`/`Like`/`WithTrashed` 的规范化 SHA-256 摘要（map 键排序、标量值归一），`Preload`/`IncludeTotal`/`Limit` 不参与签名，不影响行集；一次取 `Limit+1` 计算 `HasMore`，默认不执行 `COUNT`；排序列出现 NULL 时拒绝生成游标（避免跨数据库 NULL 排序歧义，提示改用非空排序列或 offset 分页）；排序字段值须在翻页期间保持稳定。v1 游标无过滤签名，升级后直接拒绝（`unsupported cursor version`），客户端需从首页重新分页。
 - **事务**：`Transaction(ctx, fn)` 把事务绑到 `fn` 的 ctx，`fn` 内调用同一 Repository 的任意方法自动走事务（事务传播，Laravel-for-Go 模型）；跨表事务同理，方法内 `resolveDB(ctx, …)` 取事务连接；`From(ctx)`/`DB()` 逃逸回裸 gorm。
 - **路由参数绑定与数据层解耦(T87)**：数据层只保留纯查询 API 和 neutral 参数接口,不再直接依赖 gin / `axon/http`：
 

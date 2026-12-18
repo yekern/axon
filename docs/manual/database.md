@@ -104,7 +104,9 @@ res, err := repo.List(ctx, database.Query{
 
 // cursor/keyset 分页（信息流/大表；无 Offset 漂移、默认不执行 COUNT）
 // Order 支持列 + ASC/DESC；缺少主键时自动追加主键作为 tie-breaker（方向跟随最后一项）。
-// 排序字段需非 NULL 且分页期间保持稳定；Where/Like/Order 必须与上一页一致。
+// 排序字段需非 NULL 且分页期间保持稳定；Where/Like/WithTrashed 必须与上一页一致。
+// 游标绑定规范化过滤签名：改过滤/排序返回 invalid cursor 错误；Preload 不影响行集，不参与签名。
+// v1 游标已拒绝（unsupported cursor version），升级后从首页重新分页。
 cursorRes, err := repo.ListCursor(ctx, database.CursorQuery{
     Limit:        20,                 // 默认 20，上限 100
     Cursor:       "",                 // 首页传空；下一页传上一页的 NextCursor

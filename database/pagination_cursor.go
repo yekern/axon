@@ -21,7 +21,10 @@ import (
 )
 
 const (
-	cursorTokenVersion  = 1
+	// cursorTokenVersion 2 adds the filter signature field. Version 1 tokens
+	// are rejected so callers restart pagination instead of silently mixing
+	// pages from different filters.
+	cursorTokenVersion  = 2
 	maxCursorTokenBytes = 4096
 	maxCursorOrderTerms = 8
 )
@@ -64,6 +67,7 @@ type cursorValue struct {
 type cursorToken struct {
 	Version int           `json:"v"`
 	Order   string        `json:"o"`
+	Filter  string        `json:"f"`
 	Values  []cursorValue `json:"a"`
 }
 
@@ -102,6 +106,10 @@ func (r *Repository[T]) ListCursor(ctx context.Context, q CursorQuery) (*CursorR
 	if err != nil {
 		return nil, err
 	}
+	filterSig, err := cursorFilterSignature(q.Where, q.Like, q.WithTrashed)
+	if err != nil {
+		return nil, err
+	}
 	limit := q.Limit
 	if limit < 1 {
 		limit = DefaultPageSize
@@ -118,6 +126,9 @@ func (r *Repository[T]) ListCursor(ctx context.Context, q CursorQuery) (*CursorR
 		}
 		if tok.Order != order.Signature {
 			return nil, fmt.Errorf("database: cursor order mismatch (cursor %q, query %q)", tok.Order, order.Signature)
+		}
+		if tok.Filter != filterSig {
+			return nil, fmt.Errorf("database: invalid cursor filter mismatch (cursor %q, query %q)", tok.Filter, filterSig)
 		}
 		if len(tok.Values) != len(order.Terms) {
 			return nil, errors.New("database: cursor has wrong number of order values")
@@ -183,7 +194,7 @@ func (r *Repository[T]) ListCursor(ctx context.Context, q CursorQuery) (*CursorR
 		if hasNull {
 			return nil, errors.New("database: ordered column contains NULL values; cursor pagination requires non-NULL sort columns")
 		}
-		next, nerr := encodeCursorItem(ctx, order, items[len(items)-1])
+		next, nerr := encodeCursorItem(ctx, order, filterSig, items[len(items)-1])
 		if nerr != nil {
 			return nil, nerr
 		}
@@ -352,7 +363,7 @@ func (o cursorOrder) keysetAfter(dialector gorm.Dialector, values []cursorValue)
 	return "(" + strings.Join(clauses, " OR ") + ")", args, nil
 }
 
-func encodeCursorItem(ctx context.Context, order cursorOrder, item any) (string, error) {
+func encodeCursorItem(ctx context.Context, order cursorOrder, filterSig string, item any) (string, error) {
 	rv := reflect.ValueOf(item)
 	if !rv.IsValid() {
 		return "", errors.New("database: cannot encode cursor for nil item")
@@ -366,7 +377,7 @@ func encodeCursorItem(ctx context.Context, order cursorOrder, item any) (string,
 		}
 		values[i] = cv
 	}
-	payload, err := json.Marshal(cursorToken{Version: cursorTokenVersion, Order: order.Signature, Values: values})
+	payload, err := json.Marshal(cursorToken{Version: cursorTokenVersion, Order: order.Signature, Filter: filterSig, Values: values})
 	if err != nil {
 		return "", fmt.Errorf("database: encode cursor: %w", err)
 	}
@@ -498,6 +509,9 @@ func decodeCursorToken(token string) (*cursorToken, error) {
 	}
 	if tok.Order == "" {
 		return nil, errors.New("database: cursor missing order signature")
+	}
+	if tok.Filter == "" {
+		return nil, errors.New("database: invalid cursor: missing filter signature")
 	}
 	return &tok, nil
 }

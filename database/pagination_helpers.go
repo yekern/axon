@@ -1,6 +1,8 @@
 package database
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -62,6 +64,25 @@ func validatePreloads(preloads []string) error {
 		}
 	}
 	return nil
+}
+
+// cursorFilterSignature returns a stable digest of the cursor filters that
+// define the matching row set. encoding/json sorts map keys and normalizes
+// scalar/time/bytes values, so equivalent filters built in a different order
+// share a signature. Preload and IncludeTotal intentionally do not participate
+// because they do not change which rows belong to the keyset walk.
+func cursorFilterSignature(where map[string]any, like map[string]string, withTrashed bool) (string, error) {
+	type filter struct {
+		Where       map[string]any    `json:"where,omitempty"`
+		Like        map[string]string `json:"like,omitempty"`
+		WithTrashed bool              `json:"with_trashed,omitempty"`
+	}
+	payload, err := json.Marshal(filter{Where: where, Like: like, WithTrashed: withTrashed})
+	if err != nil {
+		return "", fmt.Errorf("database: invalid cursor filter value: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return fmt.Sprintf("sha256:%x", sum), nil
 }
 
 func applyWhereLike(db *gorm.DB, where map[string]any, like map[string]string) *gorm.DB {

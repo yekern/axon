@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +203,101 @@ func TestListCursorFiltersAndSoftDelete(t *testing.T) {
 	all, err := repo.ListCursor(ctx, database.CursorQuery{Limit: 10, WithTrashed: true})
 	if err != nil || len(all.Items) != 5 {
 		t.Fatalf("cursor WithTrashed len=%d err=%v", len(all.Items), err)
+	}
+}
+
+func TestListCursorFilterSignatureBinding(t *testing.T) {
+	repo, ctx := seedCursorUsers(t)
+
+	page1, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Order: "age DESC", Where: map[string]any{"age": 20},
+	})
+	if err != nil || page1.Items[0].ID != 4 || !page1.HasMore {
+		t.Fatalf("filter page1 = %+v err=%v", page1, err)
+	}
+	// Same filter (including an equivalent numeric type) continues normally.
+	page2, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Cursor: page1.NextCursor, Order: "age DESC", Where: map[string]any{"age": int64(20)},
+	})
+	if err != nil || page2.Items[0].ID != 2 || !page2.HasMore {
+		t.Fatalf("filter page2 = %+v err=%v", page2, err)
+	}
+
+	for name, q := range map[string]database.CursorQuery{
+		"where changed": {
+			Limit: 1, Cursor: page1.NextCursor, Order: "age DESC", Where: map[string]any{"age": 10},
+		},
+		"where removed": {
+			Limit: 1, Cursor: page1.NextCursor, Order: "age DESC",
+		},
+		"like added": {
+			Limit: 1, Cursor: page1.NextCursor, Order: "age DESC",
+			Where: map[string]any{"age": 20}, Like: map[string]string{"name": "a"},
+		},
+	} {
+		if _, err := repo.ListCursor(ctx, q); err == nil ||
+			!strings.Contains(err.Error(), "invalid cursor") ||
+			!strings.Contains(err.Error(), "filter mismatch") {
+			t.Fatalf("%s error = %v, want invalid cursor filter mismatch", name, err)
+		}
+	}
+
+	like1, err := repo.ListCursor(ctx, database.CursorQuery{Limit: 1, Like: map[string]string{"name": "a"}})
+	if err != nil || like1.Items[0].ID != 4 || !like1.HasMore {
+		t.Fatalf("like page1 = %+v err=%v", like1, err)
+	}
+	like2, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Cursor: like1.NextCursor, Like: map[string]string{"name": "a"},
+	})
+	if err != nil || like2.Items[0].ID != 3 {
+		t.Fatalf("like page2 = %+v err=%v", like2, err)
+	}
+	if _, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Cursor: like1.NextCursor, Like: map[string]string{"name": "e"},
+	}); err == nil || !strings.Contains(err.Error(), "filter mismatch") {
+		t.Fatalf("like mismatch error = %v", err)
+	}
+
+	base, err := repo.ListCursor(ctx, database.CursorQuery{Limit: 1})
+	if err != nil || !base.HasMore {
+		t.Fatalf("base page = %+v err=%v", base, err)
+	}
+	if _, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Cursor: base.NextCursor, WithTrashed: true,
+	}); err == nil || !strings.Contains(err.Error(), "filter mismatch") {
+		t.Fatalf("with_trashed mismatch error = %v", err)
+	}
+
+	// Map key order is normalized, so equivalent multi-key filters match.
+	for _, row := range []user{
+		{Model: database.Model{ID: 6}, Name: "same", Age: 40},
+		{Model: database.Model{ID: 7}, Name: "same", Age: 40},
+	} {
+		if err := repo.Create(ctx, &row); err != nil {
+			t.Fatalf("create %d: %v", row.ID, err)
+		}
+	}
+	multi1, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Where: map[string]any{"name": "same", "age": 40},
+	})
+	if err != nil || multi1.Items[0].ID != 7 || !multi1.HasMore {
+		t.Fatalf("multi-key page1 = %+v err=%v", multi1, err)
+	}
+	multi2, err := repo.ListCursor(ctx, database.CursorQuery{
+		Limit: 1, Cursor: multi1.NextCursor, Where: map[string]any{"age": 40, "name": "same"},
+	})
+	if err != nil || multi2.Items[0].ID != 6 || multi2.HasMore {
+		t.Fatalf("multi-key page2 = %+v err=%v", multi2, err)
+	}
+
+	// Legacy v1 tokens and v2 tokens without a filter signature are rejected.
+	v1 := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"o":"id desc","a":[{"k":"uint","v":"7"}]}`))
+	if _, err := repo.ListCursor(ctx, database.CursorQuery{Cursor: v1}); err == nil || !strings.Contains(err.Error(), "version") {
+		t.Fatalf("legacy v1 cursor error = %v", err)
+	}
+	noFilter := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"o":"id desc","a":[{"k":"uint","v":"7"}]}`))
+	if _, err := repo.ListCursor(ctx, database.CursorQuery{Cursor: noFilter}); err == nil || !strings.Contains(err.Error(), "missing filter signature") {
+		t.Fatalf("missing filter signature error = %v", err)
 	}
 }
 
