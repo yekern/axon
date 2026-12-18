@@ -434,3 +434,180 @@ func TestHandleLegacyCacheFallbackSkipsDeliveredChannel(t *testing.T) {
 		t.Fatal("legacy fallback did not write dedup marker")
 	}
 }
+
+type toggledPanicMailer struct {
+	panicOn atomic.Bool
+	calls   atomic.Int32
+}
+
+func (m *toggledPanicMailer) Send(context.Context, mail.Message) error {
+	m.calls.Add(1)
+	if m.panicOn.Swap(false) {
+		panic("mail sender panic")
+	}
+	return nil
+}
+
+type toggledPanicSMS struct {
+	panicOn atomic.Bool
+	calls   atomic.Int32
+}
+
+func (s *toggledPanicSMS) Send(context.Context, sms.SendRequest) (*sms.SendResult, error) {
+	s.calls.Add(1)
+	if s.panicOn.Swap(false) {
+		panic("sms sender panic")
+	}
+	return &sms.SendResult{Success: 1}, nil
+}
+
+type toggledPanicWS struct {
+	panicOn atomic.Bool
+	calls   atomic.Int32
+}
+
+func (w *toggledPanicWS) SendToUser(string, []byte) {
+	w.calls.Add(1)
+	if w.panicOn.Swap(false) {
+		panic("ws sender panic")
+	}
+}
+
+func smsQueueMessage(t *testing.T, id string) *queue.Message {
+	t.Helper()
+	body, err := json.Marshal(&queuedNotification{
+		ID:          id,
+		ChannelList: []string{"sms"},
+		SmsReq:      &sms.SendRequest{Phones: []string{"13800138000"}, TemplateID: "tpl"},
+	})
+	if err != nil {
+		t.Fatalf("marshal sms notification: %v", err)
+	}
+	return &queue.Message{ID: id, Body: body, Headers: map[string]string{"type": "notification"}}
+}
+
+func wsQueueMessage(t *testing.T, id string) *queue.Message {
+	t.Helper()
+	body, err := json.Marshal(&queuedNotification{
+		ID:          id,
+		ChannelList: []string{"ws"},
+		WsUser:      "user-1",
+		WsPayload:   json.RawMessage(`{"message":"panic-test"}`),
+	})
+	if err != nil {
+		t.Fatalf("marshal ws notification: %v", err)
+	}
+	return &queue.Message{ID: id, Body: body, Headers: map[string]string{"type": "notification"}}
+}
+
+func TestHandlePanicReleasesClaimAndAllowsRetry(t *testing.T) {
+	cases := []struct {
+		name        string
+		id          string
+		wantPanic   string
+		newNotifier func() (*Notifier, func() int32)
+		newMessage  func(*testing.T, string) *queue.Message
+	}{
+		{
+			name:      "mail",
+			id:        "panic-mail-1",
+			wantPanic: "mail sender panic",
+			newNotifier: func() (*Notifier, func() int32) {
+				sender := &toggledPanicMailer{}
+				sender.panicOn.Store(true)
+				return &Notifier{mailer: sender}, func() int32 { return sender.calls.Load() }
+			},
+			newMessage: mailQueueMessage,
+		},
+		{
+			name:      "sms",
+			id:        "panic-sms-1",
+			wantPanic: "sms sender panic",
+			newNotifier: func() (*Notifier, func() int32) {
+				sender := &toggledPanicSMS{}
+				sender.panicOn.Store(true)
+				return &Notifier{sms: sender}, func() int32 { return sender.calls.Load() }
+			},
+			newMessage: smsQueueMessage,
+		},
+		{
+			name:      "ws",
+			id:        "panic-ws-1",
+			wantPanic: "ws sender panic",
+			newNotifier: func() (*Notifier, func() int32) {
+				sender := &toggledPanicWS{}
+				sender.panicOn.Store(true)
+				return &Notifier{ws: sender}, func() int32 { return sender.calls.Load() }
+			},
+			newMessage: wsQueueMessage,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dedup := newDedupMemory(t)
+			n, calls := tc.newNotifier()
+			n.SetDedupStore(dedup, time.Hour)
+			msg := tc.newMessage(t, tc.id)
+			key := dedupKeyFor(tc.id, tc.name)
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				_ = n.Handle(ctx, msg)
+			}()
+			if got := fmt.Sprint(recovered); got != tc.wantPanic {
+				t.Fatalf("recovered panic = %v, want %q", recovered, tc.wantPanic)
+			}
+			if dedup.Has(ctx, key) {
+				t.Fatal("panic left dedup claim behind")
+			}
+			if got := calls(); got != 1 {
+				t.Fatalf("sender calls after panic = %d, want 1", got)
+			}
+
+			if err := n.Handle(ctx, msg); err != nil {
+				t.Fatalf("retry Handle: %v", err)
+			}
+			if got := calls(); got != 2 {
+				t.Fatalf("sender calls after retry = %d, want 2", got)
+			}
+			if !dedup.Has(ctx, key) {
+				t.Fatal("successful retry missing delivered claim")
+			}
+			if err := n.Handle(ctx, msg); err != nil {
+				t.Fatalf("redelivery Handle: %v", err)
+			}
+			if got := calls(); got != 2 {
+				t.Fatalf("delivered channel resent after retry: calls=%d", got)
+			}
+		})
+	}
+}
+
+func TestHandlePanicReleasesClaimWithCanceledContext(t *testing.T) {
+	base := newDedupMemory(t)
+	store := &ctxSensitiveAtomicCache{CacheInterface: base, atomic: base.(cache.AtomicLockStore)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ml := &hookMailer{
+		onSend: func() {
+			cancel()
+			panic("mail panic after cancel")
+		},
+	}
+	n := &Notifier{mailer: ml}
+	n.SetDedupStore(store, time.Hour)
+	msg := mailQueueMessage(t, "panic-cancel-1")
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = n.Handle(ctx, msg)
+	}()
+	if recovered == nil {
+		t.Fatal("expected panic to propagate")
+	}
+	if base.Has(context.Background(), dedupKeyFor("panic-cancel-1", "mail")) {
+		t.Fatal("canceled panic left dedup claim behind")
+	}
+}
