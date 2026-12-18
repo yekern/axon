@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131 已完成,T130、T132-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T132 已完成,T130、T133-T138 待实施。
 
 ### 任务分类总览
 
@@ -1524,7 +1524,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`httpclient/client.go`、`httpclient/client_test.go`、`httpclient/regression_test.go`、`docs/manual/httpclient.md`
 - **依赖**：T31
 - **验收线**：`go test ./httpclient -count=1` 与 `-race` 全绿；小 reader retry 正常重放；超限大 reader 不会线性占用内存；无 retry 流式行为、SafeURL/重定向测试不回归。
-- **回归测试**：小 body retry、超限 body 拒绝/禁用重试、无 retry streaming、响应体上限、重定向敏感头、SafeURL。**状态**:未开始
+- **回归测试**：小 body retry、超限 body 拒绝/禁用重试、无 retry streaming、响应体上限、重定向敏感头、SafeURL。**状态**:已实现
 
 ### T133 `notification` 并发消费原子 dedup claim（建议修复 · P2）
 - **来源**：第二轮审查 C-11；第一轮 P2-09。

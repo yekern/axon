@@ -63,6 +63,8 @@ if errors.As(err, &apiErr) {
 
 `R(ctx)` 返回 `*resty.Request`,可自由设置 header/query/body/重试条件;调用方 ctx 原样绑定(未改身份),`timeout` 配置按单次尝试生效(整体超时由调用方 ctx 控制):
 
+- **请求体重放上限**:`retry>0` 时 `io.Reader` body 在首次尝试前被缓冲以支持重放,内部上限 1 MiB;超过上限直接返回清晰错误且不发送请求(不会无界 `io.ReadAll`,也不会重新读取或发送部分 body)。`retry=0` 时不缓冲 reader body,保持流式上传;上传大文件请使用 `retry=0` 的客户端。
+
 ```go
 resp, err := client.R(ctx).
     SetHeader("X-Api-Key", "secret").
@@ -78,7 +80,7 @@ resp, err := client.R(ctx).
 ## 4. 示例与验证
 
 - 生成项目:`examples/storage_http.go` 的 `HTTPGetDemo(app, ctx, url, &out)`。
-- 测试:`go test ./httpclient` 覆盖超时/重试/幂等条件、整体超时、context/request-id 透传、错误脱敏、TLS skip_verify。
+- 测试:`go test ./httpclient` 覆盖超时/重试/幂等条件、reader body 有界缓冲与超限拒绝、无 retry 大 body 流式上传、整体超时、context/request-id 透传、错误脱敏、TLS skip_verify。
 
 ## 5. 注意
 

@@ -34,6 +34,10 @@ const (
 	defaultMaxIdlePerHost   = 10
 	defaultMaxResponseBytes = 10 << 20
 	maxErrorBodyRunes       = 512
+	// maxRetryBodyBytes caps the replay buffer for io.Reader request bodies
+	// when retries are enabled. Larger bodies fail before any network I/O
+	// instead of being read unboundedly into memory.
+	maxRetryBodyBytes = 1 << 20
 )
 
 // Error is returned for non-2xx HTTP responses. It carries the status code and
@@ -135,7 +139,8 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.SetRetryCount(retry)
 	r.SetRetryWaitTime(wait)
 	r.SetRetryMaxWaitTime(maxWait)
-	r.SetRetryResetReaders(true)
+	// Keep resty's RetryResetReaders disabled: resty v2.17.2 dereferences a
+	// nil response when a request retry condition fires on a pre-send error.
 	r.SetResponseBodyLimit(int(maxResponseBytes))
 	r.SetLogger(restyLogger{log: log})
 	c := &Client{
@@ -149,22 +154,49 @@ func New(cfg config.HttpClientConfig, log *zap.Logger) *Client {
 	r.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
 		// Force-disable resty's debug dumps (they include headers/bodies) and
 		// buffer io.Reader bodies on the first attempt so retries replay them.
-		// With retries disabled there is nothing to replay, so leave streaming
-		// readers untouched instead of reading the whole body into memory.
+		// The buffer is bounded: oversized readers fail before any request is
+		// sent instead of being read unboundedly into memory. With retries
+		// disabled there is nothing to replay, so streaming readers are left
+		// untouched.
 		req.Debug = false
-		if c.retry > 0 && req.Attempt <= 1 {
-			if rd, ok := req.Body.(io.Reader); ok {
-				data, err := io.ReadAll(rd)
-				if err != nil {
-					return fmt.Errorf("httpclient: buffer request body: %w", err)
-				}
-				req.Body = data
-			}
+		if rejected, ok := req.Body.(*rejectedBody); ok {
+			return rejected.err
 		}
+		if c.retry <= 0 || req.Attempt > 1 {
+			return nil
+		}
+		rd, ok := req.Body.(io.Reader)
+		if !ok {
+			return nil
+		}
+		data, err := readRetryBody(rd)
+		if err != nil {
+			req.Body = &rejectedBody{err: err}
+			return err
+		}
+		req.Body = data
 		return nil
 	})
 	r.OnAfterResponse(c.logResponse)
 	return c
+}
+
+// rejectedBody replaces an unretryable reader body after the bounded-buffer
+// check failed so retries (including user retry conditions) fail with the same
+// error instead of sending a partially consumed stream.
+type rejectedBody struct{ err error }
+
+func (b *rejectedBody) Read([]byte) (int, error) { return 0, b.err }
+
+func readRetryBody(rd io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(rd, maxRetryBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("httpclient: buffer request body: %w", err)
+	}
+	if len(data) > maxRetryBodyBytes {
+		return nil, fmt.Errorf("httpclient: request body too large to buffer for retry (limit %d bytes); use retry=0 for streaming uploads", maxRetryBodyBytes)
+	}
+	return data, nil
 }
 
 func parseWait(raw string, def time.Duration, field string, log *zap.Logger) time.Duration {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,11 +14,83 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/go-resty/resty/v2"
 	"go.uber.org/zap"
 
 	"github.com/yekern/axon/config"
 	"github.com/yekern/axon/httpclient"
 )
+
+type repeatingBody struct {
+	remaining int64
+	read      atomic.Int64
+}
+
+func (r *repeatingBody) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	for i := range p {
+		p[i] = 'x'
+	}
+	r.remaining -= int64(len(p))
+	r.read.Add(int64(len(p)))
+	return len(p), nil
+}
+
+func TestRetryReaderBodyBufferIsBounded(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	cfg := fastConfig()
+	cfg.Retry = 2
+	c := httpclient.New(cfg, zap.NewNop())
+	src := &repeatingBody{remaining: 64 << 20}
+	_, err := c.R(context.Background()).
+		AddRetryCondition(func(*resty.Response, error) bool { return true }).
+		SetBody(src).
+		Post(srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "too large") || !strings.Contains(err.Error(), "retry") {
+		t.Fatalf("oversized reader error = %v, want bounded retry buffer error", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("oversized reader reached server %d times", hits.Load())
+	}
+	if got := src.read.Load(); got <= 0 || got > 2<<20 {
+		t.Fatalf("oversized reader consumed %d bytes, want bounded read (<= %d)", got, 2<<20)
+	}
+}
+
+func TestRetryDisabledLeavesLargeReaderBodyStreamable(t *testing.T) {
+	const size = 2 << 20 // larger than the retry replay buffer limit
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received.Store(n)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	cfg := fastConfig()
+	cfg.Retry = 0
+	c := httpclient.New(cfg, zap.NewNop())
+	body := strings.NewReader(strings.Repeat("s", size))
+	resp, err := c.R(context.Background()).SetBody(body).Post(srv.URL)
+	if err != nil || resp == nil || resp.StatusCode() != http.StatusOK {
+		t.Fatalf("streaming reader post: resp=%v err=%v", resp, err)
+	}
+	if got := received.Load(); got != size {
+		t.Fatalf("server received %d bytes, want %d", got, size)
+	}
+}
 
 func TestErrorURLRedactsCredentialQueryParams(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

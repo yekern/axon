@@ -288,8 +288,8 @@ func TestRetry(t *testing.T) {
 		t.Fatalf("POST default retries = %d calls, want 1", postFlaky.Load())
 	}
 
-	// Escape-hatch io.Reader bodies are buffered on the first attempt so
-	// retries replay the same payload.
+	// Escape-hatch io.Reader bodies within the bounded replay limit are
+	// buffered on the first attempt so retries replay the same payload.
 	var readerBodies atomic.Int32
 	readerCh := make(chan string, 2)
 	readerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
