@@ -3,6 +3,7 @@ package event
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -32,6 +33,35 @@ func TestEmitAsyncDetachesCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("async handler did not run")
 	}
+}
+
+func TestDispatcherCloseBoundedForBlockedHandler(t *testing.T) {
+	d := NewDispatcher(WithPoolSize(1))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	d.On("x", func(context.Context, Event) error {
+		close(started)
+		<-release
+		return nil
+	})
+	d.EmitAsync(context.Background(), &testEvent{name: "x"})
+	<-started
+
+	done := make(chan struct{})
+	start := time.Now()
+	go func() { d.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(poolCloseTimeout + 2*time.Second):
+		t.Fatal("Dispatcher.Close blocked beyond bounded timeout")
+	}
+	if elapsed := time.Since(start); elapsed < poolCloseTimeout-500*time.Millisecond {
+		t.Fatalf("Dispatcher.Close returned too early (%v)", elapsed)
+	}
+	unblock()
 }
 
 func TestWithNilErrorHandlerDoesNotPanic(t *testing.T) {

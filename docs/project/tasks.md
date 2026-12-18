@@ -410,7 +410,7 @@
 >
 > 任务标记：`必须修复`（P0/P1 正确性、安全、数据或阻塞性缺陷）；`建议修复`（P2/P3 可维护性、边界和文档）；`暂时不需要修改` / `需要未来版本再考虑` 见阶段末清单。
 >
-> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T134 已完成,T130、T135-T138 待实施。
+> 当前进度:T44-T95 已完成;阶段 7 后续治理任务全部完成。阶段 8 后续治理规划 T96-T100 全部完成;阶段 9 Bootstrap 拆分 T101-T107 全部完成;阶段 10 全仓包边界治理 T108-T122 全部完成;阶段 11 两轮审查整改 T123-T129、T131-T135 已完成,T130、T136-T138 待实施。
 
 ### 任务分类总览
 
@@ -1548,7 +1548,7 @@ go test -race ./logger ./bootstrap ./router ./session ./middleware ./queue ./aut
 - **文件**：`event/workerpool.go`、`event/dispatcher.go`、`event/event_test.go`、`event/regression_test.go`、`event/review_regression_test.go`、`docs/architecture/event.md`、`docs/manual/event.md`
 - **依赖**：T15、T107
 - **验收线**：`go test ./event ./bootstrap -count=1` 与 `-race` 全绿；正常 buffered jobs 完成；阻塞 handler Close 在界限内返回并记录告警；panic/队列饱和/重试语义不回归。
-- **回归测试**：WorkerPool 懒启动/饱和/EmitAsync/Close、阻塞 handler 超时、queue bridge、handler panic、关闭后 Submit 拒绝。**状态**:未开始
+- **回归测试**：WorkerPool 懒启动/饱和/EmitAsync/Close、阻塞 handler 超时、queue bridge、handler panic、关闭后 Submit 拒绝。**状态**:已实现
 
 ### T136 `scaffold` 模板移除 init 全局注册依赖（建议修复 · P2）
 - **来源**：第二轮审查 C-15；第一轮 P2-03。

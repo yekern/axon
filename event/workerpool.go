@@ -3,6 +3,7 @@ package event
 import (
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -13,6 +14,10 @@ import (
 // submitWait bounds how long Submit blocks when the buffer is full. Bounded
 // so a handler calling EmitAsync reentrantly cannot deadlock its own worker.
 const submitWait = 100 * time.Millisecond
+
+// poolCloseTimeout bounds how long Close waits for a blocked handler before
+// returning and logging the unfinished job count.
+const poolCloseTimeout = 2 * time.Second
 
 // workerIdleTimeout is how long an idle worker waits before exiting. Workers
 // are started lazily on Submit (up to the configured pool size), so an idle
@@ -26,16 +31,17 @@ const workerIdleTimeout = 250 * time.Millisecond
 type WorkerPool struct {
 	jobs        chan func()
 	done        chan struct{}
+	exited      chan struct{}
 	size        int
 	idleTimeout time.Duration
 
-	mu     sync.RWMutex // guards closed + send-vs-Close ordering
-	closed bool
+	mu     sync.RWMutex // guards send-vs-Close ordering
+	closed atomic.Bool
 
 	stateMu sync.Mutex // guards workers counter + spawn/exit decision
 	workers int
 
-	wg sync.WaitGroup
+	pending atomic.Int64 // accepted jobs not yet completed
 }
 
 func newWorkerPool(size int) *WorkerPool {
@@ -45,13 +51,13 @@ func newWorkerPool(size int) *WorkerPool {
 	return &WorkerPool{
 		jobs:        make(chan func(), size),
 		done:        make(chan struct{}),
+		exited:      make(chan struct{}),
 		size:        size,
 		idleTimeout: workerIdleTimeout,
 	}
 }
 
 func (p *WorkerPool) run() {
-	defer p.wg.Done()
 	counted := true
 	defer func() {
 		if counted {
@@ -64,6 +70,7 @@ func (p *WorkerPool) run() {
 				logger.Error("event: worker pool job panic",
 					zap.Any("panic", r), zap.ByteString("stack", debug.Stack()))
 			}
+			p.pending.Add(-1)
 		}()
 		if fn != nil {
 			fn()
@@ -107,6 +114,7 @@ func (p *WorkerPool) run() {
 			if len(p.jobs) == 0 {
 				p.workers--
 				counted = false
+				p.maybeCloseExitedLocked()
 				p.stateMu.Unlock()
 				return
 			}
@@ -119,7 +127,19 @@ func (p *WorkerPool) run() {
 func (p *WorkerPool) releaseWorker() {
 	p.stateMu.Lock()
 	p.workers--
+	p.maybeCloseExitedLocked()
 	p.stateMu.Unlock()
+}
+
+func (p *WorkerPool) maybeCloseExitedLocked() {
+	if !p.closed.Load() || p.workers != 0 {
+		return
+	}
+	select {
+	case <-p.exited:
+	default:
+		close(p.exited)
+	}
 }
 
 // Submit enqueues a job, waiting briefly for buffer space when full
@@ -127,7 +147,7 @@ func (p *WorkerPool) releaseWorker() {
 // whether the job was accepted; after Close it returns false.
 func (p *WorkerPool) Submit(fn func()) bool {
 	p.mu.RLock()
-	if p.closed {
+	if p.closed.Load() {
 		p.mu.RUnlock()
 		return false
 	}
@@ -137,10 +157,10 @@ func (p *WorkerPool) Submit(fn func()) bool {
 	p.stateMu.Lock()
 	if p.workers < p.size {
 		p.workers++
-		p.wg.Add(1)
 		go p.run()
 	}
 	timer := time.NewTimer(submitWait)
+	p.pending.Add(1)
 	select {
 	case p.jobs <- fn:
 		timer.Stop()
@@ -149,26 +169,59 @@ func (p *WorkerPool) Submit(fn func()) bool {
 		return true
 	case <-p.done:
 		timer.Stop()
+		p.pending.Add(-1)
 		p.stateMu.Unlock()
 		p.mu.RUnlock()
 		return false
 	case <-timer.C:
+		p.pending.Add(-1)
 		p.stateMu.Unlock()
 		p.mu.RUnlock()
 		return false
 	}
 }
 
-// Close stops accepting jobs, drains buffered jobs, and waits for workers to
-// exit. Safe to call more than once.
+// Close stops accepting jobs, drains buffered jobs, and waits up to
+// poolCloseTimeout for workers to exit. Cooperative jobs still drain fully;
+// a blocked handler logs the unfinished job count and Close returns at the
+// bounded boundary while workers keep draining once the handler returns.
+// Safe to call more than once.
 func (p *WorkerPool) Close() {
 	p.mu.Lock()
-	if p.closed {
+	if p.closed.Load() {
 		p.mu.Unlock()
 		return
 	}
-	p.closed = true
+	p.closed.Store(true)
 	close(p.done)
 	p.mu.Unlock()
-	p.wg.Wait()
+
+	p.stateMu.Lock()
+	p.maybeCloseExitedLocked()
+	p.stateMu.Unlock()
+
+	timer := time.NewTimer(poolCloseTimeout)
+	defer timer.Stop()
+	select {
+	case <-p.exited:
+		return
+	case <-timer.C:
+		select {
+		case <-p.exited:
+			return
+		default:
+		}
+		p.logCloseTimeout()
+	}
+}
+
+func (p *WorkerPool) logCloseTimeout() {
+	p.stateMu.Lock()
+	workers := p.workers
+	p.stateMu.Unlock()
+	logger.Warn("event: worker pool close timed out; unfinished jobs remain",
+		zap.Int64("unfinished", p.pending.Load()),
+		zap.Int("queued", len(p.jobs)),
+		zap.Int("workers", workers),
+		zap.Duration("timeout", poolCloseTimeout))
 }

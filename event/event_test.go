@@ -283,6 +283,30 @@ func waitGoroutinesAtMost(t *testing.T, max int, timeout time.Duration) bool {
 	return runtime.NumGoroutine() <= max
 }
 
+func TestWorkerPoolCloseDrainsBufferedJobs(t *testing.T) {
+	p := newWorkerPool(2)
+	var ran atomic.Int32
+	for range 6 {
+		if !p.Submit(func() {
+			time.Sleep(5 * time.Millisecond)
+			ran.Add(1)
+		}) {
+			t.Fatal("Submit failed")
+		}
+	}
+	start := time.Now()
+	p.Close()
+	if ran.Load() != 6 {
+		t.Fatalf("Close returned before buffered jobs drained: ran=%d, want 6", ran.Load())
+	}
+	if elapsed := time.Since(start); elapsed >= poolCloseTimeout {
+		t.Fatalf("cooperative Close took %v, want under %v", elapsed, poolCloseTimeout)
+	}
+	if got := p.pending.Load(); got != 0 {
+		t.Fatalf("pending jobs after cooperative Close = %d, want 0", got)
+	}
+}
+
 func TestWorkerPoolLazyIdleAndNoLeak(t *testing.T) {
 	runtime.GC()
 	baseline := runtime.NumGoroutine()

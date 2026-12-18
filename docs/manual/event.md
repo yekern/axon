@@ -82,6 +82,7 @@ axon make listener OrderPaid
 - `event.NewDispatcher(opts...)`:bootstrap 已创建;可选项 `WithPoolSize(n)`(EmitAsync 默认 100)、`WithMiddleware(...)`、`WithQueue(q, topic)`、`WithErrorHandler(fn)`。
 - `Dispatcher` 导出方法:`On(name, handler)`、`Register(name, ctor)`、`Emit(ctx, e)`、`EmitAsync(ctx, e)`、`EmitQueue(ctx, e)`、`Consume(ctx, group, opts...)`、`Close()`。
 - Handler panic 会被 recover 转成 error 并通过统一 logger 记录堆栈,不会击穿调用方。
+- `Dispatcher.Close()` 有界:停止接收新异步任务并等待 worker 排空已提交任务,最多等待内部 2s;若 handler 阻塞超时会记录 warning(`unfinished`/`queued`/`workers`/`timeout`)并在边界返回,后台 worker 在该 handler 返回后继续排空队列再退出。`Close` 后 `EmitAsync` 被拒绝并上报 onError;监听器应尽快返回/避免无限阻塞(异步 context 已剥离调用方取消,需自行设置超时)。
 
 ## 5. 示例与验证
 
@@ -97,4 +98,4 @@ axon make listener OrderPaid
 
 - `EmitQueue` 依赖队列驱动不是 `sync`,且需要 worker 进程运行;否则事件会停留在队列中。
 - 队列桥反序列化依赖 `internal/events` 的构造器注册;手工新增事件类型务必在 `init` 中调用 `Register`。
-- `EmitAsync` 的 worker pool 有界,队列满时短暂等待后可能丢弃并上报 onError;调用方 ctx 的取消会被剥离(保留 trace 等 value),避免请求结束后异步任务拿到已取消上下文;强可靠场景用 `EmitQueue`。
+-- `EmitAsync` 的 worker pool 有界,队列满时短暂等待后可能丢弃并上报 onError;调用方 ctx 的取消会被剥离(保留 trace 等 value),避免请求结束后异步任务拿到已取消上下文;强可靠场景用 `EmitQueue`。`Dispatcher.Close()` 有 2s 有界等待超时语义,不要在监听器内无限阻塞;关闭后不再接收异步任务。
